@@ -16,12 +16,17 @@ param(
 	[switch]$enableLidarRobosense,
 	# Build the C++ unit tests (tests/unit_tests). OFF by default; CI passes this
 	# switch to run ctest. Test binaries are excluded from the installer.
-	[switch]$enableTests
+	[switch]$enableTests,
+	# Build the gvarealsense element. Installs the RealSense SDK 2.0 if it is missing
+	# or not the required version.
+	[switch]$enableRealSense
 )
 
 $GSTREAMER_VERSION = "1.28.8"
 $OPENVINO_NIGHTLY_VERSION = "2026.5.0.0.dev20261030"
 $PYTHON_VERSION = "3.12.7"
+$REALSENSE_VERSION = "2.58.4"
+$REALSENSE_VERSION_FULL = "2.58.4.10922"
 $OPENVINO_DEST_FOLDER = "$env:LOCALAPPDATA\Programs\openvino"
 $GSTREAMER_DEST_FOLDER = "$env:ProgramFiles\gstreamer\1.0\msvc_x86_64"
 $DLSTREAMER_TMP = "$env:TEMP\dlstreamer_tmp"
@@ -454,6 +459,82 @@ else {
 }
 
 # ============================================================================
+# RealSense SDK (only with -enableRealSense)
+# ============================================================================
+# The SDK installer is a per-user Inno setup: it registers under HKCU and installs
+# to %USERPROFILE%\Documents\RealSense SDK 2.0 by default.
+$REALSENSE_INNO_UNINSTALL_KEY = "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{50E29F98-356B-4206-AA5F-A7A66AAC7EF6}_is1"
+
+function Get-RealSenseInstallDir {
+	$appPath = (Get-ItemProperty -Path $REALSENSE_INNO_UNINSTALL_KEY -Name "Inno Setup: App Path" -ErrorAction SilentlyContinue)."Inno Setup: App Path"
+	if ($appPath) {
+		return $appPath.TrimEnd('\')
+	}
+	return $null
+}
+
+function Uninstall-RealSense {
+	$quietUninstall = (Get-ItemProperty -Path $REALSENSE_INNO_UNINSTALL_KEY -Name "QuietUninstallString" -ErrorAction SilentlyContinue).QuietUninstallString
+	if ($quietUninstall -match '^"([^"]+)"\s*(.*)$') {
+		Write-Host "Uninstalling RealSense SDK..."
+		$process = Start-Process -Wait -PassThru -FilePath $Matches[1] -ArgumentList $Matches[2]
+		if ($process.ExitCode -ne 0) {
+			Write-Host "RealSense SDK uninstall returned exit code: $($process.ExitCode)"
+		}
+	}
+	elseif ($quietUninstall) {
+		Write-Host "Could not parse QuietUninstallString: $quietUninstall"
+	}
+}
+
+if ($enableRealSense) {
+	$REALSENSE_NEEDS_INSTALL = $true
+	$rsVersion = (Get-ItemProperty -Path $REALSENSE_INNO_UNINSTALL_KEY -Name "DisplayVersion" -ErrorAction SilentlyContinue).DisplayVersion
+	$REALSENSE_DEST_FOLDER = Get-RealSenseInstallDir
+	if (-Not $rsVersion) {
+		Write-Host "RealSense SDK not found in registry - installation needed"
+	}
+	elseif ($rsVersion -ne $REALSENSE_VERSION_FULL) {
+		Write-Host "RealSense SDK version mismatch - installed: $rsVersion, required: $REALSENSE_VERSION_FULL"
+		Uninstall-RealSense
+	}
+	elseif (-Not (Test-Path "$REALSENSE_DEST_FOLDER\include\librealsense2\rs.hpp")) {
+		# Same version, but installed without the developer component (headers and import library).
+		Write-Host "RealSense SDK $rsVersion at $REALSENSE_DEST_FOLDER has no development files - reinstallation needed"
+		Uninstall-RealSense
+	}
+	else {
+		Write-Host "RealSense SDK version $rsVersion verified at $REALSENSE_DEST_FOLDER"
+		$REALSENSE_NEEDS_INSTALL = $false
+	}
+
+	if ($REALSENSE_NEEDS_INSTALL) {
+		Write-Section "Installing RealSense SDK ${REALSENSE_VERSION}"
+		$REALSENSE_INSTALLER = "${DLSTREAMER_TMP}\RealSense.SDK-WIN10-${REALSENSE_VERSION_FULL}.exe"
+		Write-Host "Downloading RealSense SDK installer..."
+		Invoke-DownloadFile -OutFile $REALSENSE_INSTALLER -Uri "https://github.com/realsenseai/librealsense/releases/download/v${REALSENSE_VERSION}/RealSense.SDK-WIN10-${REALSENSE_VERSION_FULL}.exe"
+
+		Write-Host "Installing RealSense SDK..."
+		# /TYPE=full selects every component, including the developer files.
+		$process = Start-Process -Wait -PassThru -FilePath $REALSENSE_INSTALLER -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/TYPE=full", "/LOG=`"${DLSTREAMER_TMP}\realsense_sdk_install.log`""
+		if ($process.ExitCode -ne 0) {
+			Write-Error "RealSense SDK installation failed with exit code: $($process.ExitCode) - see ${DLSTREAMER_TMP}\realsense_sdk_install.log"
+			exit 1
+		}
+		$REALSENSE_DEST_FOLDER = Get-RealSenseInstallDir
+		Write-Section "Done"
+	}
+	else {
+		Write-Section "RealSense SDK ${REALSENSE_VERSION} already installed"
+	}
+
+	if (-Not $REALSENSE_DEST_FOLDER -or -Not (Test-Path "$REALSENSE_DEST_FOLDER\include\librealsense2\rs.hpp")) {
+		Write-Error "RealSense SDK headers not found under '$REALSENSE_DEST_FOLDER' after installation"
+		exit 1
+	}
+}
+
+# ============================================================================
 # Git
 # ============================================================================
 $gitInstalled = $null -ne (Get-Command git -ErrorAction SilentlyContinue)
@@ -700,6 +781,13 @@ if ($enableTests) {
 	$buildArgs += "-DENABLE_TESTS=ON"
 } else {
 	$buildArgs += "-DENABLE_TESTS=OFF"
+}
+# RealSense element: OFF unless -enableRealSense is passed (the SDK was installed above).
+if ($enableRealSense) {
+	$buildArgs += "-DENABLE_REALSENSE=ON"
+	$buildArgs += "-DREALSENSE_SDK_DIR=$($REALSENSE_DEST_FOLDER.Replace('\', '/'))"
+} else {
+	$buildArgs += "-DENABLE_REALSENSE=OFF"
 }
 if ($buildInstaller -and $installerSkipCompression) {
 	$buildArgs += "-DNSIS_SKIP_COMPRESSION=ON"

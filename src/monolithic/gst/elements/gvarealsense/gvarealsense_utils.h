@@ -53,13 +53,9 @@ typedef struct {
     std::vector<rsDeviceInfo> devices; // List of devices with their information
 } _rsDeviceList;
 
+std::string resolve_device_serial(const char *camera, std::string &error);
 gboolean detectRealSenseDevices(_rsDeviceList &deviceList);
 gboolean detectSensorsInRSDevice(rs2::device &rsDev, rsDeviceInfo &device);
-
-gboolean isRealSenseDeviceAvailable(const std::string &devPath, _rsDeviceList &deviceList);
-
 void dumpRealSenseDevices(_rsDeviceList &deviceList);
-
-gboolean is_rs_device_available(const char *device);
 
 #endif /* __GST_REAL_SENSE_UTILS_H__ */

@@ -27,7 +27,7 @@ Pads:
     Pad Template: 'src'
 
 Element Properties:
-  camera              : Real Sense camera device
+  camera              : RealSense camera to open: serial number, device name substring (e.g. "D415") or, on Linux, a /dev/videoN node. Leave unset to use the only connected camera.
                         flags: readable, writable, changeable only in NULL or READY state
                         String. Default: null
 ```

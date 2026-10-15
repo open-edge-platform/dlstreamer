@@ -37,45 +37,9 @@
 #include <glib/gstdio.h>
 #include <gst/gst.h>
 
-#include <stdio.h>
-#include <sys/stat.h>
-#include <sys/types.h>
+#include <cstring>
 
-#include <fcntl.h>
-
-#ifdef HAVE_UNISTD_H
-#include <unistd.h>
-#endif
-
-// #define struct_stat struct stat
-
-#include <errno.h>
-#include <string.h>
-
-// Utlities functions:
-gboolean gva_real_sense_is_device_available(gchar *devPath);
-
-static inline gboolean is_device_node(const gchar *camera) {
-    return camera && g_str_has_prefix(camera, "/dev/");
-}
-
-// Returns TRUE if a RealSense device with the given serial number is currently connected.
-static gboolean is_rs_serial_available(const gchar *serial) {
-    if (!serial || !*serial)
-        return FALSE;
-
-    try {
-        rs2::context ctx;
-        for (auto &&dev : ctx.query_devices()) {
-            const char *sn = dev.get_info(RS2_CAMERA_INFO_SERIAL_NUMBER);
-            if (sn && g_strcmp0(sn, serial) == 0)
-                return TRUE;
-        }
-    } catch (const rs2::error &e) {
-        GST_WARNING("is_rs_serial_available: RealSense error while querying devices: %s", e.what());
-    }
-    return FALSE;
-}
+GST_DEBUG_CATEGORY(gst_real_sense_debug);
 
 static GstStaticPadTemplate srctemplate =
     GST_STATIC_PAD_TEMPLATE("src", GST_PAD_SRC, GST_PAD_ALWAYS, GST_STATIC_CAPS(GST_VIDEO_CAPS_MAKE("{ RgbZ16 }")));
@@ -159,8 +123,10 @@ static void gst_real_sense_class_init(GstRealSenseClass *klass) {
 
     g_object_class_install_property(
         gobject_class, PROP_CAMERA,
-        g_param_spec_string("camera", "Camera device (/dev/video*) or serial", "Real Sense camera selector", NULL,
-                            (GParamFlags)(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS | GST_PARAM_MUTABLE_READY)));
+        g_param_spec_string("camera", "Camera",
+                            "RealSense camera to open: serial number, device name substring (e.g. \"D415\") or, "
+                            "on Linux, a /dev/videoN node. Leave unset to use the only connected camera.",
+                            NULL, (GParamFlags)(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS | GST_PARAM_MUTABLE_READY)));
 
     gst_element_class_set_static_metadata(gstelement_class, "Real Sense camera", "Real Sense video",
                                           "Read from Real Sense camera",
@@ -247,49 +213,32 @@ static void gst_real_sense_finalize(GObject *object) {
 
 /**
  * gst_real_sense_set_camera:
- * @src: (in): Pointer to the GstRealSense object.
- * @camera: (in): The camera identifier or name as a string.
- * @err: (out) (optional): Location to store a GError in case of failure.
+ * @src: (GstRealSense*) The instance of the GstRealSense element.
+ * @camera: (const gchar*) The camera selector (serial number, name substring, /dev/videoN on Linux) or NULL/empty
+ * to use the only connected camera.
  *
- * Initializes and configures the RealSense camera pipeline for the given GstRealSense
- * object. This function enables the depth stream and attempts to start the RealSense
- * pipeline using the specified camera. If successful, it prints information about
- * connected RealSense devices. In case of failure, it prints an error message and
- * returns FALSE.
+ * Resolves @camera to a connected device and starts a RealSense pipeline on it with depth (Z16) and color (RGB8)
+ * streams enabled. Any previously started pipeline is stopped first. On failure an element error is posted.
  *
- * Returns: TRUE if the camera was successfully configured and the pipeline started,
- * FALSE otherwise.
+ * Returns: TRUE if the pipeline was started, FALSE otherwise.
  */
-static gboolean gst_real_sense_set_camera(GstRealSense *src, const gchar *camera, GError **err) {
-    rs2::config conf;
-
-    if (!camera) {
-        GST_ERROR("gst_real_sense_set_camera: Camera device is NULL\n");
-        if (err) {
-            g_set_error(err, GST_RESOURCE_ERROR_NOT_FOUND, GST_RESOURCE_ERROR_NOT_FOUND,
-                        "Camera device is not specified.\n");
-        }
-        g_set_error(err, GST_RESOURCE_ERROR_NOT_FOUND, GST_RESOURCE_ERROR_NOT_FOUND,
-                    "Camera device is not specified.\n");
+static gboolean gst_real_sense_set_camera(GstRealSense *src, const gchar *camera) {
+    std::string error;
+    std::string serial = resolve_device_serial(camera, error);
+    if (serial.empty()) {
+        GST_ELEMENT_ERROR(src, RESOURCE, NOT_FOUND, ("RealSense camera '%s' not found.", GST_STR_NULL(camera)),
+                          ("%s", error.c_str()));
         return FALSE;
     }
+    GST_INFO_OBJECT(src, "Camera '%s' resolved to RealSense device serial %s", GST_STR_NULL(camera), serial.c_str());
 
+    rs2::config conf;
     try {
-        if (!is_device_node(camera)) {
-            conf.enable_device(camera);
-            GST_INFO("gst_real_sense_set_camera: Selecting RealSense device by serial: %s\n", camera);
-        } else {
-            GST_INFO(
-                "gst_real_sense_set_camera: Camera value %s is a device node; starting default RealSense pipeline. "
-                "Use serial number for explicit device selection.\n",
-                camera);
-        }
+        conf.enable_device(serial);
         conf.enable_stream(RS2_STREAM_DEPTH, RS2_FORMAT_Z16);
         conf.enable_stream(RS2_STREAM_COLOR, RS2_FORMAT_RGB8);
-
     } catch (const rs2::error &e) {
-        g_set_error(err, GST_RESOURCE_ERROR_NOT_FOUND, GST_RESOURCE_ERROR_NOT_FOUND,
-                    "Failed to enable depth stream: %s\n", e.what());
+        GST_ELEMENT_ERROR(src, RESOURCE, SETTINGS, ("Failed to configure RealSense streams."), ("%s", e.what()));
         return FALSE;
     }
 
@@ -303,14 +252,13 @@ static gboolean gst_real_sense_set_camera(GstRealSense *src, const gchar *camera
 
         rs2::pipeline_profile profile = src->rsPipeline->start(conf);
         rs2::device device = profile.get_device();
-
-        GST_INFO("Started RealSense device: %s\n", device.get_info(RS2_CAMERA_INFO_NAME));
-
-    } // try
-    catch (const rs2::error &e) {
-        GST_ERROR("Failed to start Real Sense pipeline: %s\n", e.what());
+        GST_INFO_OBJECT(src, "Started RealSense device: %s (serial: %s)", device.get_info(RS2_CAMERA_INFO_NAME),
+                        device.get_info(RS2_CAMERA_INFO_SERIAL_NUMBER));
+    } catch (const rs2::error &e) {
+        src->rsPipeline.reset();
+        GST_ELEMENT_ERROR(src, RESOURCE, OPEN_READ, ("Failed to start RealSense pipeline."), ("%s", e.what()));
         return FALSE;
-    } // catch
+    }
     return TRUE;
 }
 
@@ -342,24 +290,8 @@ static void gst_real_sense_set_property(GObject *object, guint prop_id, const GV
         g_free(src->uri);
         src->uri = g_value_dup_string(value);
 
+        // The device is resolved and opened in start(), so a missing camera surfaces as an element error there.
         GST_INFO("gst_real_sense_set_property: Camera device set to %s\n", GST_STR_NULL(src->uri));
-
-        if (!src->uri || !*src->uri) {
-            GST_ERROR("gst_real_sense_set_property: Camera selector is empty.\n");
-        } else if (is_device_node(src->uri)) {
-            // A /dev/videoN node: confirm the node exists on the filesystem.
-            if (gva_real_sense_is_device_available(src->uri))
-                GST_INFO("gst_real_sense_set_property: Camera device node %s is available.\n", src->uri);
-            else
-                GST_ERROR("gst_real_sense_set_property: Camera device node %s is not available.\n", src->uri);
-        } else {
-            // A serial number: confirm it against the connected RealSense devices.
-            if (is_rs_serial_available(src->uri))
-                GST_INFO("gst_real_sense_set_property: RealSense serial %s is available.\n", src->uri);
-            else
-                GST_ERROR("gst_real_sense_set_property: RealSense serial %s is not connected.\n", src->uri);
-        }
-
         break;
     }
     default:
@@ -526,15 +458,9 @@ static GstFlowReturn gst_real_sense_create(GstBaseSrc *basesrc, guint64 offset, 
 static gboolean gst_real_sense_start(GstBaseSrc *basesrc) {
     auto *src = GST_REAL_SENSE(basesrc);
 
-    if (!src->uri || !*src->uri) {
-        GST_ERROR("gst_real_sense_start: Camera device is not configured\n");
+    // An unset camera is allowed: it selects the only connected device.
+    if (!gst_real_sense_set_camera(src, src->uri))
         return FALSE;
-    }
-
-    if (!gst_real_sense_set_camera(src, src->uri, NULL)) {
-        GST_ERROR("gst_real_sense_start: Failed to start camera %s\n", src->uri);
-        return FALSE;
-    }
 
     src->gstVideoFormat = get_gst_video_format(RS2_FORMAT_Z16);
     GST_DEBUG("gst_real_sense_start: Using video format: %s\n", gst_video_format_to_string(src->gstVideoFormat));

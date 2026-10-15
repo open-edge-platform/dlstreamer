@@ -35,7 +35,8 @@ G_BEGIN_DECLS
 #define GST_TYPE_GVAREALSENSE (gst_real_sense_get_type())
 // G_DECLARE_FINAL_TYPE(GstGvaRealSense, gst_gvarealsensedeskew, GST, GVAREALSENSE, GstVideoFilter)
 
-GST_DEBUG_CATEGORY_STATIC(gst_real_sense_debug);
+// Defined in gvarealsense.cpp; shared so logging from the utils/pcd sources lands in the same category.
+GST_DEBUG_CATEGORY_EXTERN(gst_real_sense_debug);
 #define GST_CAT_DEFAULT gst_real_sense_debug
 
 // Define a unique pointer type for rs2::pipeline
@@ -53,8 +54,6 @@ using rsConfigPtr = std::unique_ptr<rs2::config>;
 
 typedef struct _GstRealSense GstRealSense;
 typedef struct _GstRealSenseClass GstRealSenseClass;
-
-#define struct_stat struct stat
 
 /**
  * GstRealSense:

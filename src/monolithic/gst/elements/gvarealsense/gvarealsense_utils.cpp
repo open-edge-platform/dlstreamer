@@ -14,46 +14,147 @@
  * RealSense device management in GStreamer elements.
  */
 
-#include <fcntl.h>
 #include <gst/gst.h>
-#include <stdio.h>
-#include <sys/stat.h>
-#include <sys/types.h>
 
 #include "gvarealsense.h"
 #include "gvarealsense_utils.h"
-#include <glib/gstdio.h>
 
-#define struct_stat struct stat
+#include <string>
+
+#ifdef __linux__
+#include <limits.h>
+#include <stdlib.h>
 
 /**
- * @brief Checks if a RealSense device is available at the specified device path.
+ * @brief Maps a sysfs or /dev path to the sysfs directory of the USB device that owns it.
  *
- * This function verifies the existence of a device by checking if the given
- * device path exists in the filesystem. If the path is valid and accessible,
- * the function returns TRUE; otherwise, it returns FALSE and prints an error
- * message to the standard output.
+ * A RealSense camera exposes several V4L2 nodes (depth, IR, color, metadata) on different USB interfaces, e.g.
+ * .../usb2/2-1/2-1:1.0/video4linux/video0 and .../usb2/2-1/2-1:1.3/video4linux/video4. Stripping the
+ * video4linux and interface components ("2-1:1.x") yields .../usb2/2-1 for all of them, so any node of a camera
+ * matches that camera's RS2_CAMERA_INFO_PHYSICAL_PORT.
  *
- * @param devPath The path to the device (as a gchar*).
- * @return TRUE if the device is available, FALSE otherwise.
+ * @return The USB device sysfs path, or an empty string if @p path cannot be resolved.
  */
-gboolean gva_real_sense_is_device_available(gchar *devPath) {
-    gboolean bRet = FALSE;
+static std::string usb_device_sysfs_path(const std::string &path) {
+    char resolved[PATH_MAX];
+    if (!realpath(path.c_str(), resolved))
+        return "";
 
-    if (!devPath) {
-        GST_ERROR("gva_real_sense_is_device_available: devPath is NULL\n");
-        return bRet;
+    std::string p(resolved);
+    size_t pos = p.find("/video4linux/");
+    if (pos != std::string::npos)
+        p.erase(pos);
+
+    pos = p.rfind('/');
+    if (pos != std::string::npos && p.find(':', pos) != std::string::npos)
+        p.erase(pos);
+
+    return p;
+}
+
+/**
+ * @brief Finds the connected device that owns the V4L2 node @p devNode (e.g. /dev/video0, /dev/v4l/by-id/...).
+ *
+ * @return The device serial number, or an empty string if no device matches.
+ */
+static std::string serial_from_device_node(const std::string &devNode, rs2::device_list &devices) {
+    char resolvedNode[PATH_MAX];
+    if (!realpath(devNode.c_str(), resolvedNode))
+        return "";
+
+    gchar *nodeName = g_path_get_basename(resolvedNode);
+    std::string usbPath = usb_device_sysfs_path(std::string("/sys/class/video4linux/") + nodeName);
+    g_free(nodeName);
+    if (usbPath.empty())
+        return "";
+
+    for (auto &&dev : devices) {
+        if (!dev.supports(RS2_CAMERA_INFO_PHYSICAL_PORT))
+            continue;
+        if (usb_device_sysfs_path(dev.get_info(RS2_CAMERA_INFO_PHYSICAL_PORT)) == usbPath)
+            return dev.get_info(RS2_CAMERA_INFO_SERIAL_NUMBER);
     }
+    return "";
+}
+#endif
 
-    struct_stat st;
-    if (stat(devPath, &st) == 0) {
-        bRet = TRUE;
-    } else {
-        GST_ERROR("gva_real_sense_is_device_available: stat failed for %s, error: %s\n", devPath, strerror(errno));
+/**
+ * @brief Resolves the "camera" property value to the serial number of a connected RealSense device.
+ *
+ * Accepted values, tried in order:
+ * - NULL or empty: the only connected device (fails if more than one is connected),
+ * - an exact serial number,
+ * - a substring of the device name, e.g. "D415" (fails if it matches more than one device),
+ * - on Linux, a V4L2 device node such as /dev/video0.
+ *
+ * @param camera The camera selector.
+ * @param error Set to a human-readable reason when resolution fails.
+ * @return The device serial number, or an empty string on failure.
+ */
+std::string resolve_device_serial(const char *camera, std::string &error) {
+    const std::string cam = camera ? camera : "";
+
+    try {
+        rs2::context ctx;
+        rs2::device_list devices = ctx.query_devices();
+
+        if (devices.size() == 0) {
+            error = "No RealSense devices found.";
+            return "";
+        }
+
+        if (cam.empty()) {
+            if (devices.size() == 1)
+                return devices[0].get_info(RS2_CAMERA_INFO_SERIAL_NUMBER);
+            error = std::to_string(devices.size()) +
+                    " RealSense devices are connected; set the camera property to a serial number to select one.";
+            return "";
+        }
+
+        for (auto &&dev : devices) {
+            if (cam == dev.get_info(RS2_CAMERA_INFO_SERIAL_NUMBER))
+                return cam;
+        }
+
+        std::string nameMatch;
+        size_t nameMatches = 0;
+        for (auto &&dev : devices) {
+            if (std::string(dev.get_info(RS2_CAMERA_INFO_NAME)).find(cam) != std::string::npos) {
+                nameMatch = dev.get_info(RS2_CAMERA_INFO_SERIAL_NUMBER);
+                nameMatches++;
+            }
+        }
+        if (nameMatches == 1)
+            return nameMatch;
+        if (nameMatches > 1) {
+            error = "Camera '" + cam + "' matches " + std::to_string(nameMatches) +
+                    " connected devices; use a serial number instead.";
+            return "";
+        }
+
+#ifdef __linux__
+        if (g_str_has_prefix(camera, "/dev/")) {
+            std::string serial = serial_from_device_node(cam, devices);
+            if (!serial.empty())
+                return serial;
+
+            // Backends such as RSUSB report a physical port that is not a sysfs path, so the node cannot be
+            // matched. Keep the previous behavior of opening the camera when it is the only one connected.
+            if (devices.size() == 1 && g_file_test(camera, G_FILE_TEST_EXISTS)) {
+                GST_WARNING("resolve_device_serial: Could not map %s to a RealSense device; using the only "
+                            "connected camera. Use a serial number for explicit selection.",
+                            camera);
+                return devices[0].get_info(RS2_CAMERA_INFO_SERIAL_NUMBER);
+            }
+        }
+#endif
+
+        error = "No connected RealSense device matches camera '" + cam + "'.";
+    } catch (const rs2::error &e) {
+        error = std::string("Failed to query RealSense devices: ") + e.what();
     }
-
-    return bRet;
-} // gva_real_sense_is_device_available
+    return "";
+}
 
 /**
  * @brief Detects and gathers information about sensors in a given RealSense device.
@@ -213,77 +314,6 @@ void dumpRealSenseDevices(_rsDeviceList &deviceList) {
     }
     g_print("Total devices found: %zu\n", deviceList.devices.size());
 } // dumpRealSenseDevices
-
-/**
- * @brief Checks if a given device is available via udev and matches a connected RealSense device.
- *
- * This function executes the `udevadm info` command to retrieve udev information for the specified device,
- * then queries all connected RealSense devices using librealsense. It attempts to match the udev information
- * with the physical port information of each RealSense device. If a match is found, the function returns TRUE.
- *
- * @param device The device name (e.g., "/dev/video0") to check for udev availability.
- * @return TRUE if the device is available and matches a connected RealSense device, FALSE otherwise.
- */
-gboolean is_rs_device_available(const char *device) {
-    gboolean bRet = false;
-    char command[256];
-    char udev_info[1024];
-    size_t udev_info_size = sizeof(udev_info);
-
-    if (!device || strlen(device) == 0) {
-        g_print("is_rs_device_available: Device is NULL or empty\n");
-        return bRet;
-    }
-
-    snprintf(command, sizeof(command), "udevadm info --query=all --name=%s", device);
-    FILE *pipe = popen(command, "r");
-    if (!pipe) {
-        g_print("Failed to run udevadm\n");
-        return false;
-    }
-    if (!fgets(udev_info, udev_info_size, pipe)) {
-        GST_DEBUG("is_rs_device_available: Failed to read udev info for device %s\n", device);
-        pclose(pipe);
-        return bRet;
-    }
-
-    pclose(pipe);
-
-    // Get information about RealSense device
-    rs2::context ctx;
-    auto devices = ctx.query_devices();
-    std::string udev_info_str(udev_info);
-
-    if (udev_info_str.empty()) {
-        g_print("is_rs_device_available: udev info is empty for device %s\n", device);
-        return bRet;
-    }
-
-    for (auto &&dev : devices) {
-        std::string physical_port = dev.get_info(RS2_CAMERA_INFO_PHYSICAL_PORT);
-
-        if (physical_port.empty()) {
-            g_print("is_rs_device_available: Physical port is empty for device %s\n",
-                    dev.get_info(RS2_CAMERA_INFO_SERIAL_NUMBER));
-            continue;
-        }
-
-        size_t pos = udev_info_str.find('/');
-        udev_info_str.erase(0, pos); // Remove the leading part before the first '/'
-
-        g_print("Checking device: %s \nagainst udev info: %s\n", physical_port.c_str(), udev_info_str.c_str());
-
-        if (!udev_info_str.empty())
-            udev_info_str.pop_back(); // remove last character if it's a newline
-
-        if (physical_port.find(udev_info_str) != std::string::npos) {
-            bRet = true;
-            break;
-        }
-    }
-
-    return bRet;
-} // is_rs_device_available
 
 /**
  * @brief Builds a buffer containing point cloud data in PCD (Point Cloud Library) format for x, y, z, r, g, b
