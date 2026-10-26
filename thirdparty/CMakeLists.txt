@@ -35,18 +35,25 @@ if(${ENABLE_TESTS})
     FetchContent_MakeAvailable(fff)
 endif()
 
-# Populate json dependency
-FetchContent_Declare(
-    nlohmann_json
-    URL https://github.com/nlohmann/json/archive/v3.12.0.zip
-)
-FetchContent_MakeAvailable(nlohmann_json)
+# Populate json dependency. On Windows nlohmann_json is provided by vcpkg and found in the top-level CMakeLists.txt.
+# Keep the version in sync with the nlohmann-json override in vcpkg.json.
+if(NOT WIN32)
+    FetchContent_Declare(
+        nlohmann_json
+        URL https://github.com/nlohmann/json/archive/v3.12.0.zip
+    )
+    FetchContent_MakeAvailable(nlohmann_json)
+endif()
 FetchContent_Declare(
     json_schema_validator
     URL https://github.com/pboettch/json-schema-validator/archive/2.4.0.tar.gz
 )
 FetchContent_MakeAvailable(json_schema_validator)
-add_library(json-hpp ALIAS nlohmann_json)
+if(WIN32)
+    add_library(json-hpp ALIAS nlohmann_json::nlohmann_json)
+else()
+    add_library(json-hpp ALIAS nlohmann_json)
+endif()
 add_library(json-schema-validator ALIAS nlohmann_json_schema_validator)
 
 # Hint compiler about location of the header file generated.

@@ -27,6 +27,8 @@
         "zlib",
         "zstd"
       ]
-    }
+    },
+    "nlohmann-json",
+    "realsense2"
   ]
 }

@@ -127,7 +127,7 @@ endif()
 cmake_dependent_option(ENABLE_FUZZING "Parameter to enable fuzzy tests building" OFF "UNIX" OFF)
 cmake_dependent_option(ENABLE_RDKAFKA_INSTALLATION "Enables rdkafka installation" OFF "UNIX" ON)
 option(ENABLE_AUDIO_INFERENCE_ELEMENTS "Enables audio inference elements" ON)
-option(ENABLE_REALSENSE "Parameter to enable RelaseSense plugin compilation" OFF)
+cmake_dependent_option(ENABLE_REALSENSE "Parameter to enable RealSense plugin compilation" OFF "UNIX" ON)
 option(ENABLE_GENAI "Enables GenAI elements" OFF)
 # Enable GenAI by default on Windows.
 # It can be enabled on Ubuntu but there is no support for Fedora.
@@ -218,6 +218,12 @@ if(WIN32)
     endif()
     set(GSTD3D12_INCLUDE_DIRS ${GSTREAMER_INCLUDE_DIRS})
     set(GSTD3D12_LIBRARIES ${GSTD3D12_LIBRARY} d3d12 dxgi)
+
+    # nlohmann_json comes from vcpkg on Windows (vcpkg's realsense2 depends on it as well); Linux fetches it in
+    # thirdparty/. It is found here, before src/, as one global target so that later find_package() calls
+    # (e.g. realsense2's find_dependency) reuse it instead of importing another copy.
+    find_package(nlohmann_json 3.12.0 CONFIG REQUIRED)
+    set_target_properties(nlohmann_json::nlohmann_json PROPERTIES IMPORTED_GLOBAL TRUE)
 endif()
 
 # Add subdirectories

@@ -6,9 +6,8 @@ This sample demonstrates how to capture point cloud data from a RealSense Depth 
 
 ### RealSense SDK 2.0
 
-Download the RealSense SDK 2.0 for Windows from the official releases: <https://github.com/realsenseai/librealsense/releases>
-- `rs-enumerate-devices.exe` is enough to list connected cameras and their serial numbers.
-- To build DL Streamer with RealSense support from source, you need the full SDK (`RealSense.SDK-WIN10-*.exe`), which provides the headers, import library and `realsense2.dll`. The build script installs it for you when run with `-enableRealSense`; when invoking CMake directly, pass `-DENABLE_REALSENSE=ON -DREALSENSE_SDK_DIR=<path-to-sdk>`. `realsense2.dll` is copied next to the `gvarealsense` plugin during the build.
+`gvarealsense` ships its own `realsense2.dll` next to the plugin, so the RealSense SDK does not need to be installed to run this sample.
+- To list connected cameras and their serial numbers, download `rs-enumerate-devices.exe` from the official releases: <https://github.com/realsenseai/librealsense/releases>
 
 Verify that the `gvarealsense` element is installed:
 
@@ -24,7 +23,7 @@ Use `rs-enumerate-devices.exe` to list connected cameras and their serial number
 & ".\rs-enumerate-devices.exe" -s
 ```
 
-Or use `rs-enumerate-devices.exe` from the SDK:
+Or, if the full RealSense SDK is installed, use `rs-enumerate-devices.exe` from it:
 
 ```PowerShell
 & "$env:USERPROFILE\Documents\RealSense SDK 2.0\tools\rs-enumerate-devices.exe" -s

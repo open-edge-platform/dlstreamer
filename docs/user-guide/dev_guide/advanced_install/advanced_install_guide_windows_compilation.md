@@ -30,7 +30,6 @@ Open PowerShell as administrator and run the `build_dlstreamer_dlls.ps1` script.
 | `-installerSkipCompression` | Skip NSIS installer compression, speeds up packaging |
 | `-installerCodeSignScript <path>` | Path to code signing script to sign the binaries |
 | `-setEnv` | Sets user-level environment variables after a successful build (PATH, GST_PLUGIN_PATH) for running DL Streamer from the build tree |
-| `-enableRealSense` | Builds the `gvarealsense` element; installs the RealSense SDK 2.0 if it is missing or not the required version |
 
 ### Details of the build script
 
@@ -48,7 +47,6 @@ Open PowerShell as administrator and run the `build_dlstreamer_dlls.ps1` script.
   | Git | Installed via WinGet |
   | CMake | Installed via WinGet |
   | Python | Installed via official installer |
-  | RealSense SDK 2.0 (only with `-enableRealSense`) | %userprofile%\\Documents\\RealSense SDK 2.0 |
 
   If Visual Studio IDE is already installed, the script will skip installing BuildTools but will check for required workloads and components, and install any missing ones.
 

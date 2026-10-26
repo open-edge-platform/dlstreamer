@@ -7,11 +7,7 @@
 set(TARGET_NAME "gvarealsense")
 
 find_package(OpenCV REQUIRED core imgproc)
-if(WIN32)
-    # The RealSense SDK Windows installer ships no CMake package config; use our find module.
-    list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake/windows")
-endif()
-find_package(realsense2 REQUIRED)
+find_package(realsense2 CONFIG REQUIRED)
 
 file(GLOB REALSENSE_SRC
     *.cpp
@@ -52,12 +48,5 @@ target_link_libraries(${TARGET_NAME}
         json-hpp
         json-schema-validator
         utils
-        realsense2
+        realsense2::realsense2
 )
-
-if(WIN32 AND realsense2_DLL)
-    add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${realsense2_DLL}" "$<TARGET_FILE_DIR:${TARGET_NAME}>"
-    )
-endif()
