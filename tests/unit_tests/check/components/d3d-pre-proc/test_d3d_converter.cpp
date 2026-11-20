@@ -255,6 +255,28 @@ TYPED_TEST(D3DConverterTest, AspectRatioResizeLetterboxesInBlack) {
     ExpectQuadrants(out, 0, 32, 128, 96, 2);
 }
 
+TYPED_TEST(D3DConverterTest, AspectRatioPadResizeKeepsImageAtTopLeft) {
+    // Aspect-ratio-pad (Model API's "fit_to_window") keeps the aspect ratio as aspect-ratio does, but places the
+    // image at the top-left corner, padded at the bottom and right, as the OpenCV pre-processing does
+    auto converter = this->MakeConverter(200, 100, 128, 128);
+    auto src = this->MakeSource(200, 100, QuadrantPattern(0, 0, 200, 100));
+    auto dst = TypeParam::AllocTarget(this->device.get(), 128, 128);
+    auto transform = std::make_shared<ImageTransformationParams>();
+
+    TypeParam::Convert(*converter, src.get(), dst.get(),
+                       MakeDesc(InputImageLayerDesc::Resize::ASPECT_RATIO_PAD, InputImageLayerDesc::Crop::NO),
+                       transform);
+
+    EXPECT_DOUBLE_EQ(transform->resize_scale_x, 0.64);
+    EXPECT_DOUBLE_EQ(transform->resize_scale_y, 0.64);
+    EXPECT_EQ(transform->padding_size_x, 0u);
+    EXPECT_EQ(transform->padding_size_y, 0u);
+
+    const auto out = TypeParam::Read(dst.get());
+    ExpectQuadrants(out, 0, 0, 128, 64, 2);
+    EXPECT_TRUE(RegionIs(out, 0, 64, 128, 128, colors::black, tolerance)) << "bottom border";
+}
+
 TYPED_TEST(D3DConverterTest, PaddingUsesFillValue) {
     // 64x64 target with an 8 pixel border: the image is resized to the inner 48x48
     const Bgra fill = {200, 200, 200, 255};
@@ -356,6 +378,38 @@ TYPED_TEST(D3DConverterTest, Nv12SourceIsConvertedToBgra) {
     TypeParam::Convert(*converter, src.get(), dst.get());
 
     EXPECT_TRUE(RegionIs(TypeParam::Read(dst.get()), 0, 0, 32, 32, Bgra{130, 130, 130, 255}, 3));
+}
+
+TYPED_TEST(D3DConverterTest, Nv12SourceIsConvertedWithItsColorimetry) {
+    // A saturated color, for which the color matrices differ
+    constexpr uint8_t y = 115, u = 163, v = 90;
+    struct Case {
+        const char *name;
+        uint32_t height;
+        YuvColorimetry colorimetry;
+        double kr, kb;
+    };
+    const Case cases[] = {
+        {"BT.709", 64, {YuvColorimetry::Matrix::BT709, false}, 0.2126, 0.0722},
+        {"BT.601 full range", 64, {YuvColorimetry::Matrix::BT601, true}, 0.299, 0.114},
+        {"BT.2020", 64, {YuvColorimetry::Matrix::BT2020, false}, 0.2627, 0.0593},
+        // Unknown: GStreamer's default for the frame size, BT.601 up to 576 lines and BT.709 above
+        {"unknown, 64 lines", 64, {}, 0.299, 0.114},
+        {"unknown, 720 lines", 720, {}, 0.2126, 0.0722},
+    };
+    for (const auto &c : cases) {
+        SCOPED_TRACE(c.name);
+        typename TypeParam::Converter converter(this->device.get(), 64, c.height, DXGI_FORMAT_NV12, 32, 32, BGRA,
+                                                c.colorimetry);
+        auto src = TypeParam::AllocSource(this->device.get(), 64, c.height, DXGI_FORMAT_NV12);
+        TypeParam::FillNv12(src.get(), y, u, v);
+        auto dst = TypeParam::AllocTarget(this->device.get(), 32, 32);
+
+        TypeParam::Convert(converter, src.get(), dst.get());
+
+        const Bgra expected = YuvToBgra(c.kr, c.kb, c.colorimetry.full_range, y, u, v);
+        EXPECT_TRUE(RegionIs(TypeParam::Read(dst.get()), 0, 0, 32, 32, expected, tolerance));
+    }
 }
 
 // -- D3D11 only -----------------------------------------------------------------

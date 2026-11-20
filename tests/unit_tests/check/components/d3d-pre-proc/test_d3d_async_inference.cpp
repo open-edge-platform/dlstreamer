@@ -174,6 +174,11 @@ struct D3D11Backend {
         FillD3D11(buffer.get(), pixel);
         return buffer;
     }
+    static BufferPtr MakeNv12Source(Device *device, uint32_t width, uint32_t height, uint8_t y, uint8_t u, uint8_t v) {
+        auto buffer = AllocD3D11Texture(device, width, height, DXGI_FORMAT_NV12, D3D11_BIND_SHADER_RESOURCE);
+        FillD3D11Nv12(buffer.get(), y, u, v);
+        return buffer;
+    }
     // The image of a decoded frame, as BufferToImageMapper makes it. `queried` is the device the
     // upstream device query returned, which can differ from the one the texture belongs to.
     static ImagePtr SourceImage(GstBuffer *buffer, Device *queried) {
@@ -212,6 +217,11 @@ struct D3D12Backend {
     static BufferPtr MakeSource(Device *device, uint32_t width, uint32_t height, const PixelFn &pixel) {
         auto buffer = AllocD3D12Texture(device, width, height, DXGI_FORMAT_B8G8R8A8_UNORM, D3D12_RESOURCE_FLAG_NONE);
         FillD3D12(buffer.get(), pixel);
+        return buffer;
+    }
+    static BufferPtr MakeNv12Source(Device *device, uint32_t width, uint32_t height, uint8_t y, uint8_t u, uint8_t v) {
+        auto buffer = AllocD3D12Texture(device, width, height, DXGI_FORMAT_NV12, D3D12_RESOURCE_FLAG_NONE);
+        FillD3D12Nv12(buffer.get(), y, u, v);
         return buffer;
     }
     static ImagePtr SourceImage(GstBuffer *buffer, Device *queried) {
@@ -279,6 +289,21 @@ class D3DAsyncInferenceTest : public testing::Test {
         sources.push_back(std::move(buffer));
         wrapper.SubmitImage(frame, {});
         return frame;
+    }
+
+    // Submits a uniform NV12 frame, with the colorimetry of its caps.
+    void SubmitNv12Frame(typename Backend::Wrapper &wrapper, uint32_t width, uint32_t height, uint8_t y, uint8_t u,
+                         uint8_t v, const YuvColorimetry &colorimetry) {
+        auto buffer = Backend::MakeNv12Source(device.get(), width, height, y, u, v);
+        auto frame = std::make_shared<TestFrame>();
+        auto image = Backend::SourceImage(buffer.get(), device.get());
+        image->width = width;
+        image->height = height;
+        image->format = FourCC::FOURCC_NV12;
+        image->colorimetry = colorimetry;
+        frame->SetImage(image);
+        sources.push_back(std::move(buffer));
+        wrapper.SubmitImage(frame, {});
     }
 
     void SubmitFullFrame(typename Backend::Wrapper &wrapper, uint32_t width, uint32_t height,
@@ -369,6 +394,32 @@ TYPED_TEST(D3DAsyncInferenceTest, StreamsOfDifferentSizesShareInstance) {
 
     ASSERT_EQ(this->inference->ResultCount(), 2 * sizes.size());
     this->ExpectAllQuadrants();
+}
+
+TYPED_TEST(D3DAsyncInferenceTest, StreamsOfDifferentColorimetryShareInstance) {
+    // Streams sharing a model-instance-id with frames of one size, but another colorimetry in their caps: each frame
+    // is converted with its own
+    constexpr uint8_t y = 115, u = 163, v = 90;
+    const YuvColorimetry bt601 = {YuvColorimetry::Matrix::BT601, false};
+    const YuvColorimetry bt709 = {YuvColorimetry::Matrix::BT709, false};
+    auto wrapper = this->MakeWrapper();
+    WithTimeout([&] {
+        for (int round = 0; round < 2; round++) {
+            this->SubmitNv12Frame(*wrapper, 64, 48, y, u, v, bt601);
+            this->SubmitNv12Frame(*wrapper, 64, 48, y, u, v, bt709);
+        }
+        wrapper->Flush();
+    });
+
+    ASSERT_EQ(this->inference->ResultCount(), 4u);
+    const Bgra expected_bt601 = YuvToBgra(0.299, 0.114, false, y, u, v);
+    const Bgra expected_bt709 = YuvToBgra(0.2126, 0.0722, false, y, u, v);
+    std::lock_guard lk(this->inference->mutex);
+    for (size_t i = 0; i < this->inference->results.size(); i++) {
+        SCOPED_TRACE("result " + std::to_string(i));
+        EXPECT_TRUE(RegionIs(this->inference->results[i], 0, 0, MODEL_WIDTH, MODEL_HEIGHT,
+                             i % 2 ? expected_bt709 : expected_bt601, 2));
+    }
 }
 
 TYPED_TEST(D3DAsyncInferenceTest, FailedSubmitReportsFrame) {

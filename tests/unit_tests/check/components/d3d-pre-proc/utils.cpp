@@ -8,6 +8,8 @@
 
 #include "dlstreamer/d3d11/device_lock.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
@@ -175,6 +177,19 @@ Bgra UniquePixel(uint32_t x, uint32_t y) {
             static_cast<uint8_t>(255 - ((x + y) & 0x7f))};
 }
 
+Bgra YuvToBgra(double kr, double kb, bool full_range, uint8_t y, uint8_t u, uint8_t v) {
+    const double kg = 1.0 - kr - kb;
+    const double luma = full_range ? y : (y - 16) * 255.0 / 219.0;
+    const double chroma_scale = full_range ? 1.0 : 255.0 / 224.0;
+    const double cb = (u - 128) * chroma_scale;
+    const double cr = (v - 128) * chroma_scale;
+    const double r = luma + 2.0 * (1.0 - kr) * cr;
+    const double g = luma - 2.0 * (1.0 - kb) * kb / kg * cb - 2.0 * (1.0 - kr) * kr / kg * cr;
+    const double b = luma + 2.0 * (1.0 - kb) * cb;
+    auto saturate = [](double c) { return static_cast<uint8_t>(std::clamp(std::lround(c), 0L, 255L)); };
+    return {saturate(b), saturate(g), saturate(r), 255};
+}
+
 // -- D3D11 --------------------------------------------------------------------
 
 D3D11DevicePtr CreateD3D11Device() {
@@ -220,7 +235,9 @@ void FillD3D11Nv12(GstBuffer *buffer, uint8_t y, uint8_t u, uint8_t v) {
 
 void UploadD3D11(GstBuffer *buffer) {
     GstMemory *mem = gst_buffer_peek_memory(buffer, 0);
-    { MemoryMap map(mem, static_cast<GstMapFlags>(GST_MAP_READ | GST_MAP_D3D11)); }
+    {
+        MemoryMap map(mem, static_cast<GstMapFlags>(GST_MAP_READ | GST_MAP_D3D11));
+    }
     auto *device = GST_D3D11_MEMORY_CAST(mem)->device;
     dlstreamer::D3D11DeviceLock lock(device);
     gst_d3d11_device_get_device_context_handle(device)->Flush();

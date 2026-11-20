@@ -6,6 +6,7 @@
 
 #include "d3d12_converter.h"
 
+#include "inference_backend/gst_colorimetry.h"
 #include "inference_backend/logger.h"
 #include "inference_backend/pre_proc.h"
 #include "safe_arithmetic.hpp"
@@ -13,6 +14,7 @@
 #include <algorithm>
 #include <cstring>
 #include <stdexcept>
+#include <string>
 
 using namespace InferenceBackend;
 
@@ -48,7 +50,8 @@ void check_hr(HRESULT hr, const char *msg) {
 } // namespace
 
 D3D12Converter::D3D12Converter(GstD3D12Device *device, uint32_t src_width, uint32_t src_height, DXGI_FORMAT src_format,
-                               uint32_t dst_width, uint32_t dst_height, DXGI_FORMAT dst_format)
+                               uint32_t dst_width, uint32_t dst_height, DXGI_FORMAT dst_format,
+                               const YuvColorimetry &src_colorimetry)
     : _device(device), _src_width(src_width), _src_height(src_height), _dst_width(dst_width), _dst_height(dst_height),
       _src_format(src_format) {
 
@@ -63,6 +66,7 @@ D3D12Converter::D3D12Converter(GstD3D12Device *device, uint32_t src_width, uint3
 
     GstVideoInfo in_info, out_info;
     gst_video_info_set_format(&in_info, gst_src_fmt, src_width, src_height);
+    SetYuvColorimetry(in_info, src_colorimetry);
     gst_video_info_set_format(&out_info, gst_dst_fmt, dst_width, dst_height);
 
     _queue = gst_d3d12_device_get_cmd_queue(_device, D3D12_COMMAND_LIST_TYPE_DIRECT);
@@ -83,8 +87,14 @@ D3D12Converter::D3D12Converter(GstD3D12Device *device, uint32_t src_width, uint3
     if (!_ca_pool || !_fence_data_pool)
         throw std::runtime_error("D3D12Converter: Failed to create command allocator / fence data pool");
 
-    GVA_INFO("D3D12Converter created: %ux%u (fmt=%u) -> %ux%u (fmt=%u)", src_width, src_height, src_format, dst_width,
-             dst_height, dst_format);
+    std::string src_colors;
+    if (GST_VIDEO_INFO_IS_YUV(&in_info)) {
+        const YuvColorimetry colorimetry = YuvColorimetryFromVideoInfo(in_info);
+        src_colors =
+            std::string(", ") + colorimetry.MatrixName() + (colorimetry.full_range ? " full" : " limited") + " range";
+    }
+    GVA_INFO("D3D12Converter created: %ux%u (fmt=%u%s) -> %ux%u (fmt=%u)", src_width, src_height, src_format,
+             src_colors.c_str(), dst_width, dst_height, dst_format);
 }
 
 D3D12Converter::~D3D12Converter() {
@@ -150,7 +160,9 @@ void D3D12Converter::SetupPreprocessing(const InputImageLayerDesc::Ptr &pre_proc
         if (src_rect_height)
             resize_scale_param_y = safe_convert<double>(input_height_except_padding) / src_rect_height;
 
-        if (pre_proc_info->getResizeType() == InputImageLayerDesc::Resize::ASPECT_RATIO)
+        const auto resize_type = pre_proc_info->getResizeType();
+        if (resize_type == InputImageLayerDesc::Resize::ASPECT_RATIO ||
+            resize_type == InputImageLayerDesc::Resize::ASPECT_RATIO_PAD)
             resize_scale_param_x = resize_scale_param_y = (std::min)(resize_scale_param_x, resize_scale_param_y);
 
         resize_scale_param_x *= additional_crop_scale_param;
@@ -234,8 +246,14 @@ void D3D12Converter::SetupPreprocessing(const InputImageLayerDesc::Ptr &pre_proc
         }
     }
 
-    int dest_x = (_dst_width - dst_region_width) / 2;
-    int dest_y = (_dst_height - dst_region_height) / 2;
+    // Centered, the rest is padding. Aspect-ratio-pad (Model API's "fit_to_window") places it at the top-left corner
+    // instead, padded at the bottom and right, as the OpenCV pre-processing does.
+    int dest_x = 0;
+    int dest_y = 0;
+    if (pre_proc_info->getResizeType() != InputImageLayerDesc::Resize::ASPECT_RATIO_PAD) {
+        dest_x = (_dst_width - dst_region_width) / 2;
+        dest_y = (_dst_height - dst_region_height) / 2;
+    }
 
     if (image_transform_info)
         image_transform_info->PaddingHasDone(dest_x, dest_y);

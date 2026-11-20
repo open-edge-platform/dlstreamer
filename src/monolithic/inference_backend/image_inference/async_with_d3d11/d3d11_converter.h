@@ -17,8 +17,10 @@ namespace InferenceBackend {
 
 class D3D11Converter {
   public:
+    // src_colorimetry: of a YUV source, from its caps. Unknown, GStreamer's default for the frame size applies.
     D3D11Converter(GstD3D11Device *device, uint32_t src_width, uint32_t src_height, DXGI_FORMAT src_format,
-                   uint32_t dst_width, uint32_t dst_height, DXGI_FORMAT dst_format);
+                   uint32_t dst_width, uint32_t dst_height, DXGI_FORMAT dst_format,
+                   const YuvColorimetry &src_colorimetry = {});
     ~D3D11Converter();
 
     D3D11Converter(const D3D11Converter &) = delete;

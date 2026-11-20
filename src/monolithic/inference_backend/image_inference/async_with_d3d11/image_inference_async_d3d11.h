@@ -72,15 +72,15 @@ class ImageInferenceAsyncD3D11 : public ImageInference {
     int _dst_fourcc = 0;
     uint32_t _dst_width = 0, _dst_height = 0;
 
-    // Converters, one per source size/format: streams of different resolutions can share a
+    // Converters, one per source size/format/colorimetry: streams of different resolutions can share a
     // model instance, and rebuilding the converter on every switch is expensive.
-    using ConverterKey = std::tuple<uint32_t, uint32_t, DXGI_FORMAT>;
+    using ConverterKey = std::tuple<uint32_t, uint32_t, DXGI_FORMAT, YuvColorimetry::Matrix, bool>;
     using ConverterMap = std::map<ConverterKey, std::unique_ptr<D3D11Converter>>;
     ConverterMap _converters; // on the dst device
     std::mutex _converter_mutex;
 
     D3D11Converter &GetConverter(ConverterMap &converters, GstD3D11Device *device, uint32_t src_width,
-                                 uint32_t src_height, DXGI_FORMAT src_format);
+                                 uint32_t src_height, DXGI_FORMAT src_format, const YuvColorimetry &src_colorimetry);
 
     // Texture pool used by same-device path (on dst device) and cross-device
     // paths (per-source-device, with SHARED flags). Acquire blocks until a

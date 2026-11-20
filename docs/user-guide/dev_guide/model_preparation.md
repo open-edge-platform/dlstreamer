@@ -96,6 +96,14 @@ surface sharing is not supported with the current settings (see
 | <br>va<br><br> | Should be used in pipelines with GPU memory. Performs mapping to the system memory and uses VA pre-processor. | <br>VAMemory<br>and<br>DMABuf<br><br> | Yes |
 | <br>va-surface-sharing<br><br> | Should be used in pipelines with GPU memory and GPU inference device. Does not perform mapping to the system memory. As a pre-processor, it performs image resize, crop, and sets color format to NV12. | <br>VAMemory<br><br> | Partially |
 
+The `va`, `va-surface-sharing` and Direct3D backends convert YUV frames to RGB
+with the color matrix and range of the `colorimetry` in their caps. If the caps
+don't specify it, GStreamer's default for the frame size applies: BT.601 up to
+576 lines, BT.709 above, and BT.2020 from 2160 lines, all limited range. With
+the `aspect-ratio-pad` resize (Model API's `fit_to_window`), these backends and
+`opencv` keep the aspect ratio and place the image at the top-left corner of
+the model input, padded at the bottom and right.
+
 ### Windows pre-processing backends
 
 On Windows, the VA backends are replaced by Direct3D backends. `ie` and

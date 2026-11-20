@@ -223,10 +223,10 @@ ImageInferenceAsyncD3D11::~ImageInferenceAsyncD3D11() {
 // -- Converter management -----------------------------------------------------
 
 D3D11Converter &ImageInferenceAsyncD3D11::GetConverter(ConverterMap &converters, GstD3D11Device *device,
-                                                       uint32_t src_width, uint32_t src_height,
-                                                       DXGI_FORMAT src_format) {
+                                                       uint32_t src_width, uint32_t src_height, DXGI_FORMAT src_format,
+                                                       const YuvColorimetry &src_colorimetry) {
     std::lock_guard lk(_converter_mutex);
-    const ConverterKey key{src_width, src_height, src_format};
+    const ConverterKey key{src_width, src_height, src_format, src_colorimetry.matrix, src_colorimetry.full_range};
     auto it = converters.find(key);
     if (it != converters.end())
         return *it->second;
@@ -236,7 +236,7 @@ D3D11Converter &ImageInferenceAsyncD3D11::GetConverter(ConverterMap &converters,
         converters.clear();
     auto &converter = converters[key];
     converter = std::make_unique<D3D11Converter>(device, src_width, src_height, src_format, _dst_width, _dst_height,
-                                                 _dst_format);
+                                                 _dst_format, src_colorimetry);
     GVA_INFO("D3D11: Created converter on device %p: %ux%u (fmt=%u) -> %ux%u", static_cast<void *>(device), src_width,
              src_height, src_format, _dst_width, _dst_height);
     return *converter;
@@ -542,12 +542,13 @@ void ImageInferenceAsyncD3D11::SubmitImage(IFrameBase::Ptr frame,
 
     if (!cross_device) {
         conv_device = _gst_device;
-        converter = &GetConverter(_converters, conv_device, src_w, src_h, src_tex_desc.Format);
+        converter = &GetConverter(_converters, conv_device, src_w, src_h, src_tex_desc.Format, src_img->colorimetry);
         pool = &_tex_pool;
     } else {
         cross_res = &GetCrossDeviceResources(src_gst_device);
         conv_device = cross_res->device;
-        converter = &GetConverter(cross_res->converters, conv_device, src_w, src_h, src_tex_desc.Format);
+        converter =
+            &GetConverter(cross_res->converters, conv_device, src_w, src_h, src_tex_desc.Format, src_img->colorimetry);
         pool = &cross_res->tex_pool;
     }
 

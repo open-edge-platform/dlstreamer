@@ -23,8 +23,10 @@ namespace InferenceBackend {
 // returns the fence value and tags the destination buffer with it.
 class D3D12Converter {
   public:
+    // src_colorimetry: of a YUV source, from its caps. Unknown, GStreamer's default for the frame size applies.
     D3D12Converter(GstD3D12Device *device, uint32_t src_width, uint32_t src_height, DXGI_FORMAT src_format,
-                   uint32_t dst_width, uint32_t dst_height, DXGI_FORMAT dst_format);
+                   uint32_t dst_width, uint32_t dst_height, DXGI_FORMAT dst_format,
+                   const YuvColorimetry &src_colorimetry = {});
     ~D3D12Converter();
 
     D3D12Converter(const D3D12Converter &) = delete;

@@ -178,6 +178,47 @@ VASurfaceID ConvertDMABuf(VaDpyWrapper display, const Image &src, int rt_format)
     return va_surface_id;
 }*/
 
+// The VA color standard of a YUV color matrix, or the closest one that the iHD driver converts: it fails the
+// conversion for SMPTE 240M and the other legacy standards.
+VAProcColorStandardType ToVaColorStandard(YuvColorimetry::Matrix matrix) {
+    switch (matrix) {
+    case YuvColorimetry::Matrix::BT601:
+    case YuvColorimetry::Matrix::FCC:
+        return VAProcColorStandardBT601;
+    case YuvColorimetry::Matrix::BT709:
+    case YuvColorimetry::Matrix::SMPTE240M:
+        return VAProcColorStandardBT709;
+    case YuvColorimetry::Matrix::BT2020:
+        return VAProcColorStandardBT2020;
+    case YuvColorimetry::Matrix::UNKNOWN:
+        break;
+    }
+    return VAProcColorStandardNone;
+}
+
+bool IsYuvFourCC(int fourcc) {
+    return fourcc == FOURCC_NV12 || fourcc == FOURCC_I420 || fourcc == FOURCC_YUV;
+}
+
+// The color conversion: from the colorimetry of the source, from its caps, to RGB, or to BT.601 limited range for a
+// YUV destination, as OpenVINO™ and OpenCV convert it to RGB afterwards. Left unset, the driver picks BT.601 or BT.709
+// by the size of the source region, so the ROIs of an HD frame were converted unlike the frame itself.
+void SetColorStandards(const YuvColorimetry &src_colorimetry, int dst_fourcc,
+                       VAProcPipelineParameterBuffer &pipeline_param) {
+    if (src_colorimetry.matrix == YuvColorimetry::Matrix::UNKNOWN)
+        return;
+    pipeline_param.surface_color_standard = ToVaColorStandard(src_colorimetry.matrix);
+    pipeline_param.input_color_properties.color_range =
+        src_colorimetry.full_range ? VA_SOURCE_RANGE_FULL : VA_SOURCE_RANGE_REDUCED;
+    if (IsYuvFourCC(dst_fourcc)) {
+        pipeline_param.output_color_standard = VAProcColorStandardBT601;
+        pipeline_param.output_color_properties.color_range = VA_SOURCE_RANGE_REDUCED;
+    } else {
+        pipeline_param.output_color_standard = VAProcColorStandardSRGB;
+        pipeline_param.output_color_properties.color_range = VA_SOURCE_RANGE_FULL;
+    }
+}
+
 } // anonymous namespace
 
 std::mutex VaApiConverter::_convert_mutex;
@@ -239,7 +280,9 @@ void VaApiConverter::SetupPipelineRegionsWithCustomParams(const InputImageLayerD
         if (src_surface_region.height)
             resize_scale_param_y = safe_convert<double>(input_height_except_padding) / src_surface_region.height;
 
-        if (pre_proc_info->getResizeType() == InputImageLayerDesc::Resize::ASPECT_RATIO) {
+        const auto resize_type = pre_proc_info->getResizeType();
+        if (resize_type == InputImageLayerDesc::Resize::ASPECT_RATIO ||
+            resize_type == InputImageLayerDesc::Resize::ASPECT_RATIO_PAD) {
             resize_scale_param_x = resize_scale_param_y = std::min(resize_scale_param_x, resize_scale_param_y);
         }
 
@@ -336,9 +379,16 @@ void VaApiConverter::SetupPipelineRegionsWithCustomParams(const InputImageLayerD
         }
     }
 
-    // Add padding for The padding and padding from aspect-ratio resize
-    dst_surface_region.x = (dst_width - dst_surface_region.width) / 2;
-    dst_surface_region.y = (dst_height - dst_surface_region.height) / 2;
+    // Add padding for The padding and padding from aspect-ratio resize. Aspect-ratio-pad (Model API's "fit_to_window")
+    // places the image at the top-left corner instead, padded at the bottom and right, as the OpenCV pre-processing
+    // does.
+    if (pre_proc_info->getResizeType() == InputImageLayerDesc::Resize::ASPECT_RATIO_PAD) {
+        dst_surface_region.x = 0;
+        dst_surface_region.y = 0;
+    } else {
+        dst_surface_region.x = (dst_width - dst_surface_region.width) / 2;
+        dst_surface_region.y = (dst_height - dst_surface_region.height) / 2;
+    }
 
     if (image_transform_info)
         image_transform_info->PaddingHasDone(safe_convert<size_t>(dst_surface_region.x),
@@ -376,6 +426,7 @@ void VaApiConverter::Convert(const Image &src, VaApiImage &va_api_dst, const Inp
     std::memset(&pipeline_param, 0, sizeof(pipeline_param));
 
     pipeline_param.surface = src_surface;
+    SetColorStandards(src.colorimetry, dst.format, pipeline_param);
 
     // Scale and csc mode
     pipeline_param.filter_flags = va_api_dst.scaling_flags;

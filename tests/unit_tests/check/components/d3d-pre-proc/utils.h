@@ -78,6 +78,10 @@ void ExpectQuadrants(const BgraImage &image, uint32_t x0, uint32_t y0, uint32_t 
 // A pattern with a distinct value in every channel of every pixel of a small image.
 Bgra UniquePixel(uint32_t x, uint32_t y);
 
+// The pixel of a YUV value converted with the color matrix of luma coefficients Kr and Kb, as ITU-R BT.601, BT.709
+// and BT.2020 define it. In limited range, Y is in [16, 235] and U, V are in [16, 240].
+Bgra YuvToBgra(double kr, double kb, bool full_range, uint8_t y, uint8_t u, uint8_t v);
+
 // -- D3D11 --------------------------------------------------------------------
 
 // nullptr when there is no D3D11 adapter.

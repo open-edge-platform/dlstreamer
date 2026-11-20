@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (C) 2020-2025 Intel Corporation
+ * Copyright (C) 2020-2026 Intel Corporation
  *
  * SPDX-License-Identifier: MIT
  ******************************************************************************/
@@ -111,4 +111,28 @@ TEST_F(VAAPIConverterSurfaceTest, VAAPIConverterSurfaceTestConvert) {
     VaApiImage *dst_va_image_raw_ptr = dst_va_image.get();
 
     ASSERT_NO_THROW(va_converter->Convert(src_image, *dst_va_image_raw_ptr));
+}
+
+TEST_F(VAAPIConverterSurfaceTest, VAAPIConverterSurfaceTestConvertWithColorimetry) {
+    // The color matrices and ranges the caps can give, to a YUV and to an RGB destination: the driver must accept the
+    // color standards they map to, SMPTE 240M and FCC included, which it doesn't convert itself
+    auto va_converter = std::unique_ptr<VaApiConverter>(new VaApiConverter(va_context.get()));
+
+    int fd;
+    Image src_image = createSurfaceImage(fd);
+
+    for (auto dst_format : {FourCC::FOURCC_NV12, FourCC::FOURCC_RGBP}) {
+        auto dst_va_image =
+            std::unique_ptr<VaApiImage>(new VaApiImage(va_context.get(), 640, 480, dst_format, memory_type));
+        for (auto matrix :
+             {YuvColorimetry::Matrix::BT601, YuvColorimetry::Matrix::BT709, YuvColorimetry::Matrix::BT2020,
+              YuvColorimetry::Matrix::SMPTE240M, YuvColorimetry::Matrix::FCC}) {
+            for (bool full_range : {false, true}) {
+                SCOPED_TRACE(testing::Message() << "destination " << dst_format << ", matrix "
+                                                << static_cast<int>(matrix) << ", full range " << full_range);
+                src_image.colorimetry = {matrix, full_range};
+                ASSERT_NO_THROW(va_converter->Convert(src_image, *dst_va_image));
+            }
+        }
+    }
 }

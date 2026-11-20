@@ -109,6 +109,48 @@ TEST_P(VAAPIConverterCentralResizeTest, FillsTargetWithCenteredCrop) {
     EXPECT_EQ(transform->croped_border_size_y, static_cast<size_t>(c.expected_crop.y * scale_y + 0.5));
 }
 
+class VAAPIConverterAspectRatioTest : public testing::Test {
+  protected:
+    std::unique_ptr<VaApiContext> va_context;
+    int drm_fd = -1;
+    VASurfaceID surface_id = VA_INVALID_SURFACE;
+
+    void SetUp() override {
+        va_context.reset(new VaApiContext(createVASurface(surface_id, drm_fd)));
+    }
+};
+
+// Aspect-ratio-pad (Model API's "fit_to_window") keeps the aspect ratio as aspect-ratio does, but places the image at
+// the top-left corner, padded at the bottom and right, as the OpenCV and D3D pre-processors do. Aspect-ratio centers
+// it.
+TEST_F(VAAPIConverterAspectRatioTest, AspectRatioPadIsTopLeftAndAspectRatioIsCentered) {
+    for (auto resize : {InputImageLayerDesc::Resize::ASPECT_RATIO, InputImageLayerDesc::Resize::ASPECT_RATIO_PAD}) {
+        SCOPED_TRACE(testing::Message() << "resize " << static_cast<int>(resize));
+        const auto pre_proc_info = std::make_shared<InputImageLayerDesc>(
+            resize, InputImageLayerDesc::Crop::NO, InputImageLayerDesc::ColorSpace::NO,
+            InputImageLayerDesc::RangeNormalization(), InputImageLayerDesc::DistribNormalization());
+        auto transform = std::make_shared<ImageTransformationParams>();
+
+        TestableVaApiConverter converter(va_context.get());
+        VARectangle src_region = {0, 0, 200, 100};
+        VARectangle dst_region = {0, 0, 200, 100};
+        VAProcPipelineParameterBuffer pipeline_param = {};
+
+        converter.SetupPipelineRegionsWithCustomParams(pre_proc_info, 200, 100, 128, 128, src_region, dst_region,
+                                                       pipeline_param, transform);
+
+        const int16_t expected_y = resize == InputImageLayerDesc::Resize::ASPECT_RATIO_PAD ? 0 : 32;
+        EXPECT_EQ(dst_region.x, 0);
+        EXPECT_EQ(dst_region.y, expected_y);
+        EXPECT_EQ(dst_region.width, 128);
+        EXPECT_EQ(dst_region.height, 64);
+        EXPECT_DOUBLE_EQ(transform->resize_scale_x, 0.64);
+        EXPECT_DOUBLE_EQ(transform->resize_scale_y, 0.64);
+        EXPECT_EQ(transform->padding_size_x, 0u);
+        EXPECT_EQ(transform->padding_size_y, static_cast<size_t>(expected_y));
+    }
+}
+
 INSTANTIATE_TEST_SUITE_P(CentralResize, VAAPIConverterCentralResizeTest,
                          testing::Combine(testing::ValuesIn(central_resize_cases),
                                           testing::Values(InputImageLayerDesc::Resize::NO,

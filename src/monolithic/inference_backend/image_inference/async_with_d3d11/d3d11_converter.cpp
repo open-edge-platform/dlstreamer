@@ -7,6 +7,7 @@
 #include "d3d11_converter.h"
 
 #include "dlstreamer/d3d11/device_lock.h"
+#include "inference_backend/gst_colorimetry.h"
 #include "inference_backend/logger.h"
 #include "inference_backend/pre_proc.h"
 #include "safe_arithmetic.hpp"
@@ -14,6 +15,7 @@
 #include <algorithm>
 #include <cstring>
 #include <stdexcept>
+#include <string>
 
 using namespace InferenceBackend;
 
@@ -43,7 +45,8 @@ uint64_t MakeBorderColor(uint8_t r, uint8_t g, uint8_t b) {
 } // namespace
 
 D3D11Converter::D3D11Converter(GstD3D11Device *device, uint32_t src_width, uint32_t src_height, DXGI_FORMAT src_format,
-                               uint32_t dst_width, uint32_t dst_height, DXGI_FORMAT dst_format)
+                               uint32_t dst_width, uint32_t dst_height, DXGI_FORMAT dst_format,
+                               const YuvColorimetry &src_colorimetry)
     : _device(device), _src_width(src_width), _src_height(src_height), _dst_width(dst_width), _dst_height(dst_height),
       _src_format(src_format) {
 
@@ -58,6 +61,7 @@ D3D11Converter::D3D11Converter(GstD3D11Device *device, uint32_t src_width, uint3
 
     GstVideoInfo in_info, out_info;
     gst_video_info_set_format(&in_info, gst_src_fmt, src_width, src_height);
+    SetYuvColorimetry(in_info, src_colorimetry);
     gst_video_info_set_format(&out_info, gst_dst_fmt, dst_width, dst_height);
 
     // Prefer the shader backend; the video processor is kept only as a fallback for inputs
@@ -75,8 +79,14 @@ D3D11Converter::D3D11Converter(GstD3D11Device *device, uint32_t src_width, uint3
     // Enable fill-border for padding support
     g_object_set(_converter, "fill-border", TRUE, nullptr);
 
-    GVA_INFO("D3D11Converter created: %ux%u (fmt=%u) -> %ux%u (fmt=%u)", src_width, src_height, src_format, dst_width,
-             dst_height, dst_format);
+    std::string src_colors;
+    if (GST_VIDEO_INFO_IS_YUV(&in_info)) {
+        const YuvColorimetry colorimetry = YuvColorimetryFromVideoInfo(in_info);
+        src_colors =
+            std::string(", ") + colorimetry.MatrixName() + (colorimetry.full_range ? " full" : " limited") + " range";
+    }
+    GVA_INFO("D3D11Converter created: %ux%u (fmt=%u%s) -> %ux%u (fmt=%u)", src_width, src_height, src_format,
+             src_colors.c_str(), dst_width, dst_height, dst_format);
 }
 
 D3D11Converter::~D3D11Converter() {
@@ -139,7 +149,9 @@ void D3D11Converter::SetupPreprocessing(const InputImageLayerDesc::Ptr &pre_proc
         if (src_rect_height)
             resize_scale_param_y = safe_convert<double>(input_height_except_padding) / src_rect_height;
 
-        if (pre_proc_info->getResizeType() == InputImageLayerDesc::Resize::ASPECT_RATIO)
+        const auto resize_type = pre_proc_info->getResizeType();
+        if (resize_type == InputImageLayerDesc::Resize::ASPECT_RATIO ||
+            resize_type == InputImageLayerDesc::Resize::ASPECT_RATIO_PAD)
             resize_scale_param_x = resize_scale_param_y = (std::min)(resize_scale_param_x, resize_scale_param_y);
 
         resize_scale_param_x *= additional_crop_scale_param;
@@ -224,9 +236,14 @@ void D3D11Converter::SetupPreprocessing(const InputImageLayerDesc::Ptr &pre_proc
         }
     }
 
-    // Compute final destination rect (centered with padding)
-    int dest_x = (_dst_width - dst_region_width) / 2;
-    int dest_y = (_dst_height - dst_region_height) / 2;
+    // Compute final destination rect: centered, the rest is padding. Aspect-ratio-pad (Model API's "fit_to_window")
+    // places it at the top-left corner instead, padded at the bottom and right, as the OpenCV pre-processing does.
+    int dest_x = 0;
+    int dest_y = 0;
+    if (pre_proc_info->getResizeType() != InputImageLayerDesc::Resize::ASPECT_RATIO_PAD) {
+        dest_x = (_dst_width - dst_region_width) / 2;
+        dest_y = (_dst_height - dst_region_height) / 2;
+    }
 
     if (image_transform_info)
         image_transform_info->PaddingHasDone(dest_x, dest_y);

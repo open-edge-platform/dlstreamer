@@ -77,15 +77,15 @@ class ImageInferenceAsyncD3D12 : public ImageInference {
     // Row pitch of the CPU staging copy (256-byte aligned by D3D12), for the system-memory path.
     uint32_t _dst_row_pitch = 0;
 
-    // Converters, one per source size/format: streams of different resolutions can share a
+    // Converters, one per source size/format/colorimetry: streams of different resolutions can share a
     // model instance, and rebuilding the converter on every switch is expensive.
-    using ConverterKey = std::tuple<uint32_t, uint32_t, DXGI_FORMAT>;
+    using ConverterKey = std::tuple<uint32_t, uint32_t, DXGI_FORMAT, YuvColorimetry::Matrix, bool>;
     using ConverterMap = std::map<ConverterKey, std::unique_ptr<D3D12Converter>>;
     ConverterMap _converters; // on the dst device
     std::mutex _converter_mutex;
 
     D3D12Converter &GetConverter(ConverterMap &converters, GstD3D12Device *device, uint32_t src_width,
-                                 uint32_t src_height, DXGI_FORMAT src_format);
+                                 uint32_t src_height, DXGI_FORMAT src_format, const YuvColorimetry &src_colorimetry);
 
     struct TexturePool {
         std::vector<GstMemory *> free;
