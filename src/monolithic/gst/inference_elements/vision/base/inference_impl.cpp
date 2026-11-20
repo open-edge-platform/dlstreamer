@@ -23,6 +23,7 @@
 #include "inference_backend/pre_proc.h"
 #include "logger_functions.h"
 #include "model_proc_provider.h"
+#include "openvino_core.h"
 #include "processor_types.h"
 #include "region_of_interest.h"
 #include "safe_arithmetic.hpp"
@@ -30,16 +31,21 @@
 #include "utils.h"
 #include "video_frame.h"
 
+#include <algorithm>
 #include <assert.h>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <exception>
 #include <gst/analytics/analytics.h>
+#include <limits>
 #include <map>
 #include <memory>
 #include <openvino/runtime/core.hpp>
 #include <openvino/runtime/properties.hpp>
 #include <regex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -49,6 +55,7 @@
 #include "vaapi_utils.h"
 #endif
 #ifdef _WIN32
+#include "d3d12_surface_sharing.h"
 #include "dlstreamer/openvino/utils.h"
 #endif
 
@@ -59,6 +66,21 @@ namespace {
 
 const int DEFAULT_GPU_DRM_ID = 128;          // -> /dev/dri/renderD128
 const int MAX_STREAMS_SHARING_VADISPLAY = 4; // Maximum number of streams sharing the same VADisplay context
+// A frame whose decoded surface cannot be synchronised is skipped; this many in a row (~2 s at 15 fps) means the device
+// is not recovering and the element fails instead.
+constexpr unsigned kMaxConsecutiveFrameSyncFailures = 30;
+
+// Whether inference will run batched: batch-size above 1, or 0 (auto) resolving to above 1 the way the OpenVINO backend
+// resolves it.
+bool IsBatched(const std::map<std::string, std::string> &base_config) {
+    const auto it = base_config.find(KEY_BATCH_SIZE);
+    if (it == base_config.end())
+        return false;
+    int batch = std::stoi(it->second);
+    if (batch == 0)
+        batch = OpenVino::GetDeviceOptimalBatchSize(base_config.at(KEY_DEVICE));
+    return batch > 1;
+}
 
 inline std::shared_ptr<Allocator> CreateAllocator(const char *const allocator_name) {
     std::shared_ptr<Allocator> allocator;
@@ -133,6 +155,8 @@ inline std::string ImagePreprocessorTypeToString(ImagePreprocessorType type) {
         return "D3D12";
     case ImagePreprocessorType::D3D12_SURFACE_SHARING:
         return "D3D12_SURFACE_SHARING";
+    case ImagePreprocessorType::OPENCL:
+        return "OPENCL";
     default:
         return "UNKNOWN";
     }
@@ -159,6 +183,8 @@ inline const char *ImagePreprocessorTypeToPropertyValue(ImagePreprocessorType ty
         return "d3d12";
     case ImagePreprocessorType::D3D12_SURFACE_SHARING:
         return "d3d12-surface-sharing";
+    case ImagePreprocessorType::OPENCL:
+        return "opencl";
     default:
         return "unknown";
     }
@@ -176,7 +202,8 @@ ImagePreprocessorType ImagePreprocessorTypeFromString(const std::string &image_p
         {"d3d11", ImagePreprocessorType::D3D11},
         {"d3d11-surface-sharing", ImagePreprocessorType::D3D11_SURFACE_SHARING},
         {"d3d12", ImagePreprocessorType::D3D12},
-        {"d3d12-surface-sharing", ImagePreprocessorType::D3D12_SURFACE_SHARING}};
+        {"d3d12-surface-sharing", ImagePreprocessorType::D3D12_SURFACE_SHARING},
+        {"opencl", ImagePreprocessorType::OPENCL}};
 
     for (auto &elem : preprocessor_types) {
         if (image_preprocessor_name == elem.first)
@@ -348,6 +375,47 @@ bool IsModelProcSupportedForVaapiSurfaceSharing(
     return true;
 }
 
+// The model-proc pre-processing the OpenCL kernels do: any resize except aspect-ratio-multiple-of, crop and padding,
+// into a BGR or RGB model.
+bool IsModelProcSupportedForOpencl(const std::vector<ModelInputProcessorInfo::Ptr> &model_input_processor_info) {
+    for (const auto &it : model_input_processor_info) {
+        if (!it || it->format != "image")
+            continue;
+        auto input_desc = PreProcParamsParser(it->params).parse();
+        if (!input_desc)
+            continue;
+        const auto color_space = input_desc->getTargetColorSpace();
+        if (input_desc->isAspectRatioMultipleOfResize() ||
+            (color_space != PreProcColorSpace::NO && color_space != PreProcColorSpace::BGR &&
+             color_space != PreProcColorSpace::RGB))
+            return false;
+    }
+    return true;
+}
+
+// The memory types and formats the OpenCL pre-processing reads (see opencl/opencl_frame_source.h).
+bool IsInputSupportedForOpencl(CapsFeature caps, GstVideoInfo *input_video_info) {
+    const GstVideoFormat format = GST_VIDEO_INFO_FORMAT(input_video_info);
+    switch (caps) {
+    case SYSTEM_MEMORY_CAPS_FEATURE:
+        return format == GST_VIDEO_FORMAT_NV12 || format == GST_VIDEO_FORMAT_I420 || format == GST_VIDEO_FORMAT_BGRx ||
+               format == GST_VIDEO_FORMAT_BGRA || format == GST_VIDEO_FORMAT_RGBx || format == GST_VIDEO_FORMAT_RGBA ||
+               format == GST_VIDEO_FORMAT_BGR || format == GST_VIDEO_FORMAT_RGB;
+#ifndef _WIN32
+    case VA_SURFACE_CAPS_FEATURE:
+    case VA_MEMORY_CAPS_FEATURE:
+    case DMA_BUF_CAPS_FEATURE:
+        return format == GST_VIDEO_FORMAT_NV12;
+#else
+    case D3D11_MEMORY_CAPS_FEATURE:
+        return format == GST_VIDEO_FORMAT_NV12 || format == GST_VIDEO_FORMAT_BGRA || format == GST_VIDEO_FORMAT_RGBA ||
+               format == GST_VIDEO_FORMAT_BGRx;
+#endif
+    default:
+        return false;
+    }
+}
+
 bool IsPreprocSupported(ImagePreprocessorType preproc,
                         const std::vector<ModelInputProcessorInfo::Ptr> &model_input_processor_info,
                         GstVideoInfo *input_video_info, const std::map<std::string, std::string> base_config) {
@@ -356,6 +424,8 @@ bool IsPreprocSupported(ImagePreprocessorType preproc,
     // D3D surface sharing needs OV's GPU remote context, which exists only for a single
     // GPU device ("GPU", "GPU.<N>").
     bool isSingleGpu = (base_config.at(KEY_DEVICE).rfind("GPU", 0) == 0);
+    // D3D12 surface sharing can also feed a single NPU, through a D3D12 cross-adapter shared heap.
+    bool isSingleNpu = (base_config.at(KEY_DEVICE).rfind("NPU", 0) == 0);
     switch (preproc) {
     case ImagePreprocessorType::IE:
         return !isNpu && !isCustomLib && IsModelProcSupportedForIE(model_input_processor_info, input_video_info);
@@ -373,7 +443,11 @@ bool IsPreprocSupported(ImagePreprocessorType preproc,
     case ImagePreprocessorType::D3D12:
         return !isCustomLib && IsModelProcSupportedForD3D(model_input_processor_info);
     case ImagePreprocessorType::D3D12_SURFACE_SHARING:
-        return isSingleGpu && !isCustomLib && IsModelProcSupportedForD3D(model_input_processor_info);
+        return (isSingleGpu || isSingleNpu) && !isCustomLib && IsModelProcSupportedForD3D(model_input_processor_info);
+    case ImagePreprocessorType::OPENCL:
+        return !isCustomLib && IsModelProcSupportedForOpencl(model_input_processor_info) &&
+               IsInputSupportedForOpencl(static_cast<CapsFeature>(std::stoi(base_config.at(KEY_CAPS_FEATURE))),
+                                         input_video_info);
     case ImagePreprocessorType::AUTO:
     default:
         return false;
@@ -409,7 +483,13 @@ GetPreferredImagePreproc(CapsFeature caps, const std::vector<ModelInputProcessor
         const auto system = is_d3d12 ? ImagePreprocessorType::D3D12 : ImagePreprocessorType::D3D11;
         const auto sharing =
             is_d3d12 ? ImagePreprocessorType::D3D12_SURFACE_SHARING : ImagePreprocessorType::D3D11_SURFACE_SHARING;
-        if ((device.find("NPU") != std::string::npos) || (device.find("AUTO") != std::string::npos) ||
+        // D3D12 surface sharing also serves a single NPU (D3D12 cross-adapter shared heap); D3D11 does not.
+        // Only unbatched on NPU: a batch is a list of imported heap tensors there, which ran ~43% slower
+        // than d3d12 writing the request's own batched tensor (mobilenetv2, batch-size 4).
+        const bool is_npu = device.rfind("NPU", 0) == 0;
+        const bool sharing_device = is_d3d12 ? (device.rfind("GPU", 0) == 0 || (is_npu && !IsBatched(base_config)))
+                                             : device.find("NPU") == std::string::npos;
+        if (!sharing_device || (device.find("AUTO") != std::string::npos) ||
             (device.find("MULTI") != std::string::npos) ||
             !IsPreprocSupported(sharing, model_input_processor_info, input_video_info, base_config)) {
             result = system;
@@ -481,6 +561,17 @@ void setPreprocessorType(InferenceConfig &config,
             selected_preprocessor = ImagePreprocessorType::D3D12;
             GVA_WARNING("'pre-process-backend=d3d12-surface-sharing' not supported with current settings, falling back "
                         "to 'pre-process-backend=d3d12'");
+        } else if (current == ImagePreprocessorType::OPENCL) {
+            // What would have been selected automatically. VA frames reach a device other than the GPU only with
+            // 'opencl' (the caps of other backends drop them), so they need VPP into system memory.
+            selected_preprocessor =
+                GetPreferredImagePreproc(caps, model_input_processor_info, input_video_info, config[KEY_BASE]);
+            if (selected_preprocessor == ImagePreprocessorType::VAAPI_SURFACE_SHARING &&
+                config[KEY_BASE][KEY_DEVICE].rfind("GPU", 0) != 0)
+                selected_preprocessor = ImagePreprocessorType::VAAPI_SYSTEM;
+            GVA_WARNING("'pre-process-backend=opencl' not supported with current settings, falling back to "
+                        "'pre-process-backend=%s'",
+                        ImagePreprocessorTypeToPropertyValue(selected_preprocessor));
         } else {
             // Throw an error if no suitable fallback is available
             throw std::runtime_error(
@@ -759,10 +850,11 @@ MemoryType GetMemoryType(MemoryType input_image_memory_type, ImagePreprocessorTy
         switch (image_preprocessor_type) {
         case ImagePreprocessorType::OPENCV:
         case ImagePreprocessorType::IE:
+        case ImagePreprocessorType::OPENCL:
             type = MemoryType::SYSTEM;
             break;
         default:
-            throw std::invalid_argument("For system memory only supports ie, opencv image preprocessors");
+            throw std::invalid_argument("For system memory only supports ie, opencv, opencl image preprocessors");
         }
         break;
     }
@@ -775,6 +867,7 @@ MemoryType GetMemoryType(MemoryType input_image_memory_type, ImagePreprocessorTy
             break;
         case ImagePreprocessorType::VAAPI_SURFACE_SHARING:
         case ImagePreprocessorType::VAAPI_SYSTEM:
+        case ImagePreprocessorType::OPENCL:
             type = input_image_memory_type;
             break;
         default:
@@ -1024,7 +1117,8 @@ bool canReuseSharedD3D12Ctx(GvaBaseInference *gva_base_inference) {
     if (!gva_base_inference->priv->d3d12_device)
         return false;
 
-    // Non-GPU devices convert into system memory: keep the upstream device (see the D3D11 twin).
+    // Non-GPU devices keep the upstream device: they convert into system memory (see the D3D11 twin), or
+    // for NPU surface sharing into a cross-adapter heap, which the NPU imports from any adapter.
     if (device.rfind("GPU", 0) != 0)
         return true;
 
@@ -1071,9 +1165,29 @@ dlstreamer::ContextPtr createD3D12Display(GvaBaseInference *gva_base_inference) 
 void avoidCrossAdapterSurfaceSharing(GvaBaseInference *gva_base_inference, InferenceConfig &ie_config) {
     const auto preproc = static_cast<ImagePreprocessorType>(std::stoi(ie_config[KEY_BASE][KEY_PRE_PROCESSOR_TYPE]));
     const bool is_d3d12 = preproc == ImagePreprocessorType::D3D12_SURFACE_SHARING;
-    if (!is_d3d12 && preproc != ImagePreprocessorType::D3D11_SURFACE_SHARING)
+    // The OpenCL pre-processing imports the D3D11 frames into OpenVINO's OpenCL context too, if the device is a GPU.
+    const bool is_opencl = preproc == ImagePreprocessorType::OPENCL;
+    if (!is_d3d12 && preproc != ImagePreprocessorType::D3D11_SURFACE_SHARING && !is_opencl)
+        return;
+    if (is_opencl &&
+        GetMemoryType(static_cast<CapsFeature>(std::stoi(ie_config[KEY_BASE][KEY_CAPS_FEATURE]))) != MemoryType::D3D11)
         return;
     const auto &upstream = is_d3d12 ? gva_base_inference->priv->d3d12_device : gva_base_inference->priv->d3d11_device;
+    // The NPU imports a D3D12 cross-adapter heap, which works from any adapter, but not every adapter can create
+    // one. The frames are converted on their own device, so that is the one to check.
+    if (is_d3d12 && std::string(gva_base_inference->device).rfind("NPU", 0) == 0) {
+        auto *frames_device =
+            upstream ? static_cast<GstD3D12Device *>(upstream->handle(dlstreamer::BaseContext::key::d3d12_device))
+                     : nullptr;
+        if (frames_device && !D3D12SurfaceSharing::is_npu_export_supported(frames_device)) {
+            GVA_WARNING("The frames' D3D12 device can't create a cross-adapter heap for %s: falling back to "
+                        "'pre-process-backend=d3d12'",
+                        gva_base_inference->device);
+            ie_config[KEY_BASE][KEY_PRE_PROCESSOR_TYPE] =
+                std::to_string(static_cast<int>(ImagePreprocessorType::D3D12));
+        }
+        return;
+    }
     if (!upstream ||
         (is_d3d12 ? canReuseSharedD3D12Ctx(gva_base_inference) : canReuseSharedD3D11Ctx(gva_base_inference)))
         return;
@@ -1088,6 +1202,26 @@ void avoidCrossAdapterSurfaceSharing(GvaBaseInference *gva_base_inference, Infer
                 "'pre-process-backend=%s'",
                 gva_base_inference->device, is_d3d12 ? "d3d12" : "d3d11");
     ie_config[KEY_BASE][KEY_PRE_PROCESSOR_TYPE] = std::to_string(static_cast<int>(fallback));
+}
+#endif
+
+#ifndef _WIN32
+// The OpenCL pre-processing runs its kernels on the GPU the VA frames are on. For inference on another GPU they could
+// not write the model input in OpenVINO's context: fall back to VA surface sharing, which copies between the GPUs.
+void avoidCrossGpuOpencl(GvaBaseInference *gva_base_inference, InferenceConfig &ie_config) {
+    const auto preproc = static_cast<ImagePreprocessorType>(std::stoi(ie_config[KEY_BASE][KEY_PRE_PROCESSOR_TYPE]));
+    const auto caps = static_cast<CapsFeature>(std::stoi(ie_config[KEY_BASE][KEY_CAPS_FEATURE]));
+    const std::string device(gva_base_inference->device);
+    if (preproc != ImagePreprocessorType::OPENCL || GetMemoryType(caps) != MemoryType::VAAPI ||
+        device.rfind("GPU", 0) != 0 || !gva_base_inference->priv->va_display)
+        return;
+    // Any number of streams: the frames can only be read on their display.
+    if (canReuseSharedVADispCtx(gva_base_inference, static_cast<size_t>(std::numeric_limits<long>::max())))
+        return;
+    GVA_WARNING("The frames are on another GPU than %s: falling back to 'pre-process-backend=va-surface-sharing'",
+                device.c_str());
+    ie_config[KEY_BASE][KEY_PRE_PROCESSOR_TYPE] =
+        std::to_string(static_cast<int>(ImagePreprocessorType::VAAPI_SURFACE_SHARING));
 }
 #endif
 
@@ -1287,6 +1421,8 @@ InferenceImpl::Model InferenceImpl::CreateModel(GvaBaseInference *gva_base_infer
     setPreprocessorType(ie_config, model.input_processor_info, gva_base_inference->info);
 #ifdef _WIN32
     avoidCrossAdapterSurfaceSharing(gva_base_inference, ie_config);
+#else
+    avoidCrossGpuOpencl(gva_base_inference, ie_config);
 #endif
     memory_type =
         GetMemoryType(GetMemoryType(static_cast<CapsFeature>(std::stoi(ie_config[KEY_BASE][KEY_CAPS_FEATURE]))),
@@ -1318,7 +1454,11 @@ InferenceImpl::Model InferenceImpl::CreateModel(GvaBaseInference *gva_base_infer
 
     dlstreamer::ContextPtr va_dpy;
     if (memory_type == MemoryType::VAAPI || memory_type == MemoryType::DMA_BUFFER) {
-        va_dpy = createVaDisplay(gva_base_inference);
+        // The OpenCL pre-processing reads the frames in a context on their own VA display, whatever the device.
+        if (preproc_type == ImagePreprocessorType::OPENCL && gva_base_inference->priv->va_display)
+            va_dpy = gva_base_inference->priv->va_display;
+        else
+            va_dpy = createVaDisplay(gva_base_inference);
 
         // Modify IE config for surface sharing
         if (static_cast<ImagePreprocessorType>(std::stoi(ie_config[KEY_BASE][KEY_PRE_PROCESSOR_TYPE])) ==
@@ -1444,9 +1584,36 @@ void InferenceImpl::FlushOutputs() {
     PushOutput();
 }
 
+// Deliver this element's frames in order from its own streaming thread. A blocked downstream queue parks this thread
+// inside gst_pad_push() (no locks held) and the queue wakes it the moment there is room, so there is no polling and
+// no other stream of the instance is affected. Stops at the first frame still in inference or being pushed by the
+// completion thread, unless wait_all: then it waits for them (EOS/FLUSH_STOP), bounded so a lost frame cannot hang
+// the event.
+void InferenceImpl::DrainOutput(GvaBaseInference *element, bool wait_all) {
+    std::unique_lock<std::mutex> lock(output_frames_mutex);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    for (;;) {
+        auto frame = std::find_if(output_frames.begin(), output_frames.end(),
+                                  [element](const OutputFrame &f) { return f.filter == element; });
+        if (frame == output_frames.end())
+            return;
+        if (frame->inference_count != 0 || frame->pushing) {
+            if (!wait_all)
+                return;
+            if (output_frames_cv.wait_until(lock, deadline) == std::cv_status::timeout) {
+                GVA_WARNING("<%s>: output frames still pending at EOS/flush", GST_ELEMENT_NAME(element));
+                return;
+            }
+            continue;
+        }
+        RecordClassificationHistory(*frame);
+        DeliverFrame(lock, frame);
+    }
+}
+
 void InferenceImpl::UpdateObjectClasses(const gchar *obj_classes_str) {
     // Lock mutex to avoid data race in case of shared inference instance in multichannel mode
-    std::unique_lock<std::mutex> lock(_mutex);
+    std::unique_lock<FairMutex> lock(_mutex);
 
     if (obj_classes_str && obj_classes_str[0])
         object_classes = Utils::splitString(obj_classes_str, ',');
@@ -1585,58 +1752,139 @@ void InferenceImpl::SetAffinityMask(const WinCorePinningMask &mask) {
 #endif
 
 /**
- * Acquires output_frames_mutex with std::lock_guard.
+ * Pushes every completed frame, in per-element order. Called on the completion thread. When the instance is shared,
+ * a frame whose downstream queue is (about to be) full is left for the element's streaming thread (DrainOutput)
+ * instead - a blocked push would pin an infer request of the shared pool to one slow stream - and
+ * output_frames_mutex is released around each push so other elements' completions never wait on a push.
+ * With a single element nothing else can use that request, so the push simply blocks here with the lock held, as
+ * before the shared-instance rework: releasing the lock only lets the streaming thread race the completion thread
+ * for output_frames_mutex, which measured 5-7% lower throughput on GPU detection + GPU classification.
+ * That lock-held push is only safe because IsShared() already counts every started element of the instance id
+ * (see countElementsWithIdUnlocked): a second element attaching while this thread blocks on a prerolling queue
+ * would wait for output_frames_mutex in DrainOutput() and the pipeline could never leave PAUSED.
  */
 void InferenceImpl::PushOutput() {
     ITT_TASK(__FUNCTION__);
-    std::lock_guard<std::mutex> guard(output_frames_mutex);
+    std::unique_lock<std::mutex> guard(output_frames_mutex);
+    const bool shared = IsShared();
 
     // track output queues that are full
     std::map<std::string, bool> output_full;
+    // elements with an earlier frame not yet completed or still being pushed: later frames wait to keep order
+    std::set<GvaBaseInference *> elements_pending;
 
     auto frame = output_frames.begin();
     while (frame != output_frames.end()) {
-        if ((*frame).inference_count != 0) {
-            break; // inference not completed yet
+        if ((*frame).inference_count != 0 || (*frame).pushing) {
+            elements_pending.insert((*frame).filter);
+            frame++;
+            continue;
         }
-
-        for (const std::shared_ptr<InferenceFrame> &inference_roi : (*frame).inference_rois) {
-            gint meta_id = 0;
-            if (inference_roi->roi.id >= 0) {
-                GMutexLockGuard guard(&inference_roi->gva_base_inference->meta_mutex);
-                GstAnalyticsRelationMeta *relation_meta = gst_buffer_get_analytics_relation_meta(inference_roi->buffer);
-                if (!relation_meta) {
-                    throw std::runtime_error("Failed to find relation meta");
-                }
-
-                GstAnalyticsODMtd od_mtd;
-                if (!gst_analytics_relation_meta_get_od_mtd(relation_meta, inference_roi->roi.id, &od_mtd)) {
-                    throw std::runtime_error("Failed to find od metadata");
-                }
-
-                if (!post_processing::sameRegion(&od_mtd, &inference_roi->roi)) {
-                    throw std::runtime_error("Roi and od meta are not the same region");
-                }
-
-                get_od_id(od_mtd, &meta_id);
-            }
-
-            for (const GstStructure *roi_classification : inference_roi->roi_classifications) {
-                UpdateClassificationHistory(meta_id, (*frame).filter, roi_classification);
-            }
+        if (elements_pending.count((*frame).filter)) {
+            frame++;
+            continue;
         }
 
         // 'output_frames' queue can be shared across streams and it is subject to HOL blocking
         // do not send frame to a blocked output, but check if there frames ready to non-blocked outputs
         GstObject *src = &(*frame).filter->base_transform.element.object;
-        if (CheckSrcPadBlocked(src) || output_full[src->name]) {
+        if (shared && (output_full[src->name] || CheckSrcPadBlocked(src))) {
             output_full[src->name] = true;
             frame++; // output blocked, try next frame
-        } else {
+            continue;
+        }
+        RecordClassificationHistory(*frame);
+        if (!shared) {
             PushBufferToSrcPad(*frame);
             frame = output_frames.erase(frame);
+            output_frames_cv.notify_all();
+            continue;
+        }
+        frame = DeliverFrame(guard, frame);
+    }
+}
+
+void InferenceImpl::RecordClassificationHistory(const OutputFrame &frame) {
+    for (const std::shared_ptr<InferenceFrame> &inference_roi : frame.inference_rois) {
+        gint meta_id = 0;
+        if (inference_roi->roi.id >= 0) {
+            GMutexLockGuard guard(&inference_roi->gva_base_inference->meta_mutex);
+            GstAnalyticsRelationMeta *relation_meta = gst_buffer_get_analytics_relation_meta(inference_roi->buffer);
+            if (!relation_meta) {
+                throw std::runtime_error("Failed to find relation meta");
+            }
+
+            GstAnalyticsODMtd od_mtd;
+            if (!gst_analytics_relation_meta_get_od_mtd(relation_meta, inference_roi->roi.id, &od_mtd)) {
+                throw std::runtime_error("Failed to find od metadata");
+            }
+
+            if (!post_processing::sameRegion(&od_mtd, &inference_roi->roi)) {
+                throw std::runtime_error("Roi and od meta are not the same region");
+            }
+
+            get_od_id(od_mtd, &meta_id);
+        }
+
+        for (const GstStructure *roi_classification : inference_roi->roi_classifications) {
+            UpdateClassificationHistory(meta_id, frame.filter, roi_classification);
         }
     }
+}
+
+/**
+ * Batches are filled across frames: a batch starts once batch-size images are submitted. Until then the frames of its
+ * images wait in 'output_frames', and so does every later frame, because frames leave in order. Each holds its buffer,
+ * with VA memory a surface that the decoder's pool replaces with a new one. With inference on ROIs, frames without
+ * ROIs add no images, so where ROIs are sparse, the wait and the number of waiting frames have no limit.
+ * This starts the partly filled batch once batch-size frames that run inference on ROIs have arrived since it took its
+ * first image. Full-frame inference does not need it: each frame adds an image, so a batch fills after batch-size
+ * frames. Called with _mutex held, for each frame that runs inference on ROIs, before its images are submitted.
+ */
+void InferenceImpl::StartStalePartialBatch() {
+    const uint64_t batch_id = model.inference->GetPartialBatchId();
+    if (batch_id == 0 || batch_id != partial_batch_id) {
+        // No partly filled batch, or a new one. With asynchronous pre-processing (VA), images reach the batch a little
+        // later than their frames arrive here, so the age is counted from when the batch is first seen, not opened.
+        partial_batch_id = batch_id;
+        partial_batch_age = 0;
+        return;
+    }
+    if (++partial_batch_age < model.inference->GetBatchSize())
+        return;
+    GVA_DEBUG("Starting a partly filled batch of model %s: %zu frames arrived without filling it", model.name.c_str(),
+              partial_batch_age);
+    model.inference->StartPartialBatch(batch_id);
+    partial_batch_id = 0;
+    partial_batch_age = 0;
+}
+
+/**
+ * Starts the partly filled batch, if any. Called with _mutex held, before waiting for frames to leave: they may wait
+ * for a batch that only later frames would fill.
+ */
+void InferenceImpl::StartPartialBatch() {
+    const uint64_t batch_id = model.inference->GetPartialBatchId();
+    if (batch_id != 0) {
+        GVA_DEBUG("Starting a partly filled batch of model %s: frames must leave first", model.name.c_str());
+        model.inference->StartPartialBatch(batch_id);
+    }
+    partial_batch_id = 0;
+    partial_batch_age = 0;
+}
+
+// Pushes `frame` with output_frames_mutex released (gst_pad_push may block) and erases it afterwards. The `pushing`
+// flag keeps every other thread from touching or reordering around it; std::list iterators stay valid meanwhile.
+std::list<InferenceImpl::OutputFrame>::iterator InferenceImpl::DeliverFrame(std::unique_lock<std::mutex> &lock,
+                                                                            std::list<OutputFrame>::iterator frame) {
+    frame->pushing = true;
+    OutputFrame to_push = *frame;
+    lock.unlock();
+    PushBufferToSrcPad(to_push);
+    lock.lock();
+    auto next = output_frames.erase(frame);
+    output_frames_cv.notify_all();
+    return next;
 }
 
 bool InferenceImpl::CheckSrcPadBlocked(GstObject *src) {
@@ -1666,17 +1914,23 @@ bool InferenceImpl::CheckSrcPadBlocked(GstObject *src) {
     const gchar *factory_name = factory ? gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory)) : nullptr;
 
     if (factory_name && strcmp(factory_name, "queue") == 0) {
-        guint buf_cnt = 0;
-        GstState state, pending;
+        guint buf_cnt = 0, max_buf = 0, bytes = 0, max_bytes = 0;
+        guint64 time = 0, max_time = 0;
+        g_object_get(dst, "current-level-buffers", &buf_cnt, "max-size-buffers", &max_buf, "current-level-bytes",
+                     &bytes, "max-size-bytes", &max_bytes, "current-level-time", &time, "max-size-time", &max_time,
+                     NULL);
 
-        g_object_get(dst, "current-level-buffers", &buf_cnt, NULL);
-
-        // use timeout instead of GST_CLOCK_TIME_NONE to avoid blocking
-        // NOTE: buf_cnt and state not queried atomically - acceptable as heuristic
-        gst_element_get_state(GST_ELEMENT(dst), &state, &pending, 10 * GST_MSECOND);
-
-        if ((buf_cnt > 1) && (state == GST_STATE_PAUSED)) {
-            blocked = true;
+        // The queue blocks its sink pad when one more buffer would exceed any of its limits. A blocked
+        // gst_pad_push from the completion thread would delay every completion of this instance, so the
+        // completion thread skips such a frame and the stream's own thread delivers it (DrainOutput),
+        // blocking only itself. Per-buffer size/duration are estimated from the queue's current contents.
+        if (buf_cnt > 0) {
+            const guint avg_bytes = bytes / buf_cnt;
+            const guint64 avg_time = time / buf_cnt;
+            if ((max_buf > 0 && buf_cnt + 1 >= max_buf) || (max_bytes > 0 && bytes + avg_bytes > max_bytes) ||
+                (max_time > 0 && time + avg_time > max_time)) {
+                blocked = true;
+            }
         }
     }
 
@@ -1721,6 +1975,10 @@ InferenceImpl::MakeInferenceResult(GvaBaseInference *gva_base_inference, Model &
 GstFlowReturn InferenceImpl::SubmitImages(GvaBaseInference *gva_base_inference,
                                           const std::vector<GstVideoRegionOfInterestMeta> &metas, GstBuffer *buffer) {
     ITT_TASK(__FUNCTION__);
+    // Regions handed to the backend or accounted as skipped. The caller has already queued the frame with a count of
+    // metas.size(), so on failure the remaining regions are taken off that count: otherwise the frame would wait for
+    // them forever and hold back every later frame of the element.
+    size_t accounted = 0;
     try {
         if (!gva_base_inference)
             throw std::invalid_argument("GvaBaseInference is null");
@@ -1745,10 +2003,12 @@ GstFlowReturn InferenceImpl::SubmitImages(GvaBaseInference *gva_base_inference,
 
         size_t i = 0;
         const auto execution_region = gva_base_inference->effective_inference_region;
+        // All regions of a frame share its decoded surface: a sync failure is counted once per frame, not per region.
+        bool frame_sync_failed = false;
         for (auto meta : metas) {
-            // Workaround for CodeCoverity
+            // Null check for Coverity; a throw (not a break) keeps the remaining regions accounted below.
             if (!image)
-                break;
+                throw std::logic_error("image released before the last region");
 
             ApplyImageBoundaries(image, &meta, execution_region, buffer);
             auto result = MakeInferenceResult(gva_base_inference, model, &meta, image, buffer);
@@ -1758,13 +2018,62 @@ GstFlowReturn InferenceImpl::SubmitImages(GvaBaseInference *gva_base_inference,
             // if completion callback is called before we exit this scope
             if (++i == metas.size())
                 image.reset();
+            // The backend takes over the result (and with it the image); only the frame is needed in case of a failure.
+            auto inference_frame = result->inference_frame;
+            if (frame_sync_failed) {
+                // The regions of a frame share its surface: once its sync failed, the remaining regions are accounted
+                // without syncing it again (under the instance lock). The image goes first, as after a failed submit.
+                result.reset();
+                UpdateOutputFrames(inference_frame);
+                ++accounted;
+                continue;
+            }
             std::map<std::string, InferenceBackend::InputLayerDesc::Ptr> input_preprocessors;
             if (!model.input_processor_info.empty() && gva_base_inference->input_prerocessors_factory)
                 input_preprocessors =
                     gva_base_inference->input_prerocessors_factory(model.inference, model.input_processor_info, &meta);
-            model.inference->SubmitImage(std::move(result), input_preprocessors);
+            // An exception from SubmitImage means the backend did not take the region.
+            try {
+                model.inference->SubmitImage(std::move(result), input_preprocessors);
+            } catch (const InferenceBackend::FrameSyncError &e) {
+                // Issue #1240: under multi-stream load the decoder flags a frame about once an hour (sts=23), and right
+                // after another GPU client died the sync can fail for a second or two (sts=1); the frames that follow
+                // (into the same surface too) are fine. Pass this frame on without inference results instead of
+                // stopping every stream of the process. A device that does not recover keeps failing on every frame:
+                // fail the element then, so that a wedged device is still reported quickly.
+                frame_sync_failed = true;
+                auto &priv = *gva_base_inference->priv;
+                const unsigned in_a_row = ++priv.consecutive_frame_sync_failures;
+                if (in_a_row >= kMaxConsecutiveFrameSyncFailures) {
+                    throw std::runtime_error(std::to_string(in_a_row) +
+                                             " consecutive frames could not be synchronised, the device is not "
+                                             "recovering (last failure: " +
+                                             e.what() + ")");
+                }
+                // On the bus so that it is visible without GST_DEBUG; rate-limited in case a stream delivers nothing
+                // but such frames.
+                const unsigned count = ++priv.frame_sync_failures;
+                if (count <= 10 || count % 1000 == 0) {
+                    GST_ELEMENT_WARNING(
+                        gva_base_inference, STREAM, DECODE,
+                        ("Skipping inference on a frame whose decoded surface could not be synchronised (VA status %d)",
+                         e.status()),
+                        ("frame %u skipped by this element, %u in a row: %s", count, in_a_row, e.what()));
+                }
+                GVA_WARNING("Skipping inference on a frame whose decoded surface could not be synchronised (VA "
+                            "status %d, frame %u skipped by this element, %u in a row): %s",
+                            e.status(), count, in_a_row, e.what());
+                // Account the region like a failed inference. The frame is delivered without results, in order, by
+                // the completion thread or by DrainOutput() on this element's next frame: no push is made here, under
+                // the instance lock.
+                UpdateOutputFrames(inference_frame);
+            }
+            ++accounted;
         }
+        if (!frame_sync_failed)
+            gva_base_inference->priv->consecutive_frame_sync_failures = 0;
     } catch (const std::exception &e) {
+        DiscardRegions(gva_base_inference, buffer, metas.size() - accounted);
         std::throw_with_nested(std::runtime_error("Failed to submit images to inference"));
     }
 
@@ -1778,7 +2087,10 @@ const InferenceImpl::Model &InferenceImpl::GetModel() const {
 
 GstFlowReturn InferenceImpl::TransformFrameIp(GvaBaseInference *gva_base_inference, GstBuffer *buffer) {
     ITT_TASK(__FUNCTION__);
-    std::unique_lock<std::mutex> lock(_mutex);
+    // Completed frames of this element that the completion thread could not push (output blocked) are delivered
+    // by this thread, before it takes the instance mutex: a paced sink then throttles only its own stream.
+    DrainOutput(gva_base_inference);
+    std::unique_lock<FairMutex> lock(_mutex);
 
     assert(gva_base_inference != nullptr && "Expected a valid pointer to gva_base_inference");
     assert(gva_base_inference->info != nullptr && "Expected a valid pointer to GstVideoInfo");
@@ -1847,6 +2159,9 @@ GstFlowReturn InferenceImpl::TransformFrameIp(GvaBaseInference *gva_base_inferen
         }
     }
 
+    if (status == INFERENCE_EXECUTED && gva_base_inference->effective_inference_region == ROI_LIST)
+        StartStalePartialBatch();
+
     // count number ROIs to run inference on
     size_t inference_count = (status == INFERENCE_EXECUTED) ? metas.size() : 0;
     gva_base_inference->frame_num++;
@@ -1859,16 +2174,8 @@ GstFlowReturn InferenceImpl::TransformFrameIp(GvaBaseInference *gva_base_inferen
         ITT_TASK("InferenceImpl::TransformFrameIp pushIntoOutputFramesQueue");
         std::unique_lock output_lock(output_frames_mutex);
 
-        // pause on accepting a new frame if downstream already blocks
-        GstObject *src = &gva_base_inference->base_transform.element.object;
-        while (CheckSrcPadBlocked(src)) {
-            output_lock.unlock();
-            lock.unlock();
-            GVA_INFO("Wait on blocking output <%s>", src->name);
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            lock.lock();
-            output_lock.lock();
-        }
+        // Backpressure comes from DrainOutput() above: this thread blocks there until its completed frames fit
+        // downstream, so the frames of one element in output_frames are bounded by the requests in flight.
 
         // schedule frames according to their presentation time
         if (!strcmp(gva_base_inference->scheduling_policy, "latency")) {
@@ -1880,10 +2187,18 @@ GstFlowReturn InferenceImpl::TransformFrameIp(GvaBaseInference *gva_base_inferen
 
             // pause if total number of buffered frames exceeds max number of frames in flight,
             // and frame presentation time is later than ones already queued
+            size_t queued = SIZE_MAX;
             while ((buffer->pts > latest_pts) &&
                    (output_frames.size() >
                     model.inference->GetNireq() * model.inference->GetBatchSize() * inference_interval)) {
+                // If no frame left during the last round, the queued frames wait for a batch that only this frame and
+                // later ones would fill: start it. Again in later rounds, as asynchronous pre-processing (VA) can
+                // still add images of queued frames to a new batch.
+                const bool stalled = output_frames.size() >= queued;
+                queued = output_frames.size();
                 output_lock.unlock();
+                if (stalled)
+                    StartPartialBatch();
                 lock.unlock();
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
                 lock.lock();
@@ -1924,14 +2239,28 @@ GstFlowReturn InferenceImpl::TransformFrameIp(GvaBaseInference *gva_base_inferen
  */
 void InferenceImpl::PushFramesIfInferenceFailed(
     std::vector<std::shared_ptr<InferenceBackend::ImageInference::IFrameBase>> frames) {
+    std::vector<GvaBaseInference *> elements;
     for (auto &frame : frames) {
         auto inference_result = std::dynamic_pointer_cast<InferenceResult>(frame);
         /* InferenceResult is inherited from IFrameBase */
         assert(inference_result.get() != nullptr && "Expected a valid InferenceResult");
 
         std::shared_ptr<InferenceFrame> inference_roi = inference_result->inference_frame;
+        if (std::find(elements.begin(), elements.end(), inference_roi->gva_base_inference) == elements.end())
+            elements.push_back(inference_roi->gva_base_inference);
         inference_result->image.reset(); // deleter will to not make buffer_unref, see 'SubmitImages' method
         UpdateOutputFrames(inference_roi);
+    }
+    // On the bus, so that it is visible without GST_DEBUG; rate-limited in case a whole stream fails
+    const unsigned count = failed_frames += static_cast<unsigned>(frames.size());
+    if (count <= 10 || count % 1000 < frames.size()) {
+        for (GvaBaseInference *element : elements) {
+            GST_ELEMENT_WARNING(element, STREAM, FAILED,
+                                ("Inference of a frame failed; the frame is passed on without inference results"),
+                                ("%u frame(s) of model instance '%s' failed so far, see the GVA_common debug log for "
+                                 "the reason",
+                                 count, element->model_instance_id ? element->model_instance_id : ""));
+        }
     }
     PushOutput();
 }
@@ -1951,21 +2280,41 @@ void InferenceImpl::UpdateOutputFrames(std::shared_ptr<InferenceFrame> &inferenc
     for (auto &output_frame : output_frames) {
         if (output_frame.buffer != inference_roi->buffer)
             continue;
-
-        /* only gvadetect or full-frame elements are affecting buffer */
-        if (inference_roi->gva_base_inference->type == GST_GVA_DETECT_TYPE ||
-            inference_roi->gva_base_inference->effective_inference_region == FULL_FRAME) {
-            if (output_frame.inference_count == 0)
-                // This condition is necessary if two items in output_frames refer to the same buffer.
-                // If current output_frame.inference_count equals 0, then inference for this output_frame
-                // already happened, but buffer wasn't pushed further by pipeline yet. We skip this buffer
-                // to find another, to which current inference callback really belongs
-                continue;
-        }
+        // Two entries can refer to the same buffer address: a frame whose regions are all done is pushed with the lock
+        // released, downstream may have freed its buffer already, and a newer frame of the element can have been
+        // allocated at the same address and queued behind it. The region belongs to the entry that still has regions
+        // outstanding. (Each element queues its own copy of the buffer, so entries of different elements never share
+        // an address while both are alive.)
+        if (output_frame.inference_count == 0)
+            continue;
         output_frame.inference_rois.push_back(inference_roi);
         --output_frame.inference_count;
         break;
     }
+    output_frames_cv.notify_all();
+}
+
+// Takes `count` regions that never reached the backend off the frame's count, so that the frame is delivered (without
+// their results) once the regions that are in flight complete. As in UpdateOutputFrames(), an entry whose count is
+// already zero is skipped (a frame being pushed whose address a newer frame may have taken over); the frame looked for
+// here still has at least `count` regions outstanding.
+void InferenceImpl::DiscardRegions(GvaBaseInference *element, GstBuffer *buffer, uint64_t count) {
+    if (count == 0)
+        return;
+    std::lock_guard<std::mutex> guard(output_frames_mutex);
+    for (auto &output_frame : output_frames) {
+        if (output_frame.buffer != buffer || output_frame.filter != element || output_frame.inference_count == 0)
+            continue;
+        if (count > output_frame.inference_count) {
+            GVA_WARNING("<%s>: %" G_GUINT64_FORMAT " regions to discard, but the frame has only %" G_GUINT64_FORMAT
+                        " outstanding",
+                        GST_ELEMENT_NAME(element), count, output_frame.inference_count);
+            count = output_frame.inference_count;
+        }
+        output_frame.inference_count -= count;
+        break;
+    }
+    output_frames_cv.notify_all();
 }
 
 namespace {

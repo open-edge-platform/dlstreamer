@@ -184,6 +184,12 @@ static bool is_roi_inference_needed(GvaBaseInference *gva_base_inference, guint6
     return true;
 }
 
+// 'opencl' pre-processes frames in GPU memory on their GPU, whatever the inference device, so it takes them for CPU
+// inference too.
+static bool gva_base_inference_takes_gpu_frames_for_any_device(GvaBaseInference *base_inference) {
+    return g_strcmp0(base_inference->pre_proc_type, "opencl") == 0;
+}
+
 static GstCaps *gva_base_inference_transform_caps(GstBaseTransform *trans, GstPadDirection direction, GstCaps *caps,
                                                   GstCaps *filter) {
     GvaBaseInference *base_inference = GVA_BASE_INFERENCE(trans);
@@ -192,15 +198,17 @@ static GstCaps *gva_base_inference_transform_caps(GstBaseTransform *trans, GstPa
     GstCaps *result =
         GST_BASE_TRANSFORM_CLASS(gva_base_inference_parent_class)->transform_caps(trans, direction, caps, filter);
 
-    // If device is CPU, filter out memory:VASurface, memory:VAMemory, memory:DMABuf
+    // If device is CPU, filter out memory:VASurface, memory:VAMemory, memory:DMABuf, except for 'opencl', which
+    // pre-processes GPU frames on the GPU for any device
+    const bool gpu_frames_for_any_device = gva_base_inference_takes_gpu_frames_for_any_device(base_inference);
     if (base_inference->device && g_strcmp0(base_inference->device, "CPU") == 0) {
         GstCaps *filtered = gst_caps_copy(result);
         for (gint i = gst_caps_get_size(filtered) - 1; i >= 0; --i) {
             GstCapsFeatures *features = gst_caps_get_features(filtered, i);
-            if ((gst_caps_features_contains(features, "memory:VASurface")) ||
-                (gst_caps_features_contains(features, "memory:VAMemory")) ||
-                (gst_caps_features_contains(features, "memory:DMABuf")) ||
-                (gst_caps_features_contains(features, "memory:D3D11Memory")) ||
+            if ((!gpu_frames_for_any_device && (gst_caps_features_contains(features, "memory:VASurface") ||
+                                                gst_caps_features_contains(features, "memory:VAMemory") ||
+                                                gst_caps_features_contains(features, "memory:DMABuf") ||
+                                                gst_caps_features_contains(features, "memory:D3D11Memory"))) ||
                 (gst_caps_features_contains(features, "memory:D3D12Memory"))) {
                 gst_caps_remove_structure(filtered, i);
                 GST_WARNING("Filtered out structure %d from caps, it contains unsupported memory type", i);
@@ -218,7 +226,8 @@ static GstCaps *gva_base_inference_transform_caps(GstBaseTransform *trans, GstPa
     // negotiated caps always match it.
     const gchar *pp = base_inference->pre_proc_type;
     if (pp && *pp) {
-        const bool keep_d3d11 = g_str_has_prefix(pp, "d3d11");
+        // 'opencl' imports D3D11 textures into OpenCL; D3D12 resources can't be.
+        const bool keep_d3d11 = g_str_has_prefix(pp, "d3d11") || g_str_equal(pp, "opencl");
         const bool keep_d3d12 = g_str_has_prefix(pp, "d3d12");
         GstCaps *filtered = gst_caps_copy(result);
         for (gint i = gst_caps_get_size(filtered) - 1; i >= 0; --i) {
@@ -499,13 +508,18 @@ void gva_base_inference_class_init(GvaBaseInferenceClass *klass) {
             "pre-process-backend", "Pre-processing method",
             "Select a pre-processing method (color conversion, resize and crop), "
 #ifdef _WIN32
-            "one of 'ie', 'opencv', 'd3d11', 'd3d11-surface-sharing', 'd3d12', 'd3d12-surface-sharing'."
-            " If not set, it will be selected automatically: 'd3d12-surface-sharing' for D3D12Memory and"
-            " 'd3d11-surface-sharing' for D3D11Memory on GPU ('d3d12'/'d3d11' on NPU, AUTO or MULTI devices),"
-            " 'ie' for SYSTEM memory. A d3d11 backend accepts only D3D11Memory, a d3d12 backend only D3D12Memory.",
+            "one of 'ie', 'opencv', 'd3d11', 'd3d11-surface-sharing', 'd3d12', 'd3d12-surface-sharing', 'opencl'."
+            " If not set, it will be selected automatically: 'd3d12-surface-sharing' for D3D12Memory on GPU and"
+            " NPU ('d3d12' on NPU with batch-size above 1), 'd3d11-surface-sharing' for D3D11Memory on GPU"
+            " ('d3d11' on NPU, 'd3d12'/'d3d11' on AUTO or MULTI devices),"
+            " 'ie' for SYSTEM memory. A d3d11 backend accepts only D3D11Memory, a d3d12 backend only D3D12Memory."
+            " 'opencl' pre-processes D3D11Memory or SYSTEM memory frames with an OpenCL kernel on the GPU, straight"
+            " into the model input, for any device; it is used only when selected.",
 #else
-            "one of 'ie', 'opencv', 'va', 'va-surface-sharing', 'vaapi', 'vaapi-surface-sharing'."
-            " If not set, it will be selected automatically: 'va' for VAMemory and DMABuf, 'ie' for SYSTEM memory.",
+            "one of 'ie', 'opencv', 'va', 'va-surface-sharing', 'vaapi', 'vaapi-surface-sharing', 'opencl'."
+            " If not set, it will be selected automatically: 'va' for VAMemory and DMABuf, 'ie' for SYSTEM memory."
+            " 'opencl' pre-processes VAMemory, DMABuf or SYSTEM memory frames with an OpenCL kernel on the GPU,"
+            " straight into the model input, for any device; it is used only when selected.",
 #endif
             DEFAULT_PRE_PROC, param_flags));
 
@@ -545,10 +559,10 @@ void gva_base_inference_class_init(GvaBaseInferenceClass *klass) {
             "inference on individual frames. "
             "Value -1 disables timeout, waiting indefinitely for full batch. "
 #ifdef _WIN32
-            "Note: Not supported with D3D11/D3D12 backends (pre-process-backend=d3d11, d3d11-surface-sharing, d3d12 or "
-            "d3d12-surface-sharing).",
+            "Note: Not supported with D3D11/D3D12/OpenCL backends (pre-process-backend=d3d11, d3d11-surface-sharing, "
+            "d3d12, d3d12-surface-sharing or opencl).",
 #else
-            "Note: Not supported with VA backends (pre-process-backend=va or va-surface-sharing).",
+            "Note: Not supported with VA/OpenCL backends (pre-process-backend=va, va-surface-sharing or opencl).",
 #endif
             DEFAULT_MIN_BATCH_TIMEOUT, DEFAULT_MAX_BATCH_TIMEOUT, DEFAULT_BATCH_TIMEOUT, param_flags));
 
@@ -1415,7 +1429,9 @@ gboolean gva_base_inference_set_caps(GstBaseTransform *trans, GstCaps *incaps, G
     gst_video_info_from_caps(&video_info, incaps);
     CapsFeature caps_feature = get_caps_feature(incaps);
 
-    // if DMA_DRM format detected, convert to 'traditional' video format
+    // if DMA_DRM format detected, convert to 'traditional' video format and keep the DRM modifier (e.g. tiling),
+    // which the video info cannot hold
+    uint64_t drm_modifier = 0;
     if (gst_video_is_dma_drm_caps(incaps)) {
         GstVideoInfoDmaDrm dma_info;
 
@@ -1424,15 +1440,19 @@ gboolean gva_base_inference_set_caps(GstBaseTransform *trans, GstCaps *incaps, G
 
         if (!gst_video_info_dma_drm_to_video_info(&dma_info, &video_info))
             return FALSE;
+
+        drm_modifier = dma_info.drm_modifier;
     }
 
     // Check if the caps are compatible with the device
+    const GstCapsFeatures *in_features = gst_caps_get_features(incaps, 0);
     if ((base_inference->device && g_strcmp0(base_inference->device, "CPU") == 0 &&
-         ((gst_caps_features_contains(gst_caps_get_features(incaps, 0), "memory:VASurface")) ||
-          (gst_caps_features_contains(gst_caps_get_features(incaps, 0), "memory:VAMemory")) ||
-          (gst_caps_features_contains(gst_caps_get_features(incaps, 0), "memory:DMABuf")) ||
-          (gst_caps_features_contains(gst_caps_get_features(incaps, 0), "memory:D3D11Memory")) ||
-          (gst_caps_features_contains(gst_caps_get_features(incaps, 0), "memory:D3D12Memory"))))) {
+         ((!gva_base_inference_takes_gpu_frames_for_any_device(base_inference) &&
+           (gst_caps_features_contains(in_features, "memory:VASurface") ||
+            gst_caps_features_contains(in_features, "memory:VAMemory") ||
+            gst_caps_features_contains(in_features, "memory:DMABuf") ||
+            gst_caps_features_contains(in_features, "memory:D3D11Memory"))) ||
+          (gst_caps_features_contains(in_features, "memory:D3D12Memory"))))) {
         GST_ELEMENT_WARNING(base_inference, RESOURCE, SETTINGS,
                             ("Refusing caps other than SYSTEM_MEMORY_CAPS because device is set to CPU"),
                             ("Set device property to a hardware accelerator (e.g., GPU) to enable VA memory types."));
@@ -1461,7 +1481,8 @@ gboolean gva_base_inference_set_caps(GstBaseTransform *trans, GstCaps *incaps, G
     // stop() drops the buffer mapper and the upstream devices, so initialize again after a restart:
     // upstream may also be on another device now.
     if (base_inference->inference && base_inference->priv->buffer_mapper && base_inference->info &&
-        gst_video_info_is_equal(base_inference->info, &video_info) && base_inference->caps_feature == caps_feature) {
+        gst_video_info_is_equal(base_inference->info, &video_info) && base_inference->caps_feature == caps_feature &&
+        base_inference->priv->drm_modifier == drm_modifier) {
         // We alredy have an inference model instance.
         return TRUE;
     }
@@ -1478,6 +1499,7 @@ gboolean gva_base_inference_set_caps(GstBaseTransform *trans, GstCaps *incaps, G
     }
     base_inference->info = gst_video_info_copy(&video_info);
     base_inference->caps_feature = caps_feature;
+    base_inference->priv->drm_modifier = drm_modifier;
 
     base_inference->priv->buffer_mapper.reset();
 
@@ -1549,7 +1571,7 @@ gboolean gva_base_inference_set_caps(GstBaseTransform *trans, GstCaps *incaps, G
 #else
         base_inference->priv->buffer_mapper =
             BufferMapperFactory::createMapper(base_inference->inference->GetInferenceMemoryType(), base_inference->info,
-                                              base_inference->priv->va_display);
+                                              base_inference->priv->va_display, base_inference->priv->drm_modifier);
 #endif
 
         if (!base_inference->priv->buffer_mapper)
@@ -1724,6 +1746,9 @@ gboolean gva_base_inference_stop(GstBaseTransform *trans) {
         self->priv->va_display.reset();
         self->priv->d3d11_device.reset();
         self->priv->d3d12_device.reset();
+        // a restarted element gets a fresh failure window and its warnings back
+        self->priv->consecutive_frame_sync_failures = 0;
+        self->priv->frame_sync_failures = 0;
     }
 
     return TRUE;
@@ -1738,6 +1763,8 @@ gboolean gva_base_inference_sink_event(GstBaseTransform *trans, GstEvent *event)
         if (base_inference->inference && (event->type == GST_EVENT_EOS || event->type == GST_EVENT_FLUSH_STOP) &&
             base_inference->frame_num > 0) {
             base_inference->inference->FlushInference();
+            // frames the completion thread left behind for a blocked output must go out before the event does
+            base_inference->inference->DrainOutput(base_inference, /*wait_all=*/true);
         }
     } catch (const std::exception &e) {
         GST_ELEMENT_ERROR(base_inference, CORE, EVENT, ("base_inference failed while handling sink"),
@@ -1768,6 +1795,15 @@ GstFlowReturn gva_base_inference_transform_ip(GstBaseTransform *trans, GstBuffer
         GST_ELEMENT_ERROR(base_inference, STREAM, FAILED, ("base_inference failed on frame processing"),
                           ("%s", Utils::createNestedErrorMsg(e).c_str()));
         status = GST_FLOW_ERROR;
+        // No later frame of this element will come to deliver its completed frames (the failed one included, once its
+        // regions not submitted are taken off its count). Left in the queue of a shared instance, they would be pushed
+        // by another stream's completion thread later: after a restart of this element, or after it is gone.
+        try {
+            base_inference->inference->DrainOutput(base_inference);
+        } catch (const std::exception &drain_error) {
+            GST_WARNING_OBJECT(base_inference, "Failed to deliver the completed frames after the error: %s",
+                               Utils::createNestedErrorMsg(drain_error).c_str());
+        }
     }
 
     return status;
