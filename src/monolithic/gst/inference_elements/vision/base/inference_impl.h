@@ -14,6 +14,7 @@
 
 #include <gst/video/video.h>
 
+#include <atomic>
 #include <gst/analytics/analytics.h>
 #include <list>
 #include <memory>
@@ -115,4 +116,6 @@ class InferenceImpl {
                                                          GstVideoRegionOfInterestMeta *meta,
                                                          std::shared_ptr<InferenceBackend::Image> &image,
                                                          GstBuffer *buffer);
+
+    std::atomic<unsigned> failed_frames{0};
 };
