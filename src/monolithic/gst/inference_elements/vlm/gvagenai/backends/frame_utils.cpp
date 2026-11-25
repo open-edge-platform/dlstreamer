@@ -6,6 +6,9 @@
 
 #include "frame_utils.hpp"
 
+#include "inference_backend/gst_colorimetry.h"
+#include "opencv_utils.h"
+
 #include <opencv2/opencv.hpp>
 
 #include <array>
@@ -63,33 +66,23 @@ ov::Tensor gst_buffer_to_rgb_tensor(dlstreamer::MemoryMapperGSTToCPU &mapper, Gs
         check_planes(1);
         cv::cvtColor(image_planes[0], frame, cv::COLOR_BGRA2RGB);
         break;
-    case GST_VIDEO_FORMAT_NV12: {
-        check_planes(2);
-        cv::cvtColorTwoPlane(image_planes[0], image_planes[1], frame, cv::COLOR_YUV2RGB_NV12);
-        break;
-    }
+    case GST_VIDEO_FORMAT_NV12:
     case GST_VIDEO_FORMAT_I420: {
-        check_planes(3);
-        // For I420, need to create a single Mat with the layout Y+U+V
-        uint8_t *y_data = image_planes[0].data;
-        uint8_t *u_data = image_planes[1].data;
-        uint8_t *v_data = image_planes[2].data;
-        int y_size = image_planes[0].rows * image_planes[0].step;
-        int u_size = image_planes[1].rows * image_planes[1].step;
-
-        // Check if planes are contiguous
-        if (u_data == y_data + y_size && v_data == u_data + u_size) {
-            // Planes are contiguous (typical)
-            cv::Mat yuv(info->height * 3 / 2, info->width, CV_8UC1, y_data);
-            cv::cvtColor(yuv, frame, cv::COLOR_YUV2RGB_I420);
-        } else {
-            // Planes are not contiguous, need to copy (fallback)
-            cv::Mat yuv(info->height * 3 / 2, info->width, CV_8UC1);
-            image_planes[0].copyTo(yuv.rowRange(0, info->height));
-            image_planes[1].copyTo(yuv.rowRange(info->height, info->height + info->height / 4));
-            image_planes[2].copyTo(yuv.rowRange(info->height + info->height / 4, info->height * 3 / 2));
-            cv::cvtColor(yuv, frame, cv::COLOR_YUV2RGB_I420);
+        // With the color matrix and range of the caps, as the OpenCV pre-processing converts it
+        const bool nv12 = GST_VIDEO_INFO_FORMAT(info) == GST_VIDEO_FORMAT_NV12;
+        check_planes(nv12 ? 2 : 3);
+        uint8_t *planes[3] = {};
+        uint32_t strides[3] = {};
+        for (size_t i = 0; i < image_planes.size(); i++) {
+            planes[i] = image_planes[i].data;
+            strides[i] = static_cast<uint32_t>(image_planes[i].step[0]);
         }
+        cv::Mat bgr;
+        InferenceBackend::Utils::CreateMat(planes, static_cast<uint32_t>(GST_VIDEO_INFO_WIDTH(info)),
+                                           static_cast<uint32_t>(GST_VIDEO_INFO_HEIGHT(info)),
+                                           nv12 ? InferenceBackend::FOURCC_NV12 : InferenceBackend::FOURCC_I420,
+                                           strides, nullptr, bgr, InferenceBackend::YuvColorimetryFromVideoInfo(*info));
+        cv::cvtColor(bgr, frame, cv::COLOR_BGR2RGB);
         break;
     }
     default:

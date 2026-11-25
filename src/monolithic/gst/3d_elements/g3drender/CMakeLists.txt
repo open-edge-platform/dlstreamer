@@ -45,4 +45,5 @@ target_link_libraries(${TARGET_NAME}
         ${GSTANALYTICS_LIBRARIES}
         ${OpenCV_LIBS}
         dlstreamer_gst_meta
+        opencv_utils
 )

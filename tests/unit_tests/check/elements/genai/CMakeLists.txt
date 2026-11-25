@@ -5,4 +5,5 @@
 # ==============================================================================
 
 add_subdirectory(test_config_parser)
+add_subdirectory(test_frame_utils)
 add_subdirectory(test_metrics_message)

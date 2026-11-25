@@ -6,6 +6,9 @@
 
 #include "g3drender.h"
 
+#include "inference_backend/gst_colorimetry.h"
+#include "opencv_utils.h"
+
 #include <dlstreamer/gst/metadata/g3d_lidar_meta.h>
 #include <dlstreamer/gst/metadata/g3d_od_mtd.h>
 #include <gst/analytics/analytics.h>
@@ -1410,21 +1413,16 @@ cv::Mat decode_cam_frame(const CamStream &cs) {
         cv::Mat src(cs.h, cs.w, CV_8UC4, GST_VIDEO_FRAME_PLANE_DATA(&vframe, 0),
                     GST_VIDEO_FRAME_PLANE_STRIDE(&vframe, 0));
         cv::cvtColor(src, cam_bgr, cv::COLOR_BGRA2BGR);
-    } else if (fmt == GST_VIDEO_FORMAT_NV12) {
-        int y_stride = GST_VIDEO_FRAME_PLANE_STRIDE(&vframe, 0);
-        int uv_stride = GST_VIDEO_FRAME_PLANE_STRIDE(&vframe, 1);
-        const guint8 *y_data = (const guint8 *)GST_VIDEO_FRAME_PLANE_DATA(&vframe, 0);
-        const guint8 *uv_data = (const guint8 *)GST_VIDEO_FRAME_PLANE_DATA(&vframe, 1);
-        int h2 = (cs.h / 2) * 2, w2 = (cs.w / 2) * 2;
-        if (h2 > 0 && w2 > 0) {
-            std::vector<guint8> packed((size_t)w2 * h2 * 3 / 2);
-            for (int r = 0; r < h2; r++)
-                std::memcpy(packed.data() + (size_t)r * w2, y_data + (size_t)r * y_stride, w2);
-            for (int r = 0; r < h2 / 2; r++)
-                std::memcpy(packed.data() + (size_t)w2 * h2 + (size_t)r * w2, uv_data + (size_t)r * uv_stride, w2);
-            cv::Mat yuv(h2 * 3 / 2, w2, CV_8UC1, packed.data());
-            cv::cvtColor(yuv, cam_bgr, cv::COLOR_YUV2BGR_NV12);
-        }
+    } else if (fmt == GST_VIDEO_FORMAT_NV12 && cs.w >= 2 && cs.h >= 2) {
+        // With the color matrix and range of the caps, as the OpenCV pre-processing converts it. An odd last row and
+        // column are dropped.
+        uint8_t *planes[] = {static_cast<uint8_t *>(GST_VIDEO_FRAME_PLANE_DATA(&vframe, 0)),
+                             static_cast<uint8_t *>(GST_VIDEO_FRAME_PLANE_DATA(&vframe, 1))};
+        const uint32_t strides[] = {static_cast<uint32_t>(GST_VIDEO_FRAME_PLANE_STRIDE(&vframe, 0)),
+                                    static_cast<uint32_t>(GST_VIDEO_FRAME_PLANE_STRIDE(&vframe, 1))};
+        InferenceBackend::Utils::CreateMat(planes, static_cast<uint32_t>(cs.w), static_cast<uint32_t>(cs.h),
+                                           InferenceBackend::FOURCC_NV12, strides, nullptr, cam_bgr,
+                                           InferenceBackend::YuvColorimetryFromVideoInfo(cs.vinfo));
     }
 
     gst_video_frame_unmap(&vframe);

@@ -10,16 +10,129 @@
 
 #include <opencv2/opencv.hpp>
 
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
 namespace InferenceBackend {
 
 namespace Utils {
 
+namespace {
+
+// OpenCV converts YUV 4:2:0 to BGR as BT.601 limited range only (cv::COLOR_YUV2BGR_NV12 and COLOR_YUV2BGR_I420). It
+// converts frames of unknown colorimetry too: frames without caps, and the I420 output of the VA pre-processing
+// (ENABLE_GVA_FEATURES=vaapi-preproc-yuv), which the VA converter makes BT.601 limited range.
+bool IsOpenCvColorimetry(const YuvColorimetry &colorimetry) {
+    return colorimetry.matrix == YuvColorimetry::Matrix::UNKNOWN ||
+           (colorimetry.matrix == YuvColorimetry::Matrix::BT601 && !colorimetry.full_range);
+}
+
+// Fixed point with 20 fractional bits, as OpenCV converts BT.601 limited range
+constexpr int YUV_TO_RGB_SHIFT = 20;
+
+struct YuvToRgbCoefficients {
+    int y_offset; // 16 in limited range, 0 in full range
+    int y;        // of Y - y_offset, in R, G and B
+    int v_r;      // of V - 128 in R
+    int u_g;      // of U - 128 in G
+    int v_g;      // of V - 128 in G
+    int u_b;      // of U - 128 in B
+};
+
+YuvToRgbCoefficients MakeYuvToRgbCoefficients(const YuvColorimetry &colorimetry) {
+    double kr = 0;
+    double kb = 0;
+    if (!colorimetry.LumaCoefficients(kr, kb))
+        throw std::invalid_argument("YUV to RGB conversion: unknown color matrix");
+    const double kg = 1.0 - kr - kb;
+    // Limited range: Y in [16, 235], U and V in [16, 240]
+    const double y_scale = colorimetry.full_range ? 1.0 : 255.0 / 219.0;
+    const double uv_scale = colorimetry.full_range ? 1.0 : 255.0 / 224.0;
+    const auto fixed = [](double c) { return static_cast<int>(std::lround(c * (1 << YUV_TO_RGB_SHIFT))); };
+    return {colorimetry.full_range ? 0 : 16,
+            fixed(y_scale),
+            fixed(2.0 * (1.0 - kr) * uv_scale),
+            fixed(-2.0 * (1.0 - kb) * kb / kg * uv_scale),
+            fixed(-2.0 * (1.0 - kr) * kr / kg * uv_scale),
+            fixed(2.0 * (1.0 - kb) * uv_scale)};
+}
+
+// Without branches, which saturated colors would mispredict
+inline uint8_t ClampToByte(int value) {
+    return static_cast<uint8_t>(std::min(std::max(value, 0), 255));
+}
+
+// Stores the BGR pixel of a Y sample, from its luma term (Y - y_offset) * y and the rounded chroma terms of R, G and B.
+inline void StoreBgr(uint8_t *pixel, int luma, int r, int g, int b) {
+    pixel[0] = ClampToByte((luma + b) >> YUV_TO_RGB_SHIFT);
+    pixel[1] = ClampToByte((luma + g) >> YUV_TO_RGB_SHIFT);
+    pixel[2] = ClampToByte((luma + r) >> YUV_TO_RGB_SHIFT);
+}
+
+// Converts YUV 4:2:0 of even width and height to BGR with the color matrix and range of `colorimetry`, as OpenCV
+// converts BT.601 limited range: the four Y samples of a U and V sample are converted with them, without interpolation.
+// Unlike OpenCV, Y below 16 in limited range isn't clamped first, as the GStreamer and OpenVINO™ conversions don't.
+// chroma_step: 2 for the interleaved UV plane of NV12, 1 for the U and V planes of I420.
+void Yuv420ToBgr(const uint8_t *y_plane, size_t y_stride, const uint8_t *u_plane, size_t u_stride,
+                 const uint8_t *v_plane, size_t v_stride, size_t chroma_step, int width, int height,
+                 const YuvColorimetry &colorimetry, cv::Mat &dst) {
+    const YuvToRgbCoefficients coefficients = MakeYuvToRgbCoefficients(colorimetry);
+    dst.create(height, width, CV_8UC3);
+    uint8_t *const dst_data = dst.data;
+    const size_t dst_step = dst.step;
+
+    const auto convert_row_pairs = [&](const cv::Range &row_pairs) {
+        // Copied to locals: the compiler would reload what it reaches through references after every store of a
+        // pixel, as uint8_t stores may modify any object
+        const YuvToRgbCoefficients c = coefficients;
+        const int pixel_pairs = width / 2;
+        const size_t chroma_pitch = chroma_step;
+        constexpr int round = 1 << (YUV_TO_RGB_SHIFT - 1);
+        for (int pair = row_pairs.start; pair < row_pairs.end; pair++) {
+            const size_t chroma_row = static_cast<size_t>(pair);
+            const uint8_t *y0 = y_plane + 2 * chroma_row * y_stride;
+            const uint8_t *y1 = y0 + y_stride;
+            uint8_t *bgr0 = dst_data + 2 * chroma_row * dst_step;
+            uint8_t *bgr1 = bgr0 + dst_step;
+            const uint8_t *u = u_plane + chroma_row * u_stride;
+            const uint8_t *v = v_plane + chroma_row * v_stride;
+            for (int i = 0; i < pixel_pairs; i++) {
+                const int cb = *u - 128;
+                const int cr = *v - 128;
+                const int r = round + c.v_r * cr;
+                const int g = round + c.u_g * cb + c.v_g * cr;
+                const int b = round + c.u_b * cb;
+                StoreBgr(bgr0, (y0[0] - c.y_offset) * c.y, r, g, b);
+                StoreBgr(bgr0 + 3, (y0[1] - c.y_offset) * c.y, r, g, b);
+                StoreBgr(bgr1, (y1[0] - c.y_offset) * c.y, r, g, b);
+                StoreBgr(bgr1 + 3, (y1[1] - c.y_offset) * c.y, r, g, b);
+                u += chroma_pitch;
+                v += chroma_pitch;
+                y0 += 2;
+                y1 += 2;
+                bgr0 += 6;
+                bgr1 += 6;
+            }
+        }
+    };
+
+    // In parallel from QVGA, as OpenCV
+    const cv::Range row_pairs(0, height / 2);
+    if (width * height >= 320 * 240)
+        cv::parallel_for_(row_pairs, convert_row_pairs);
+    else
+        convert_row_pairs(row_pairs);
+}
+
+} // namespace
+
 int ImageToMat(const Image &src, cv::Mat &dst) {
-    return CreateMat(src.planes, src.width, src.height, src.format, src.stride, src.offsets, dst);
+    return CreateMat(src.planes, src.width, src.height, src.format, src.stride, src.offsets, dst, src.colorimetry);
 }
 
 int CreateMat(uint8_t *const *planes, uint32_t src_width, uint32_t src_height, int format, const uint32_t *stride,
-              const uint32_t * /*offset*/, cv::Mat &dst) {
+              const uint32_t * /*offset*/, cv::Mat &dst, const YuvColorimetry &colorimetry) {
     if (!planes)
         throw std::invalid_argument("Invalid planes data pointer");
     if (!stride)
@@ -68,8 +181,19 @@ int CreateMat(uint8_t *const *planes, uint32_t src_width, uint32_t src_height, i
         const int32_t half_width = width / 2;
         const int32_t quarter_size = safe_mul(half_height, half_width);
 
+        const bool sequential_planes = planes[1] == (planes[0] + size) and planes[2] == (planes[1] + quarter_size);
+        if (!IsOpenCvColorimetry(colorimetry)) {
+            // Rows of sequential planes are read without their strides, as below
+            const size_t y_stride = sequential_planes ? static_cast<size_t>(width) : stride[0];
+            const size_t u_stride = sequential_planes ? static_cast<size_t>(half_width) : stride[1];
+            const size_t v_stride = sequential_planes ? static_cast<size_t>(half_width) : stride[2];
+            Yuv420ToBgr(planes[0], y_stride, planes[1], u_stride, planes[2], v_stride, 1, width, height, colorimetry,
+                        dst);
+            return FOURCC_BGR;
+        }
+
         cv::Mat yuv420;
-        if (planes[1] == (planes[0] + size) and planes[2] == (planes[1] + quarter_size)) {
+        if (sequential_planes) {
             // If image is provided by libav decoder, YUV planes are stored sequentially with zero strides
             yuv420 = cv::Mat(safe_add(height, half_height), width, CV_8UC1, planes[0]);
         } else {
@@ -98,6 +222,12 @@ int CreateMat(uint8_t *const *planes, uint32_t src_width, uint32_t src_height, i
 
         const int32_t half_height = height / 2;
         const int32_t half_width = width / 2;
+
+        if (!IsOpenCvColorimetry(colorimetry)) {
+            Yuv420ToBgr(planes[0], stride[0], planes[1], stride[1], planes[1] + 1, stride[1], 2, width, height,
+                        colorimetry, dst);
+            return FOURCC_BGR;
+        }
 
         cv::Mat yuv12 = cv::Mat(safe_add(height, half_height), width, CV_8UC1);
 

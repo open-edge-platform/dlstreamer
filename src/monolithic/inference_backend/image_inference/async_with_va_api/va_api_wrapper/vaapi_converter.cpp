@@ -202,14 +202,16 @@ bool IsYuvFourCC(int fourcc) {
 
 // The color conversion: from the colorimetry of the source, from its caps, to RGB, or to BT.601 limited range for a
 // YUV destination, as OpenVINO™ and OpenCV convert it to RGB afterwards. Left unset, the driver picks BT.601 or BT.709
-// by the size of the source region, so the ROIs of an HD frame were converted unlike the frame itself.
+// by the size of the source region, so the ROIs of an HD frame were converted unlike the frame itself. The source of
+// unknown colorimetry, RGB or without caps, is left to the driver; the destination is always set, else the driver
+// would pick a YUV destination's standard by its size too.
 void SetColorStandards(const YuvColorimetry &src_colorimetry, int dst_fourcc,
                        VAProcPipelineParameterBuffer &pipeline_param) {
-    if (src_colorimetry.matrix == YuvColorimetry::Matrix::UNKNOWN)
-        return;
-    pipeline_param.surface_color_standard = ToVaColorStandard(src_colorimetry.matrix);
-    pipeline_param.input_color_properties.color_range =
-        src_colorimetry.full_range ? VA_SOURCE_RANGE_FULL : VA_SOURCE_RANGE_REDUCED;
+    if (src_colorimetry.matrix != YuvColorimetry::Matrix::UNKNOWN) {
+        pipeline_param.surface_color_standard = ToVaColorStandard(src_colorimetry.matrix);
+        pipeline_param.input_color_properties.color_range =
+            src_colorimetry.full_range ? VA_SOURCE_RANGE_FULL : VA_SOURCE_RANGE_REDUCED;
+    }
     if (IsYuvFourCC(dst_fourcc)) {
         pipeline_param.output_color_standard = VAProcColorStandardBT601;
         pipeline_param.output_color_properties.color_range = VA_SOURCE_RANGE_REDUCED;

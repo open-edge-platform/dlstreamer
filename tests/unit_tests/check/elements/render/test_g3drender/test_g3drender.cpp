@@ -5,10 +5,12 @@
  ******************************************************************************/
 
 #include <glib/gstdio.h>
+#include <gst/analytics/gstanalyticsbatchmeta.h>
 #include <gst/check/gstcheck.h>
 #include <gst/check/gstharness.h>
 #include <gst/video/video.h>
 
+#include <cmath>
 #include <cstring>
 
 #include "g3d_test_fixtures.h"
@@ -581,6 +583,103 @@ GST_START_TEST(test_cam_only_batch) {
 }
 GST_END_TEST;
 
+/* A batch of one NV12 camera of one color, with the colorimetry of its caps */
+static GstBuffer *build_cam_only_nv12_batch_buf(const Scenario *sc, guint8 y, guint8 u, guint8 v,
+                                                const gchar *colorimetry) {
+    GstBuffer *batch_buf = gst_buffer_new();
+    GstAnalyticsBatchMeta *meta = gst_buffer_add_analytics_batch_meta(batch_buf);
+    meta->n_streams = 1;
+    meta->streams = g_new0(GstAnalyticsBatchStream, 1);
+    GstAnalyticsBatchStream *stream = &meta->streams[0];
+    stream->index = 0;
+
+    GstCaps *caps =
+        gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, "NV12", "width", G_TYPE_INT, sc->cam_w, "height",
+                            G_TYPE_INT, sc->cam_h, "colorimetry", G_TYPE_STRING, colorimetry, NULL);
+    GstVideoInfo vinfo;
+    ck_assert(gst_video_info_from_caps(&vinfo, caps));
+    GstBuffer *cam_buf = gst_buffer_new_allocate(NULL, GST_VIDEO_INFO_SIZE(&vinfo), NULL);
+    GstMapInfo m;
+    gst_buffer_map(cam_buf, &m, GST_MAP_WRITE);
+    for (gint r = 0; r < sc->cam_h; r++)
+        memset(m.data + GST_VIDEO_INFO_PLANE_OFFSET(&vinfo, 0) + (gsize)r * GST_VIDEO_INFO_PLANE_STRIDE(&vinfo, 0), y,
+               sc->cam_w);
+    for (gint r = 0; r < sc->cam_h / 2; r++) {
+        guint8 *row =
+            m.data + GST_VIDEO_INFO_PLANE_OFFSET(&vinfo, 1) + (gsize)r * GST_VIDEO_INFO_PLANE_STRIDE(&vinfo, 1);
+        for (gint i = 0; i < sc->cam_w / 2; i++) {
+            row[2 * i] = u;
+            row[2 * i + 1] = v;
+        }
+    }
+    gst_buffer_unmap(cam_buf, &m);
+
+    stream->n_objects = 1;
+    stream->objects = g_new0(GstMiniObject *, 1);
+    stream->objects[0] = GST_MINI_OBJECT_CAST(cam_buf);
+    stream->n_sticky_events = 1;
+    stream->sticky_events = g_new0(GstEvent *, 1);
+    stream->sticky_events[0] = gst_event_new_caps(caps);
+    gst_caps_unref(caps);
+    return batch_buf;
+}
+
+/* B, G and R of Y, U and V by the ITU formula, rounded and clamped */
+static void yuv_to_bgr(gdouble kr, gdouble kb, gboolean full_range, gint y, gint u, gint v, gint bgr[3]) {
+    const gdouble kg = 1.0 - kr - kb;
+    const gdouble luma = full_range ? y : (y - 16) * 255.0 / 219.0;
+    const gdouble chroma_scale = full_range ? 1.0 : 255.0 / 224.0;
+    const gdouble cb = (u - 128) * chroma_scale;
+    const gdouble cr = (v - 128) * chroma_scale;
+    const gdouble values[3] = {luma + 2.0 * (1.0 - kb) * cb,
+                               luma - 2.0 * (1.0 - kb) * kb / kg * cb - 2.0 * (1.0 - kr) * kr / kg * cr,
+                               luma + 2.0 * (1.0 - kr) * cr};
+    for (gint i = 0; i < 3; i++)
+        bgr[i] = (gint)std::lround(CLAMP(values[i], 0.0, 255.0));
+}
+
+/* NV12 camera frames are converted with the color matrix and range of their caps */
+GST_START_TEST(test_cam_nv12_colorimetry) {
+    static const struct {
+        const gchar *colorimetry;
+        gdouble kr, kb;
+        gboolean full_range;
+    } cases[] = {
+        {"bt601", 0.299, 0.114, FALSE},
+        {"bt709", 0.2126, 0.0722, FALSE},
+        {"1:4:0:0", 0.299, 0.114, TRUE}, /* BT.601 full range */
+    };
+    const guint8 y = 120, u = 100, v = 160;
+
+    for (gsize c = 0; c < G_N_ELEMENTS(cases); c++) {
+        GstHarness *h = make_batch_harness(&SC_CAM_ONLY_BATCH);
+        gst_harness_push(h, build_cam_only_nv12_batch_buf(&SC_CAM_ONLY_BATCH, y, u, v, cases[c].colorimetry));
+        GstBuffer *out = gst_harness_pull(h);
+        ck_assert_msg(out != NULL, "[%s] g3drender produced no output", cases[c].colorimetry);
+
+        GstCaps *out_caps = gst_pad_get_current_caps(h->sinkpad);
+        GstVideoInfo out_info;
+        ck_assert(gst_video_info_from_caps(&out_info, out_caps));
+        gst_caps_unref(out_caps);
+        /* The BEV view puts the LiDAR in a square on the right and centers the camera in the area on the left */
+        const gint x = (GST_VIDEO_INFO_WIDTH(&out_info) - GST_VIDEO_INFO_HEIGHT(&out_info)) / 2;
+        const gint row = GST_VIDEO_INFO_HEIGHT(&out_info) / 2;
+
+        gint expected[3];
+        yuv_to_bgr(cases[c].kr, cases[c].kb, cases[c].full_range, y, u, v, expected);
+        GstMapInfo m;
+        gst_buffer_map(out, &m, GST_MAP_READ);
+        const guint8 *pixel = m.data + (gsize)row * GST_VIDEO_INFO_PLANE_STRIDE(&out_info, 0) + (gsize)x * 3;
+        for (gint i = 0; i < 3; i++)
+            ck_assert_msg(ABS(pixel[i] - expected[i]) <= 1, "[%s] BGR channel %d is %d, expected %d",
+                          cases[c].colorimetry, i, pixel[i], expected[i]);
+        gst_buffer_unmap(out, &m);
+        gst_buffer_unref(out);
+        gst_harness_teardown(h);
+    }
+}
+GST_END_TEST;
+
 GST_START_TEST(test_cam_proj_bg_tuned_golden) {
     const Scenario *sc = &SC_CAM_PROJ_BG_TUNED;
     g_print("\n[%s]\n", sc->label);
@@ -781,6 +880,7 @@ static Suite *g3drender_suite(void) {
     tcase_add_test(tc_edge, test_empty_point_cloud);
     tcase_add_test(tc_edge, test_missing_lidar_meta);
     tcase_add_test(tc_edge, test_cam_only_batch);
+    tcase_add_test(tc_edge, test_cam_nv12_colorimetry);
     suite_add_tcase(s, tc_edge);
 
     TCase *tc_proj_bg = tcase_create("cam-proj-bg");

@@ -14,7 +14,8 @@ namespace InferenceBackend {
 
 // The colorimetry of a frame with this video info: unknown for formats other than YUV. gst_video_info_from_caps()
 // fills in GStreamer's default for the frame size where the caps have no colorimetry; a matrix that the caps leave
-// unknown gets that default too.
+// unknown gets that default too. An unknown range is full range, as GStreamer's converters
+// (gst_video_color_range_offsets()) take it.
 inline YuvColorimetry YuvColorimetryFromVideoInfo(const GstVideoInfo &info) {
     YuvColorimetry colorimetry;
     if (!GST_VIDEO_INFO_IS_YUV(&info))
@@ -39,7 +40,7 @@ inline YuvColorimetry YuvColorimetryFromVideoInfo(const GstVideoInfo &info) {
         colorimetry.matrix = YuvColorimetry::DefaultMatrix(GST_VIDEO_INFO_HEIGHT(&info));
         break;
     }
-    colorimetry.full_range = info.colorimetry.range == GST_VIDEO_COLOR_RANGE_0_255;
+    colorimetry.full_range = info.colorimetry.range != GST_VIDEO_COLOR_RANGE_16_235;
     return colorimetry;
 }
 

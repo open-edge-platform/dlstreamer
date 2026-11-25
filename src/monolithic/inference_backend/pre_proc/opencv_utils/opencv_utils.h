@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (C) 2018-2021 Intel Corporation
+ * Copyright (C) 2018-2026 Intel Corporation
  *
  * SPDX-License-Identifier: MIT
  ******************************************************************************/
@@ -15,8 +15,10 @@ namespace InferenceBackend {
 
 namespace Utils {
 
+// YUV 4:2:0 formats (NV12, I420) are converted to BGR with the color matrix and range of `colorimetry`, the one of
+// their caps. Unknown, as BT.601 limited range.
 int CreateMat(uint8_t *const *planes, uint32_t width, uint32_t height, int format, const uint32_t *stride,
-              const uint32_t *offset, cv::Mat &dst);
+              const uint32_t *offset, cv::Mat &dst, const YuvColorimetry &colorimetry = {});
 int ImageToMat(const Image &src, cv::Mat &dst);
 
 void MatToMultiPlaneImage(const cv::Mat &mat, Image &dst);

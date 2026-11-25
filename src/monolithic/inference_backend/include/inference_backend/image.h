@@ -91,11 +91,39 @@ struct YuvColorimetry {
         return "unknown";
     }
 
-    // GStreamer's default for a YUV frame whose caps don't give the matrix: BT.601 up to 576 lines, BT.709 above
-    // and BT.2020 from 2160 lines.
+    // The luma coefficients Kr and Kb of the color matrix, the values of gst_video_color_matrix_get_Kr_Kb(). False for
+    // an unknown matrix.
+    bool LumaCoefficients(double &kr, double &kb) const {
+        switch (matrix) {
+        case Matrix::BT601:
+            kr = 0.299;
+            kb = 0.114;
+            return true;
+        case Matrix::BT709:
+            kr = 0.2126;
+            kb = 0.0722;
+            return true;
+        case Matrix::BT2020:
+            kr = 0.2627;
+            kb = 0.0593;
+            return true;
+        case Matrix::SMPTE240M:
+            kr = 0.212;
+            kb = 0.087;
+            return true;
+        case Matrix::FCC:
+            kr = 0.30;
+            kb = 0.11;
+            return true;
+        case Matrix::UNKNOWN:
+            break;
+        }
+        return false;
+    }
+
+    // GStreamer's default for a YUV frame whose caps don't give the matrix: BT.601 up to 576 lines, BT.709 above.
+    // GStreamer assumed BT.2020 for UHD frames before 1.20, not since.
     static Matrix DefaultMatrix(uint32_t frame_height) {
-        if (frame_height >= 2160)
-            return Matrix::BT2020;
         return frame_height > 576 ? Matrix::BT709 : Matrix::BT601;
     }
 };

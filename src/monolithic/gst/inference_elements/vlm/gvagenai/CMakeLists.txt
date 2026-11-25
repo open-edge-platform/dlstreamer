@@ -52,6 +52,7 @@ target_link_libraries(${TARGET_NAME}
     openvino::genai
     ${OpenCV_LIBS}
     common
+    opencv_utils
     dlstreamer_gst_meta
     json-hpp
 )
