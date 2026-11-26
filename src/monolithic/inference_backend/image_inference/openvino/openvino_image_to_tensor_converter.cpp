@@ -43,6 +43,8 @@ std::vector<ov::Tensor> ImageToTensorConverter::ImageToTensors(const Image &imag
     case FourCC::FOURCC_BGRP:
         if (image.type == MemoryType::DMA_BUFFER)
             return {ImageRgbpDmabufToNpuTensor(image)};
+        if (image.create_npu_shared_handle)
+            return {ImageD3d12RgbpToNpuTensor(image)};
         return {ImageRgbpToTensor(image)};
 
     case FourCC::FOURCC_BGRA:
@@ -213,6 +215,28 @@ std::vector<ov::Tensor> ImageToTensorConverter::ImageD3dBgrxSurfaceToTensor(cons
     auto *cl_ctx = gpu_context_->handle(dlstreamer::OpenVINOContext::key::cl_context);
     auto *cl_buf = static_cast<cl_mem>(image.create_cl_buffer(cl_ctx));
     return {cl_rmt_ctx.create_tensor(ov::element::u8, {1, image.height, image.width, 4}, cl_buf)};
+}
+
+// D3D12 frame shared with the NPU, zero-copy: the producer writes it as planar u8 into a D3D12 cross-adapter shared
+// heap and returns the heap's NT handle, which the NPU imports as SHARED_BUF (zeMemAllocHost import, needs OpenVINO
+// with openvinotoolkit/openvino#34341). The import keeps reading the live heap memory, so it is done once per handle,
+// like the DMA-BUF imports above; the producer has refreshed the heap by the time the image is submitted.
+ov::Tensor ImageToTensorConverter::ImageD3d12RgbpToNpuTensor(const Image &image) {
+    void *handle = image.create_npu_shared_handle();
+
+    std::lock_guard<std::mutex> lock(npu_dmabuf_cache_mutex_);
+    const auto cached = npu_d3d12_tensor_cache_.find(handle);
+    if (cached != npu_d3d12_tensor_cache_.end())
+        return cached->second;
+
+    if (!npu_context_)
+        npu_context_ = std::make_unique<ov::intel_npu::level_zero::ZeroContext>(OpenVinoCore());
+
+    const ov::Shape shape{1, GetChannelsNum(image.format), size_t(image.height), size_t(image.width)};
+    ov::RemoteTensor remote_tensor = npu_context_->create_tensor(
+        ov::element::u8, shape, handle, ov::intel_npu::MemType::SHARED_BUF, ov::intel_npu::TensorType::INPUT);
+
+    return npu_d3d12_tensor_cache_.emplace(handle, remote_tensor).first->second;
 }
 
 std::vector<ov::Tensor> ImageToTensorConverter::ImageI420ToTensor(const Image &image) const {

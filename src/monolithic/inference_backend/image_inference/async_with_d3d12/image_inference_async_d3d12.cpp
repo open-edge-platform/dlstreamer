@@ -255,8 +255,13 @@ ImageInferenceAsyncD3D12::GetCrossDeviceResources(GstD3D12Device *src_gst_device
 
 D3D12SurfaceSharing *ImageInferenceAsyncD3D12::GetOrCreateSurfaceSharing(void *cl_ctx) {
     std::lock_guard lk(_surface_sharing_mutex);
-    if (!_surface_sharing_obj)
+    if (!_surface_sharing_obj) {
         _surface_sharing_obj = std::make_unique<D3D12SurfaceSharing>(static_cast<cl_context>(cl_ctx));
+        _surface_sharing_cl_ctx = cl_ctx;
+    } else if (cl_ctx != _surface_sharing_cl_ctx) {
+        // One instance serves one consumer: the GPU (its cl_context) or the NPU (null).
+        throw std::logic_error("D3D12: surface sharing requested for a different consumer");
+    }
     return _surface_sharing_obj.get();
 }
 
@@ -303,15 +308,26 @@ void ImageInferenceAsyncD3D12::BuildSurfaceSharingImage(IFrameBase::Ptr &frame, 
     image->gst_d3d12_device = device;
     image->gst_d3d12_memory = dst_mem;
 
-    // Path: texture -> shared D3D12 buffer -> CL external-memory buffer. The
-    // consumer (OV) passes its cl_context through the callback; this class knows
-    // nothing about OV. The copy is ordered after the conversion via its fence.
     ID3D12Fence *fence = converter.fence();
     uint32_t w = _dst_width, h = _dst_height;
-    image->create_cl_buffer = [this, device, tex, subresource, w, h, fence, fence_value](void *cl_ctx) -> void * {
-        auto *ss = GetOrCreateSurfaceSharing(cl_ctx);
-        return ss->create_cl_buffer(device, tex, subresource, w, h, fence, fence_value);
-    };
+    if (_dst_fourcc == FourCC::FOURCC_BGRP || _dst_fourcc == FourCC::FOURCC_RGBP) {
+        // Planar input is what OV asks for on the NPU: texture -> planar BGR/RGB in a D3D12
+        // cross-adapter heap, imported by the NPU through its NT handle. Done here rather
+        // than in the callback, so the GPU pass and its CPU wait overlap with the worker
+        // thread's submissions, like the CPU readback of the system-memory path.
+        auto *ss = GetOrCreateSurfaceSharing(nullptr);
+        HANDLE handle = ss->export_planar_cross_adapter_buffer(device, tex, subresource, w, h,
+                                                               _dst_fourcc == FourCC::FOURCC_BGRP, fence, fence_value);
+        image->create_npu_shared_handle = [handle]() -> void * { return handle; };
+    } else {
+        // GPU path: texture -> shared D3D12 buffer -> CL external-memory buffer. The
+        // consumer (OV) passes its cl_context through the callback; this class knows
+        // nothing about OV. The copy is ordered after the conversion via its fence.
+        image->create_cl_buffer = [this, device, tex, subresource, w, h, fence, fence_value](void *cl_ctx) -> void * {
+            auto *ss = GetOrCreateSurfaceSharing(cl_ctx);
+            return ss->create_cl_buffer(device, tex, subresource, w, h, fence, fence_value);
+        };
+    }
 
     frame->SetImage(std::shared_ptr<Image>(image.release(), [release_mem, dst_mem](Image *img) {
         release_mem(dst_mem);

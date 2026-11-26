@@ -34,7 +34,8 @@ class D3D12SurfaceSharing;
 // D3D12 twin of ImageInferenceAsyncD3D11. Converts incoming D3D12 frames to the
 // model input size/format with GstD3D12Converter into a pooled texture, then either
 // maps that texture to system memory ("d3d12") or hands it to OpenVINO through
-// OpenCL external-memory import of a shared D3D12 buffer ("d3d12-surface-sharing").
+// OpenCL external-memory import of a shared D3D12 buffer, or for the NPU through a
+// D3D12 cross-adapter shared heap ("d3d12-surface-sharing").
 class ImageInferenceAsyncD3D12 : public ImageInference {
   public:
     ImageInferenceAsyncD3D12(const InferenceBackend::InferenceConfig &config, dlstreamer::ContextPtr d3d12_context,
@@ -112,8 +113,9 @@ class ImageInferenceAsyncD3D12 : public ImageInference {
     ImageInference::Ptr _inference;
     bool _surface_sharing = false;
 
-    // Lazily bound to the consumer's cl_context on first SubmitImage.
+    // Lazily bound to the consumer's cl_context (null for the NPU) on first SubmitImage.
     std::unique_ptr<D3D12SurfaceSharing> _surface_sharing_obj;
+    void *_surface_sharing_cl_ctx = nullptr; // null: NPU mode
     std::mutex _surface_sharing_mutex;
     D3D12SurfaceSharing *GetOrCreateSurfaceSharing(void *cl_ctx);
 

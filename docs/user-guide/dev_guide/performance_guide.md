@@ -91,7 +91,9 @@ element downstream accepts it, and otherwise copy the frame into
 `video/x-raw(memory:D3D11Memory)`. If `pre-process-backend` is not set, inference
 elements accept both memory types and select the matching backend. On GPU, they
 select `d3d12-surface-sharing`, which keeps the frame on the GPU and avoids
-reading the converted image back to system memory. On NPU they select `d3d12`:
+reading the converted image back to system memory. On NPU they select
+`d3d12-surface-sharing` too, which hands the converted frame to the NPU through
+shared memory instead of a readback:
 
 ```bash
 gst-launch-1.0 filesrc location=${VIDEO_FILE} ! decodebin3 ! gvadetect model=${MODEL_FILE} device=GPU ! queue ! gvafpscounter ! fakesink
@@ -111,10 +113,13 @@ gst-launch-1.0 filesrc location=${VIDEO_FILE} ! parsebin ! d3d11h264dec ! gvadet
 | CPU | `video/x-raw` | `ie` or `opencv` |
 | GPU | `video/x-raw(memory:D3D12Memory)` | `d3d12-surface-sharing` (or `d3d12`) |
 | GPU | `video/x-raw(memory:D3D11Memory)` | `d3d11-surface-sharing` (or `d3d11`) |
-| NPU | `video/x-raw(memory:D3D12Memory)` or `video/x-raw(memory:D3D11Memory)` | `d3d12` or `d3d11` |
+| NPU | `video/x-raw(memory:D3D12Memory)` | `d3d12-surface-sharing` (or `d3d12`) |
+| NPU | `video/x-raw(memory:D3D11Memory)` | `d3d11` |
 
 For single-stage pipelines on GPU, the surface sharing backends are the fastest
-option, since no converted image is read back to system memory. In multi-stage
+option, since no converted image is read back to system memory. On NPU,
+`d3d12-surface-sharing` helps most with a single inference request in flight
+(`nireq=1`), where the readback adds latency to every frame. In multi-stage
 pipelines such as `gvadetect ! gvaclassify`, the GPU is typically fully occupied by
 inference, so all D3D backends reach similar throughput. In that case, batch the
 per-object stage with `batch-size` to reduce the per-inference overhead. Batching

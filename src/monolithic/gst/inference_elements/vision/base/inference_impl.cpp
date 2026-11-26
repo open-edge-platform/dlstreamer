@@ -356,6 +356,8 @@ bool IsPreprocSupported(ImagePreprocessorType preproc,
     // D3D surface sharing needs OV's GPU remote context, which exists only for a single
     // GPU device ("GPU", "GPU.<N>").
     bool isSingleGpu = (base_config.at(KEY_DEVICE).rfind("GPU", 0) == 0);
+    // D3D12 surface sharing can also feed a single NPU, through a D3D12 cross-adapter shared heap.
+    bool isSingleNpu = (base_config.at(KEY_DEVICE).rfind("NPU", 0) == 0);
     switch (preproc) {
     case ImagePreprocessorType::IE:
         return !isNpu && !isCustomLib && IsModelProcSupportedForIE(model_input_processor_info, input_video_info);
@@ -373,7 +375,7 @@ bool IsPreprocSupported(ImagePreprocessorType preproc,
     case ImagePreprocessorType::D3D12:
         return !isCustomLib && IsModelProcSupportedForD3D(model_input_processor_info);
     case ImagePreprocessorType::D3D12_SURFACE_SHARING:
-        return isSingleGpu && !isCustomLib && IsModelProcSupportedForD3D(model_input_processor_info);
+        return (isSingleGpu || isSingleNpu) && !isCustomLib && IsModelProcSupportedForD3D(model_input_processor_info);
     case ImagePreprocessorType::AUTO:
     default:
         return false;
@@ -409,7 +411,10 @@ GetPreferredImagePreproc(CapsFeature caps, const std::vector<ModelInputProcessor
         const auto system = is_d3d12 ? ImagePreprocessorType::D3D12 : ImagePreprocessorType::D3D11;
         const auto sharing =
             is_d3d12 ? ImagePreprocessorType::D3D12_SURFACE_SHARING : ImagePreprocessorType::D3D11_SURFACE_SHARING;
-        if ((device.find("NPU") != std::string::npos) || (device.find("AUTO") != std::string::npos) ||
+        // D3D12 surface sharing also serves a single NPU (D3D12 cross-adapter shared heap); D3D11 does not.
+        const bool sharing_device = is_d3d12 ? (device.rfind("GPU", 0) == 0 || device.rfind("NPU", 0) == 0)
+                                             : device.find("NPU") == std::string::npos;
+        if (!sharing_device || (device.find("AUTO") != std::string::npos) ||
             (device.find("MULTI") != std::string::npos) ||
             !IsPreprocSupported(sharing, model_input_processor_info, input_video_info, base_config)) {
             result = system;
@@ -1024,7 +1029,8 @@ bool canReuseSharedD3D12Ctx(GvaBaseInference *gva_base_inference) {
     if (!gva_base_inference->priv->d3d12_device)
         return false;
 
-    // Non-GPU devices convert into system memory: keep the upstream device (see the D3D11 twin).
+    // Non-GPU devices keep the upstream device: they convert into system memory (see the D3D11 twin), or
+    // for NPU surface sharing into a cross-adapter heap, which the NPU imports from any adapter.
     if (device.rfind("GPU", 0) != 0)
         return true;
 
@@ -1072,6 +1078,9 @@ void avoidCrossAdapterSurfaceSharing(GvaBaseInference *gva_base_inference, Infer
     const auto preproc = static_cast<ImagePreprocessorType>(std::stoi(ie_config[KEY_BASE][KEY_PRE_PROCESSOR_TYPE]));
     const bool is_d3d12 = preproc == ImagePreprocessorType::D3D12_SURFACE_SHARING;
     if (!is_d3d12 && preproc != ImagePreprocessorType::D3D11_SURFACE_SHARING)
+        return;
+    // The NPU imports a D3D12 cross-adapter heap, which works from any adapter.
+    if (is_d3d12 && std::string(gva_base_inference->device).rfind("NPU", 0) == 0)
         return;
     const auto &upstream = is_d3d12 ? gva_base_inference->priv->d3d12_device : gva_base_inference->priv->d3d11_device;
     if (!upstream ||

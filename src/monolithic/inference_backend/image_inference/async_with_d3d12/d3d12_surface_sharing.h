@@ -27,9 +27,22 @@ namespace InferenceBackend {
 // imports, command list) are cached because the producer recycles a small
 // texture pool.
 //
+// NPU mode (null cl_context): a compute pass writes the texture as planar u8 BGR/RGB
+// into a placed buffer in a D3D12 cross-adapter shared heap instead, and the heap's NT
+// handle is handed out. The NPU imports that handle zero-copy (Level Zero, OpenVINO NPU
+// SHARED_BUF), and it keeps reading the live memory, so the import is done once per
+// texture. Ordinary shared resources (committed SHARED buffers, D3D11 shared textures)
+// can't be imported by the NPU; it needs heap memory with SHARED_CROSS_ADAPTER. Planar
+// rather than a copy of the texture's packed BGRA: planar input from this memory runs as
+// fast as host memory, while packed 4-channel input runs 22-39% slower (yolo11n,
+// mobilenetv2; Arrow Lake and Panther Lake NPUs). Planar rows also need no padding. A
+// BGRA copy has rows padded to 256 bytes, which needs NPU_ENABLE_STRIDES_FOR (NPU4+ only)
+// and is slower still: mobilenetv2 runs at ~1550 fps vs 7100 planar on Panther Lake.
+//
 // This class knows only about OpenCL and D3D12, no OpenVINO dependency.
 class D3D12SurfaceSharing {
   public:
+    // cl_ctx: the consumer's OpenCL context (GPU), or null for the NPU mode.
     explicit D3D12SurfaceSharing(cl_context cl_ctx);
     ~D3D12SurfaceSharing();
 
@@ -42,6 +55,15 @@ class D3D12SurfaceSharing {
     // and owned by this object; callers MUST NOT release it.
     cl_mem create_cl_buffer(GstD3D12Device *device, ID3D12Resource *texture, uint32_t subresource, uint32_t width,
                             uint32_t height, ID3D12Fence *wait_fence, uint64_t wait_value);
+
+    // NPU mode only. Write `texture` (synchronized like create_cl_buffer) into a D3D12
+    // cross-adapter shared heap as planar u8, 3 planes of width*height bytes in B,G,R
+    // (`bgr`) or R,G,B order. Returns the heap's NT handle, cached per texture and owned by
+    // this object: callers MUST NOT close it, and may cache their import of it for this
+    // object's lifetime.
+    HANDLE export_planar_cross_adapter_buffer(GstD3D12Device *device, ID3D12Resource *texture, uint32_t subresource,
+                                              uint32_t width, uint32_t height, bool bgr, ID3D12Fence *wait_fence,
+                                              uint64_t wait_value);
 
   private:
     struct Impl;

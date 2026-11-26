@@ -500,8 +500,9 @@ void gva_base_inference_class_init(GvaBaseInferenceClass *klass) {
             "Select a pre-processing method (color conversion, resize and crop), "
 #ifdef _WIN32
             "one of 'ie', 'opencv', 'd3d11', 'd3d11-surface-sharing', 'd3d12', 'd3d12-surface-sharing'."
-            " If not set, it will be selected automatically: 'd3d12-surface-sharing' for D3D12Memory and"
-            " 'd3d11-surface-sharing' for D3D11Memory on GPU ('d3d12'/'d3d11' on NPU, AUTO or MULTI devices),"
+            " If not set, it will be selected automatically: 'd3d12-surface-sharing' for D3D12Memory on GPU and"
+            " NPU, 'd3d11-surface-sharing' for D3D11Memory on GPU ('d3d11' on NPU, 'd3d12'/'d3d11' on AUTO or"
+            " MULTI devices),"
             " 'ie' for SYSTEM memory. A d3d11 backend accepts only D3D11Memory, a d3d12 backend only D3D12Memory.",
 #else
             "one of 'ie', 'opencv', 'va', 'va-surface-sharing', 'vaapi', 'vaapi-surface-sharing'."
