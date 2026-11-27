@@ -117,9 +117,7 @@ gst-launch-1.0 filesrc location=${VIDEO_FILE} ! parsebin ! d3d11h264dec ! gvadet
 | NPU | `video/x-raw(memory:D3D11Memory)` | `d3d11` |
 
 For single-stage pipelines on GPU, the surface sharing backends are the fastest
-option, since no converted image is read back to system memory. On NPU,
-`d3d12-surface-sharing` helps most with a single inference request in flight
-(`nireq=1`), where the readback adds latency to every frame. In multi-stage
+option, since no converted image is read back to system memory. In multi-stage
 pipelines such as `gvadetect ! gvaclassify`, the GPU is typically fully occupied by
 inference, so all D3D backends reach similar throughput. In that case, batch the
 per-object stage with `batch-size` to reduce the per-inference overhead. Batching
