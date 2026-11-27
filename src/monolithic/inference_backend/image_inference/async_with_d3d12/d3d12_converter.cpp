@@ -11,6 +11,7 @@
 #include "safe_arithmetic.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <stdexcept>
 
 using namespace InferenceBackend;
@@ -39,9 +40,11 @@ uint64_t MakeBorderColor(uint8_t r, uint8_t g, uint8_t b) {
 }
 
 void check_hr(HRESULT hr, const char *msg) {
-    if (FAILED(hr))
-        throw std::runtime_error(std::string("D3D12Converter: ") + msg + " (HRESULT 0x" +
-                                 std::to_string(static_cast<unsigned long>(hr)) + ")");
+    if (FAILED(hr)) {
+        char code[16];
+        snprintf(code, sizeof(code), "0x%08lX", static_cast<unsigned long>(hr));
+        throw std::runtime_error(std::string("D3D12Converter: ") + msg + " (HRESULT " + code + ")");
+    }
 }
 
 } // namespace

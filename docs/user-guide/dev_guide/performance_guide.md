@@ -93,7 +93,8 @@ elements accept both memory types and select the matching backend. On GPU, they
 select `d3d12-surface-sharing`, which keeps the frame on the GPU and avoids
 reading the converted image back to system memory. On NPU they select
 `d3d12-surface-sharing` too, which hands the converted frame to the NPU through
-shared memory instead of a readback:
+shared memory instead of a readback, unless `batch-size` is above 1 (then `d3d12`,
+which is faster for batches):
 
 ```bash
 gst-launch-1.0 filesrc location=${VIDEO_FILE} ! decodebin3 ! gvadetect model=${MODEL_FILE} device=GPU ! queue ! gvafpscounter ! fakesink

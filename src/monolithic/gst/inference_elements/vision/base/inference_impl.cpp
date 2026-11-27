@@ -23,6 +23,7 @@
 #include "inference_backend/pre_proc.h"
 #include "logger_functions.h"
 #include "model_proc_provider.h"
+#include "openvino_core.h"
 #include "processor_types.h"
 #include "region_of_interest.h"
 #include "safe_arithmetic.hpp"
@@ -60,6 +61,18 @@ namespace {
 
 const int DEFAULT_GPU_DRM_ID = 128;          // -> /dev/dri/renderD128
 const int MAX_STREAMS_SHARING_VADISPLAY = 4; // Maximum number of streams sharing the same VADisplay context
+
+// Whether inference will run batched: batch-size above 1, or 0 (auto) resolving to above 1 the way the OpenVINO backend
+// resolves it.
+bool IsBatched(const std::map<std::string, std::string> &base_config) {
+    const auto it = base_config.find(KEY_BATCH_SIZE);
+    if (it == base_config.end())
+        return false;
+    int batch = std::stoi(it->second);
+    if (batch == 0)
+        batch = OpenVino::GetDeviceOptimalBatchSize(base_config.at(KEY_DEVICE));
+    return batch > 1;
+}
 
 inline std::shared_ptr<Allocator> CreateAllocator(const char *const allocator_name) {
     std::shared_ptr<Allocator> allocator;
@@ -413,7 +426,10 @@ GetPreferredImagePreproc(CapsFeature caps, const std::vector<ModelInputProcessor
         const auto sharing =
             is_d3d12 ? ImagePreprocessorType::D3D12_SURFACE_SHARING : ImagePreprocessorType::D3D11_SURFACE_SHARING;
         // D3D12 surface sharing also serves a single NPU (D3D12 cross-adapter shared heap); D3D11 does not.
-        const bool sharing_device = is_d3d12 ? (device.rfind("GPU", 0) == 0 || device.rfind("NPU", 0) == 0)
+        // Only unbatched on NPU: a batch is a list of imported heap tensors there, which ran ~43% slower
+        // than d3d12 writing the request's own batched tensor (mobilenetv2, batch-size 4).
+        const bool is_npu = device.rfind("NPU", 0) == 0;
+        const bool sharing_device = is_d3d12 ? (device.rfind("GPU", 0) == 0 || (is_npu && !IsBatched(base_config)))
                                              : device.find("NPU") == std::string::npos;
         if (!sharing_device || (device.find("AUTO") != std::string::npos) ||
             (device.find("MULTI") != std::string::npos) ||

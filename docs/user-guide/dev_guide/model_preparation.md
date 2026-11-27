@@ -86,6 +86,7 @@ will pick `ie` if the system memory is used in the pipeline, `va` - for GPU
 memory (VAMemory and DMABuf). On Windows, `d3d12-surface-sharing` is picked for
 D3D12Memory when the inference device is a GPU or an NPU, and `d3d11-surface-sharing`
 for D3D11Memory when it is a GPU; `d3d11` is picked for D3D11Memory on NPU, `d3d12`
+for D3D12Memory on NPU with `batch-size` above 1, `d3d12`
 and `d3d11` for AUTO and MULTI devices or when surface sharing is not supported with
 the current settings (see
 [Windows pre-processing backends](#windows-pre-processing-backends)).
