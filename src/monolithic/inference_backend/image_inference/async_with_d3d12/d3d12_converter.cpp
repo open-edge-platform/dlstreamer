@@ -11,7 +11,6 @@
 #include "safe_arithmetic.hpp"
 
 #include <algorithm>
-#include <cstring>
 #include <stdexcept>
 
 using namespace InferenceBackend;

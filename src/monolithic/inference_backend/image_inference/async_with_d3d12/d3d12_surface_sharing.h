@@ -65,6 +65,11 @@ class D3D12SurfaceSharing {
                                               uint32_t width, uint32_t height, bool bgr, ID3D12Fence *wait_fence,
                                               uint64_t wait_value);
 
+    // Whether `device` can create the cross-adapter heap the NPU mode needs (e.g. not on
+    // adapters with resource heap tier 1, or drivers without cross-adapter heap support).
+    // Creates and releases a small heap.
+    static bool is_npu_export_supported(GstD3D12Device *device);
+
   private:
     struct Impl;
     std::unique_ptr<Impl> _impl;

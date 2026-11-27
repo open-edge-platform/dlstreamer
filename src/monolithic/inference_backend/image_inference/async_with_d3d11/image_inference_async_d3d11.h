@@ -6,8 +6,6 @@
 
 #pragma once
 
-#include "config.h"
-
 #include "inference_backend/image_inference.h"
 #include "inference_backend/logger.h"
 #include "inference_backend/pre_proc.h"
@@ -75,12 +73,14 @@ class ImageInferenceAsyncD3D11 : public ImageInference {
     // Converters, one per source size/format: streams of different resolutions can share a
     // model instance, and rebuilding the converter on every switch is expensive.
     using ConverterKey = std::tuple<uint32_t, uint32_t, DXGI_FORMAT>;
-    using ConverterMap = std::map<ConverterKey, std::unique_ptr<D3D11Converter>>;
+    // shared_ptr: a streaming thread keeps its converter alive while another one evicts the cache
+    // (streams sharing a model instance submit concurrently).
+    using ConverterMap = std::map<ConverterKey, std::shared_ptr<D3D11Converter>>;
     ConverterMap _converters; // on the dst device
     std::mutex _converter_mutex;
 
-    D3D11Converter &GetConverter(ConverterMap &converters, GstD3D11Device *device, uint32_t src_width,
-                                 uint32_t src_height, DXGI_FORMAT src_format);
+    std::shared_ptr<D3D11Converter> GetConverter(ConverterMap &converters, GstD3D11Device *device, uint32_t src_width,
+                                                 uint32_t src_height, DXGI_FORMAT src_format);
 
     // Texture pool used by same-device path (on dst device) and cross-device
     // paths (per-source-device, with SHARED flags). Acquire blocks until a

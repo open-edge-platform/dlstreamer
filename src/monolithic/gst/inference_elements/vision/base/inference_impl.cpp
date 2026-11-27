@@ -49,6 +49,7 @@
 #include "vaapi_utils.h"
 #endif
 #ifdef _WIN32
+#include "d3d12_surface_sharing.h"
 #include "dlstreamer/openvino/utils.h"
 #endif
 
@@ -1079,10 +1080,22 @@ void avoidCrossAdapterSurfaceSharing(GvaBaseInference *gva_base_inference, Infer
     const bool is_d3d12 = preproc == ImagePreprocessorType::D3D12_SURFACE_SHARING;
     if (!is_d3d12 && preproc != ImagePreprocessorType::D3D11_SURFACE_SHARING)
         return;
-    // The NPU imports a D3D12 cross-adapter heap, which works from any adapter.
-    if (is_d3d12 && std::string(gva_base_inference->device).rfind("NPU", 0) == 0)
-        return;
     const auto &upstream = is_d3d12 ? gva_base_inference->priv->d3d12_device : gva_base_inference->priv->d3d11_device;
+    // The NPU imports a D3D12 cross-adapter heap, which works from any adapter, but not every adapter can create
+    // one. The frames are converted on their own device, so that is the one to check.
+    if (is_d3d12 && std::string(gva_base_inference->device).rfind("NPU", 0) == 0) {
+        auto *frames_device =
+            upstream ? static_cast<GstD3D12Device *>(upstream->handle(dlstreamer::BaseContext::key::d3d12_device))
+                     : nullptr;
+        if (frames_device && !D3D12SurfaceSharing::is_npu_export_supported(frames_device)) {
+            GVA_WARNING("The frames' D3D12 device can't create a cross-adapter heap for %s: falling back to "
+                        "'pre-process-backend=d3d12'",
+                        gva_base_inference->device);
+            ie_config[KEY_BASE][KEY_PRE_PROCESSOR_TYPE] =
+                std::to_string(static_cast<int>(ImagePreprocessorType::D3D12));
+        }
+        return;
+    }
     if (!upstream ||
         (is_d3d12 ? canReuseSharedD3D12Ctx(gva_base_inference) : canReuseSharedD3D11Ctx(gva_base_inference)))
         return;

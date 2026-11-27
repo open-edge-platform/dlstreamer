@@ -9,6 +9,7 @@
 #include "inference_backend/logger.h"
 #include "inference_backend/opencl_interop_queue.h"
 
+#include <cstdio>
 #include <map>
 #include <mutex>
 #include <stdexcept>
@@ -32,9 +33,11 @@ void check_cl(cl_int err, const char *msg) {
 }
 
 void check_hr(HRESULT hr, const char *msg) {
-    if (FAILED(hr))
-        throw std::runtime_error(std::string("D3D12SurfaceSharing: ") + msg + " (HRESULT 0x" +
-                                 std::to_string(static_cast<unsigned long>(hr)) + ")");
+    if (FAILED(hr)) {
+        char code[16];
+        snprintf(code, sizeof(code), "0x%08lX", static_cast<unsigned long>(hr));
+        throw std::runtime_error(std::string("D3D12SurfaceSharing: ") + msg + " (HRESULT " + code + ")");
+    }
 }
 
 // NPU mode: writes the RGBA/BGRA texture as planar u8 (3 planes of width*height bytes,
@@ -230,6 +233,42 @@ struct PlanarPacker {
     }
 };
 
+// The NPU can import only this kind of memory: an explicit heap with SHARED |
+// SHARED_CROSS_ADAPTER (here CUSTOM, system memory), and a ROW_MAJOR cross-adapter buffer
+// placed in it. Committed cross-adapter buffers can't be created on Intel drivers, nor can
+// cross-adapter heaps restricted to buffers (ALLOW_ONLY_BUFFERS). Returns the NT handle of
+// the heap (the NPU imports the heap, not the buffer); the caller closes it.
+HANDLE create_cross_adapter_buffer(ID3D12Device *dev, size_t size, ComPtr<ID3D12Heap> &heap,
+                                   ComPtr<ID3D12Resource> &buf) {
+    const UINT64 align = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+    D3D12_HEAP_DESC hd = {};
+    hd.SizeInBytes = (size + align - 1) & ~(align - 1);
+    hd.Properties.Type = D3D12_HEAP_TYPE_CUSTOM;
+    hd.Properties.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_NOT_AVAILABLE;
+    hd.Properties.MemoryPoolPreference = D3D12_MEMORY_POOL_L0;
+    hd.Alignment = align;
+    hd.Flags = D3D12_HEAP_FLAG_SHARED | D3D12_HEAP_FLAG_SHARED_CROSS_ADAPTER;
+    check_hr(dev->CreateHeap(&hd, IID_PPV_ARGS(&heap)), "CreateHeap(cross-adapter)");
+
+    D3D12_RESOURCE_DESC bd = {};
+    bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    bd.Alignment = align;
+    bd.Width = size;
+    bd.Height = 1;
+    bd.DepthOrArraySize = 1;
+    bd.MipLevels = 1;
+    bd.SampleDesc.Count = 1;
+    bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    bd.Flags = D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    check_hr(dev->CreatePlacedResource(heap.Get(), 0, &bd, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&buf)),
+             "CreatePlacedResource(cross-adapter buffer)");
+
+    HANDLE handle = nullptr;
+    check_hr(dev->CreateSharedHandle(heap.Get(), nullptr, GENERIC_ALL, nullptr, &handle),
+             "CreateSharedHandle(cross-adapter heap)");
+    return handle;
+}
+
 } // namespace
 
 struct D3D12SurfaceSharing::Impl {
@@ -386,12 +425,13 @@ struct D3D12SurfaceSharing::Impl {
         return entry;
     }
 
-    // The NPU can import only this kind of memory: an explicit heap with SHARED |
-    // SHARED_CROSS_ADAPTER (here CUSTOM, system memory), and a ROW_MAJOR cross-adapter buffer
-    // placed in it. Committed cross-adapter buffers can't be created on Intel drivers. The NT
-    // handle is created on the heap, not on the buffer.
     TextureCacheEntry &get_or_create_npu(GstD3D12Device *gst_device, ID3D12Resource *texture, uint32_t subresource,
                                          uint32_t width, uint32_t height) {
+        // The pooled textures are single 2D textures, matching the shader's Texture2D.
+        const D3D12_RESOURCE_DESC tex_desc = texture->GetDesc();
+        if (tex_desc.DepthOrArraySize != 1 || tex_desc.MipLevels > 1 || subresource != 0)
+            throw std::invalid_argument("D3D12SurfaceSharing: NPU mode needs a single-subresource 2D texture");
+
         auto &entry = cache[texture];
         if (entry.nt_handle)
             return entry;
@@ -402,51 +442,18 @@ struct D3D12SurfaceSharing::Impl {
             entry.height = height;
             // Planar u8, rounded up to the shader's 4-byte stores.
             const size_t buf_size = (static_cast<size_t>(width) * height * 3 + 3) & ~size_t(3);
-
-            const UINT64 align = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
-            D3D12_HEAP_DESC hd = {};
-            hd.SizeInBytes = (buf_size + align - 1) & ~(align - 1);
-            hd.Properties.Type = D3D12_HEAP_TYPE_CUSTOM;
-            hd.Properties.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_NOT_AVAILABLE;
-            hd.Properties.MemoryPoolPreference = D3D12_MEMORY_POOL_L0;
-            hd.Alignment = align;
-            hd.Flags = D3D12_HEAP_FLAG_SHARED | D3D12_HEAP_FLAG_SHARED_CROSS_ADAPTER;
-            check_hr(dev->CreateHeap(&hd, IID_PPV_ARGS(&entry.heap)), "CreateHeap(cross-adapter)");
-
-            D3D12_RESOURCE_DESC bd = {};
-            bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-            bd.Alignment = align;
-            bd.Width = buf_size;
-            bd.Height = 1;
-            bd.DepthOrArraySize = 1;
-            bd.MipLevels = 1;
-            bd.SampleDesc.Count = 1;
-            bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-            bd.Flags = D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-            check_hr(dev->CreatePlacedResource(entry.heap.Get(), 0, &bd, D3D12_RESOURCE_STATE_COMMON, nullptr,
-                                               IID_PPV_ARGS(&entry.shared_buf)),
-                     "CreatePlacedResource(cross-adapter buffer)");
-            check_hr(dev->CreateSharedHandle(entry.heap.Get(), nullptr, GENERIC_ALL, nullptr, &entry.nt_handle),
-                     "CreateSharedHandle(cross-adapter heap)");
+            entry.nt_handle = create_cross_adapter_buffer(dev, buf_size, entry.heap, entry.shared_buf);
 
             D3D12_DESCRIPTOR_HEAP_DESC dh = {};
             dh.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
             dh.NumDescriptors = 1;
             dh.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
             check_hr(dev->CreateDescriptorHeap(&dh, IID_PPV_ARGS(&entry.srv_heap)), "CreateDescriptorHeap(SRV)");
-            const D3D12_RESOURCE_DESC tex_desc = texture->GetDesc();
             D3D12_SHADER_RESOURCE_VIEW_DESC srv = {};
             srv.Format = tex_desc.Format;
             srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            if (tex_desc.DepthOrArraySize > 1) {
-                srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
-                srv.Texture2DArray.MipLevels = 1;
-                srv.Texture2DArray.FirstArraySlice = subresource / tex_desc.MipLevels;
-                srv.Texture2DArray.ArraySize = 1;
-            } else {
-                srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-                srv.Texture2D.MipLevels = 1;
-            }
+            srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            srv.Texture2D.MipLevels = 1;
             dev->CreateShaderResourceView(texture, &srv, entry.srv_heap->GetCPUDescriptorHandleForHeapStart());
         } catch (...) {
             cache.erase(texture);
@@ -534,4 +541,19 @@ HANDLE D3D12SurfaceSharing::export_planar_cross_adapter_buffer(GstD3D12Device *d
     // pack()) before the caller submits the inference.
     _impl->get_packer(device).pack(entry, bgr, wait_fence, wait_value);
     return entry.nt_handle;
+}
+
+bool D3D12SurfaceSharing::is_npu_export_supported(GstD3D12Device *device) {
+    if (!device)
+        return false;
+    try {
+        ComPtr<ID3D12Heap> heap;
+        ComPtr<ID3D12Resource> buf;
+        CloseHandle(create_cross_adapter_buffer(gst_d3d12_device_get_device_handle(device),
+                                                D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT, heap, buf));
+        return true;
+    } catch (const std::exception &e) {
+        GVA_WARNING("D3D12 device %p can't share frames with the NPU: %s", static_cast<void *>(device), e.what());
+        return false;
+    }
 }

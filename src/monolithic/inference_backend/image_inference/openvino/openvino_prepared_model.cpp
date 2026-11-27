@@ -35,9 +35,6 @@ struct Preparation {
     std::shared_ptr<ov::Model> model;
     MemoryType memory_type;
     ImagePreprocessorType pp_type = ImagePreprocessorType::AUTO;
-    // D3D12 surface sharing to the NPU: the producer writes planar u8 (like the D3D12 backend), see
-    // D3D12SurfaceSharing, instead of the packed BGRA/RGBA buffer the GPU path gets.
-    bool d3d12_npu_planar = false;
     std::string model_format;
     std::string image_input_name;
     int batch_size = 0;
@@ -49,6 +46,10 @@ struct Preparation {
     size_t origin_model_in_h = 0;
     // True when OpenVINO pre-processing was set up to resize the image input (IE pre-processor only).
     bool resize_applied = false;
+
+    // D3D12 surface sharing to the NPU: the producer writes planar u8 (like the D3D12 backend),
+    // instead of the packed BGRA/RGBA buffer the GPU path gets.
+    bool d3d12_npu_planar = false;
 };
 
 void PrintInputAndOutputsInfo(const ov::Model &network) {
@@ -332,10 +333,8 @@ void ConfigureImageInput(Preparation &p, const ConfigHelper &config, ov::preproc
         }
         if (pp_type == ImagePreprocessorType::D3D11_SURFACE_SHARING) {
             assert(p.memory_type == MemoryType::D3D11);
-            // BGRA/RGBA via OpenCL interop feeds an NHWC u8 CL buffer tensor and does not use
-            // memory_type::surface. Only the NV12 path uses surface tagging.
-            if (color_format_pair.first == ov::preprocess::ColorFormat::NV12_TWO_PLANES)
-                input.tensor().set_memory_type(ov::intel_gpu::memory_type::surface);
+            // BGRA/RGBA via OpenCL interop feeds an NHWC u8 CL buffer tensor.
+            assert(color_format_pair.first != ov::preprocess::ColorFormat::NV12_TWO_PLANES);
         }
         if (pp_type == ImagePreprocessorType::D3D12_SURFACE_SHARING) {
             assert(p.memory_type == MemoryType::D3D12);

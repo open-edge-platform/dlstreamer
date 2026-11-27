@@ -218,9 +218,9 @@ std::vector<ov::Tensor> ImageToTensorConverter::ImageD3dBgrxSurfaceToTensor(cons
 }
 
 // D3D12 frame shared with the NPU, zero-copy: the producer writes it as planar u8 into a D3D12 cross-adapter shared
-// heap and returns the heap's NT handle, which the NPU imports as SHARED_BUF (zeMemAllocHost import, needs OpenVINO
-// with openvinotoolkit/openvino#34341). The import keeps reading the live heap memory, so it is done once per handle,
-// like the DMA-BUF imports above; the producer has refreshed the heap by the time the image is submitted.
+// heap and returns the heap's NT handle, which the NPU imports as SHARED_BUF. The import keeps reading the live heap
+// memory, so it is done once per handle, like the DMA-BUF imports above; the producer has refreshed the heap by the
+// time the image is submitted.
 ov::Tensor ImageToTensorConverter::ImageD3d12RgbpToNpuTensor(const Image &image) {
     void *handle = image.create_npu_shared_handle();
 

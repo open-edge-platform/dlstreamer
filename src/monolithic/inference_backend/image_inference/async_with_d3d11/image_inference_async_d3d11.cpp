@@ -16,7 +16,6 @@
 #include "dlstreamer/d3d11/context.h"
 #include "dlstreamer/d3d11/device_lock.h"
 
-#include <cstring>
 #include <d3d11_1.h>
 #include <dxgi1_2.h>
 #include <string>
@@ -222,24 +221,24 @@ ImageInferenceAsyncD3D11::~ImageInferenceAsyncD3D11() {
 
 // -- Converter management -----------------------------------------------------
 
-D3D11Converter &ImageInferenceAsyncD3D11::GetConverter(ConverterMap &converters, GstD3D11Device *device,
-                                                       uint32_t src_width, uint32_t src_height,
-                                                       DXGI_FORMAT src_format) {
+std::shared_ptr<D3D11Converter> ImageInferenceAsyncD3D11::GetConverter(ConverterMap &converters, GstD3D11Device *device,
+                                                                       uint32_t src_width, uint32_t src_height,
+                                                                       DXGI_FORMAT src_format) {
     std::lock_guard lk(_converter_mutex);
     const ConverterKey key{src_width, src_height, src_format};
     auto it = converters.find(key);
     if (it != converters.end())
-        return *it->second;
+        return it->second;
 
     // Bounded, since a long-running instance can see many sizes over time.
     if (converters.size() >= MAX_CACHED_CONVERTERS)
         converters.clear();
     auto &converter = converters[key];
-    converter = std::make_unique<D3D11Converter>(device, src_width, src_height, src_format, _dst_width, _dst_height,
+    converter = std::make_shared<D3D11Converter>(device, src_width, src_height, src_format, _dst_width, _dst_height,
                                                  _dst_format);
     GVA_INFO("D3D11: Created converter on device %p: %ux%u (fmt=%u) -> %ux%u", static_cast<void *>(device), src_width,
              src_height, src_format, _dst_width, _dst_height);
-    return *converter;
+    return converter;
 }
 
 ImageInferenceAsyncD3D11::CrossDeviceResources &
@@ -536,18 +535,18 @@ void ImageInferenceAsyncD3D11::SubmitImage(IFrameBase::Ptr frame,
     const uint32_t src_w = src_img->width, src_h = src_img->height;
 
     GstD3D11Device *conv_device;
-    D3D11Converter *converter;
+    std::shared_ptr<D3D11Converter> converter;
     TexturePool *pool;
     CrossDeviceResources *cross_res = nullptr;
 
     if (!cross_device) {
         conv_device = _gst_device;
-        converter = &GetConverter(_converters, conv_device, src_w, src_h, src_tex_desc.Format);
+        converter = GetConverter(_converters, conv_device, src_w, src_h, src_tex_desc.Format);
         pool = &_tex_pool;
     } else {
         cross_res = &GetCrossDeviceResources(src_gst_device);
         conv_device = cross_res->device;
-        converter = &GetConverter(cross_res->converters, conv_device, src_w, src_h, src_tex_desc.Format);
+        converter = GetConverter(cross_res->converters, conv_device, src_w, src_h, src_tex_desc.Format);
         pool = &cross_res->tex_pool;
     }
 

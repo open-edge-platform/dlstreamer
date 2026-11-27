@@ -9,13 +9,11 @@
 #include "inference_backend/image_inference.h"
 #include "inference_backend/input_image_layer_descriptor.h"
 #include "safe_arithmetic.hpp"
-#include "utils.h"
 
 #include "d3d12_converter.h"
 #include "d3d12_surface_sharing.h"
 #include "dlstreamer/d3d12/context.h"
 
-#include <cstring>
 #include <string>
 #include <utility>
 
@@ -215,24 +213,24 @@ ImageInferenceAsyncD3D12::~ImageInferenceAsyncD3D12() {
 
 // -- Converter management -----------------------------------------------------
 
-D3D12Converter &ImageInferenceAsyncD3D12::GetConverter(ConverterMap &converters, GstD3D12Device *device,
-                                                       uint32_t src_width, uint32_t src_height,
-                                                       DXGI_FORMAT src_format) {
+std::shared_ptr<D3D12Converter> ImageInferenceAsyncD3D12::GetConverter(ConverterMap &converters, GstD3D12Device *device,
+                                                                       uint32_t src_width, uint32_t src_height,
+                                                                       DXGI_FORMAT src_format) {
     std::lock_guard lk(_converter_mutex);
     const ConverterKey key{src_width, src_height, src_format};
     auto it = converters.find(key);
     if (it != converters.end())
-        return *it->second;
+        return it->second;
 
     // Bounded, since a long-running instance can see many sizes over time.
     if (converters.size() >= MAX_CACHED_CONVERTERS)
         converters.clear();
     auto &converter = converters[key];
-    converter = std::make_unique<D3D12Converter>(device, src_width, src_height, src_format, _dst_width, _dst_height,
+    converter = std::make_shared<D3D12Converter>(device, src_width, src_height, src_format, _dst_width, _dst_height,
                                                  _dst_format);
     GVA_INFO("D3D12: Created converter on device %p: %ux%u (fmt=%u) -> %ux%u", static_cast<void *>(device), src_width,
              src_height, src_format, _dst_width, _dst_height);
-    return *converter;
+    return converter;
 }
 
 ImageInferenceAsyncD3D12::CrossDeviceResources &
@@ -455,17 +453,17 @@ void ImageInferenceAsyncD3D12::SubmitImage(IFrameBase::Ptr frame,
     const uint32_t src_w = src_img->width, src_h = src_img->height;
 
     GstD3D12Device *conv_device;
-    D3D12Converter *converter;
+    std::shared_ptr<D3D12Converter> converter;
     TexturePool *pool;
 
     if (!cross_device) {
         conv_device = _gst_device;
-        converter = &GetConverter(_converters, conv_device, src_w, src_h, src_desc.Format);
+        converter = GetConverter(_converters, conv_device, src_w, src_h, src_desc.Format);
         pool = &_tex_pool;
     } else {
         auto &cross_res = GetCrossDeviceResources(src_gst_device);
         conv_device = cross_res.device;
-        converter = &GetConverter(cross_res.converters, conv_device, src_w, src_h, src_desc.Format);
+        converter = GetConverter(cross_res.converters, conv_device, src_w, src_h, src_desc.Format);
         pool = &cross_res.tex_pool;
     }
 

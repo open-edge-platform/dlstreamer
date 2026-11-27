@@ -12,7 +12,6 @@
 #include "safe_arithmetic.hpp"
 
 #include <algorithm>
-#include <cstring>
 #include <stdexcept>
 
 using namespace InferenceBackend;
@@ -80,6 +79,7 @@ D3D11Converter::D3D11Converter(GstD3D11Device *device, uint32_t src_width, uint3
 }
 
 D3D11Converter::~D3D11Converter() {
+    dlstreamer::D3D11DeviceLock lock(_device);
     if (_srv_fallback_buf) {
         gst_buffer_unref(_srv_fallback_buf);
         _srv_fallback_buf = nullptr;
