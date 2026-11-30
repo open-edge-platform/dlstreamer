@@ -14,7 +14,7 @@ full fusion pipeline:
     000002.bin ! g3dlidarparse ! g3dinference               ! mux.sink_1
     gvastreammux output-mode=container ! g3dobjectfuser ! gvametaconvert ! gvametapublish (JSON)
 
-The 3D-detection provisioning (PointPillars sources / extension build) is shared
+The 3D-detection provisioning (g3dinference_prepare.sh run) is shared
 with test_pipeline_g3dinference; the golden 3D detections are imported from it.
 """
 
@@ -37,8 +37,7 @@ Gst.init([])
 # Shared provisioning + golden detections from the g3dinference test (same dir, on sys.path).
 from test_pipeline_g3dinference import (  # pylint: disable=wrong-import-position
     EXPECTED_DETECTIONS,
-    ensure_pointpillars_extension,
-    ensure_pointpillars_root,
+    prepare_pointpillars_assets,
 )
 
 
@@ -78,8 +77,7 @@ class TestG3DObjectFuser(unittest.TestCase):
     def setUpClass(cls):
         if Gst.ElementFactory.make("g3dobjectfuser", None) is None:
             raise unittest.SkipTest("g3dobjectfuser element not available")
-        cls.pointpillars_root = ensure_pointpillars_root()
-        cls.extension_lib = ensure_pointpillars_extension(cls.pointpillars_root)
+        cls.config_file, cls.data_dir = prepare_pointpillars_assets(cls)
         cls.yolo_model = get_model_path(YOLO_MODEL_NAME)
 
     def setUp(self):
@@ -87,18 +85,13 @@ class TestG3DObjectFuser(unittest.TestCase):
         self.test_output = os.path.join(self.test_dir, "g3dobjectfuser_output.json")
         self.calib_json = os.path.join(self.test_dir, "kitti_000002.json")
 
-        demo_dir = os.path.join(self.pointpillars_root, "pointpillars", "dataset", "demo_data", "test")
+        demo_dir = self.data_dir
         self.pc_file = os.path.join(demo_dir, "000002.bin")
         self.image_file = os.path.join(demo_dir, "000002.png")
         self.calib_txt = os.path.join(demo_dir, "000002.txt")
         self.frame_index = 2
         self.image_pattern = os.path.join(demo_dir, "%06d.png")
         self.lidar_pattern = os.path.join(demo_dir, "%06d.bin")
-
-        self.config_file = os.path.join(self.test_dir, "pointpillars_ov_config.json")
-        self.voxel_model = os.path.join(self.pointpillars_root, "pretrained", "pointpillars_ov_pillar_layer.xml")
-        self.nn_model = os.path.join(self.pointpillars_root, "pretrained", "pointpillars_ov_nn.xml")
-        self.postproc_model = os.path.join(self.pointpillars_root, "pretrained", "pointpillars_ov_postproc.xml")
 
     def tearDown(self):
         shutil.rmtree(self.test_dir, ignore_errors=True)
@@ -110,30 +103,10 @@ class TestG3DObjectFuser(unittest.TestCase):
             ("camera image", self.image_file),
             ("point cloud", self.pc_file),
             ("calibration", self.calib_txt),
-            ("PointPillars extension library", self.extension_lib),
-            ("PointPillars voxel model", self.voxel_model),
-            ("PointPillars NN model", self.nn_model),
-            ("PointPillars postproc model", self.postproc_model),
             ("YOLO model", self.yolo_model),
         ):
             if not os.path.exists(path):
                 self.skipTest(f"{label} not found: {path}")
-
-    def _write_runtime_config(self):
-        config_payload = {
-            "voxel_params": {
-                "voxel_size": [0.16, 0.16, 4],
-                "point_cloud_range": [0, -39.68, -3, 69.12, 39.68, 1],
-                "max_num_points": 32,
-                "max_voxels": 16000,
-            },
-            "extension_lib": self.extension_lib,
-            "voxel_model": self.voxel_model,
-            "nn_model": self.nn_model,
-            "postproc_model": self.postproc_model,
-        }
-        with open(self.config_file, "w", encoding="utf-8") as handle:
-            json.dump(config_payload, handle)
 
     def _write_calibration(self):
         calibration = build_kitti_calibration(self.calib_txt)
@@ -312,7 +285,6 @@ class TestG3DObjectFuser(unittest.TestCase):
 
     def test_g3dobjectfuser_camera_lidar_pipeline(self):
         self._assert_runtime_assets_exist()
-        self._write_runtime_config()
         self._write_calibration()
 
         pipeline = (

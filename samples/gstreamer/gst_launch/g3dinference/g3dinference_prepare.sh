@@ -14,9 +14,7 @@ DATA_DIR="${POINTPILLARS_CACHE_DIR}/data"
 CONFIG_DIR="${POINTPILLARS_CACHE_DIR}/config"
 DEFAULT_MODELS_PATH="${DLSTREAMER_ROOT}/../models"
 MODELS_PATH="${MODELS_PATH:-${DEFAULT_MODELS_PATH}}"
-POINTPILLARS_MODEL_DIR="${MODELS_PATH}/public/pointpillars/FP16"
-OPENVINO_CONTRIB_URL="https://github.com/openvinotoolkit/openvino_contrib.git"
-OPENVINO_CONTRIB_REVISION="f3c621350f93a31a08c7657fe75120e3038d15eb"
+POINTPILLARS_MODEL_DIR="${POINTPILLARS_MODEL_DIR:-${MODELS_PATH}/public/pointpillars/FP16}"
 POINTPILLARS_MODEL_FILES=(
   "pointpillars_ov_nn.bin"
   "pointpillars_ov_nn.xml"
@@ -31,14 +29,21 @@ Usage:
 
 This script prepares assets required by g3dinference:
   - sample point cloud data
-  - PointPillars IR files under MODELS_PATH/public/pointpillars/FP16
   - libov_pointpillars_extensions.so
   - pointpillars_ov_config.json with absolute paths
 
+The PointPillars IR files (pointpillars_ov_pillar_layer.xml, pointpillars_ov_nn.xml,
+pointpillars_ov_postproc.xml and pointpillars_ov_nn.bin) and the sources (ov_extensions/, demo_data/)
+are not downloaded; they must already be present under MODELS_PATH/public/pointpillars:
+  FP16/             IR files
+  ov_extensions/    extension sources with build.sh
+  demo_data/        000002.bin, 000002.png, 000002.txt
+
 Environment:
   MODELS_PATH               Model root. Default: ../models next to the dlstreamer repo
-  POINTPILLARS_ROOT         Existing modules/3d/pointPillars directory
-  POINTPILLARS_CACHE_DIR    Cache directory for data/config/source checkout
+  POINTPILLARS_ROOT         Directory with ov_extensions/ and demo_data/. Default: MODELS_PATH/public/pointpillars
+  POINTPILLARS_MODEL_DIR    Directory with the IR files. Default: MODELS_PATH/public/pointpillars/FP16
+  POINTPILLARS_CACHE_DIR    Cache directory for data/config
   PYTHON                    Preferred Python interpreter with openvino installed
 EOF
   exit 0
@@ -90,57 +95,27 @@ select_python_with_openvino() {
 }
 
 resolve_pointpillars_root() {
-  if [[ -n "${POINTPILLARS_ROOT:-}" ]]; then
-    [[ -d "${POINTPILLARS_ROOT}" ]] || fail "POINTPILLARS_ROOT does not exist: ${POINTPILLARS_ROOT}"
-    return 0
-  fi
-
-  local sibling_root="${DLSTREAMER_ROOT}/../openvino_contrib/modules/3d/pointPillars"
-  if [[ -d "${sibling_root}" ]]; then
-    POINTPILLARS_ROOT="${sibling_root}"
-    return 0
-  fi
-
-  local sparse_root="${POINTPILLARS_CACHE_DIR}/openvino_contrib"
-  if [[ "$(git -C "${sparse_root}" rev-parse HEAD 2>/dev/null || true)" != "${OPENVINO_CONTRIB_REVISION}" ]]; then
-    log "Fetching openvino_contrib PointPillars sources (${OPENVINO_CONTRIB_REVISION}) into ${sparse_root}"
-    rm -rf "${sparse_root}"
-    git init -q "${sparse_root}"
-    git -C "${sparse_root}" remote add origin "${OPENVINO_CONTRIB_URL}"
-    git -C "${sparse_root}" sparse-checkout set modules/3d/pointPillars
-    git -C "${sparse_root}" fetch -q --depth 1 --filter=blob:none origin "${OPENVINO_CONTRIB_REVISION}"
-    git -C "${sparse_root}" checkout -q FETCH_HEAD
-  fi
-
-  POINTPILLARS_ROOT="${sparse_root}/modules/3d/pointPillars"
+  POINTPILLARS_ROOT="${POINTPILLARS_ROOT:-${MODELS_PATH}/public/pointpillars}"
+  [[ -d "${POINTPILLARS_ROOT}" ]] ||
+    fail "PointPillars sources not found: ${POINTPILLARS_ROOT}. Provide ov_extensions/ and demo_data/ there or set POINTPILLARS_ROOT."
 }
 
 ensure_sample_data() {
   mkdir -p "${DATA_DIR}"
 
-  local sample_path="${POINTPILLARS_ROOT}/pointpillars/dataset/demo_data/test/000002.bin"
+  local demo_dir="${POINTPILLARS_ROOT}/demo_data"
+  local sample_path="${demo_dir}/000002.bin"
   [[ -f "${sample_path}" ]] || fail "PointPillars sample point cloud not found: ${sample_path}"
 
-  local demo_dir="${POINTPILLARS_ROOT}/pointpillars/dataset/demo_data/test"
   log "Copying sample data from ${demo_dir}"
   cp -f "${demo_dir}"/* "${DATA_DIR}/"
 }
 
-ensure_model_files() {
-  mkdir -p "${POINTPILLARS_MODEL_DIR}"
-
+check_model_files() {
   local file_name
-  local pretrained_dir="${POINTPILLARS_ROOT}/pretrained"
-  [[ -d "${pretrained_dir}" ]] || fail "PointPillars pretrained directory not found: ${pretrained_dir}"
-
   for file_name in "${POINTPILLARS_MODEL_FILES[@]}"; do
-    local source_file="${pretrained_dir}/${file_name}"
-    [[ -f "${source_file}" ]] || fail "PointPillars model file not found: ${source_file}"
-
-    if [[ ! -f "${POINTPILLARS_MODEL_DIR}/${file_name}" ]]; then
-      log "Copying ${file_name} from ${pretrained_dir}"
-      cp -f "${source_file}" "${POINTPILLARS_MODEL_DIR}/${file_name}"
-    fi
+    [[ -f "${POINTPILLARS_MODEL_DIR}/${file_name}" ]] ||
+      fail "PointPillars model file not found: ${POINTPILLARS_MODEL_DIR}/${file_name}. Place the PointPillars IR files in ${POINTPILLARS_MODEL_DIR}."
   done
 }
 
@@ -189,13 +164,12 @@ EOF
   log "  config: ${pointpillars_config}"
 }
 
-require_command git
 require_command cmake
 require_command make
 require_command c++
 
+check_model_files
 resolve_pointpillars_root
 ensure_sample_data
-ensure_model_files
 build_extension
 write_config

@@ -4,9 +4,9 @@ This sample demonstrates a complete LiDAR-only 3D detection pipeline based on `g
 
 The sample is split into two scripts:
 
-- locate or fetch the PointPillars source tree from [`openvino_contrib`](https://github.com/openvinotoolkit/openvino_contrib.git)
-- copy the sample point cloud (`000002.bin`) from that source tree
-- copy the PointPillars OpenVINO IR files into `MODELS_PATH/public/pointpillars/FP16`
+- locate the PointPillars sources and sample data in `MODELS_PATH/public/pointpillars` (or `POINTPILLARS_ROOT`)
+- copy the sample frame (`000002.*`) from `demo_data/`
+- check that the PointPillars OpenVINO IR files are present in `MODELS_PATH/public/pointpillars/FP16`
 - build the required OpenVINO extension library `libov_pointpillars_extensions.so`
 - generate a runtime JSON config with absolute paths to the extension and IR files
 
@@ -37,9 +37,16 @@ The `score-threshold` setting defaults to `0.7`; set it to `0` to keep all post-
 
 You need:
 
+- the PointPillars assets under `$MODELS_PATH/public/pointpillars/`. They are not provided by the [model download scripts](../../../../scripts/download_models/README.md); provide them yourself, in this layout:
+
+  ```
+  FP16/             pointpillars_ov_pillar_layer.xml, pointpillars_ov_nn.xml, pointpillars_ov_nn.bin, pointpillars_ov_postproc.xml
+  ov_extensions/    extension sources with build.sh
+  demo_data/        000002.bin, 000002.png, 000002.txt
+  ```
 - a DL Streamer build where `g3dlidarparse`, `g3dinference`, `gvametaconvert`, and `gvametapublish` are available
 - `gst-launch-1.0` and `gst-inspect-1.0`
-- `git`, `cmake`, `make`, and a C++ compiler
+- `cmake`, `make`, and a C++ compiler
 - a Python interpreter with the `openvino` package installed, because the PointPillars extension build script resolves OpenVINO through Python
 
 Quick checks:
@@ -69,12 +76,11 @@ The optional `DEVICE` argument currently supports `CPU`, `GPU`, and `GPU.<id>`.
 
 ## Asset Locations
 
-The preparation script takes the required PointPillars components from the PointPillars subtree in the `openvino_contrib` repository (`https://github.com/openvinotoolkit/openvino_contrib.git`):
+The preparation script takes the sample data and extension build script from `POINTPILLARS_ROOT` (default `MODELS_PATH/public/pointpillars`):
 
-- sample point cloud `000002.bin`: `POINTPILLARS_ROOT/pointpillars/dataset/demo_data/test/000002.bin`
-- OpenVINO IR files `pointpillars_ov_pillar_layer.xml`, `pointpillars_ov_nn.xml`, `pointpillars_ov_postproc.xml`, and `pointpillars_ov_nn.bin`: `POINTPILLARS_ROOT/pretrained/`
+- sample frame `000002.*`: `POINTPILLARS_ROOT/demo_data/`
 - OpenVINO extension build script: `POINTPILLARS_ROOT/ov_extensions/build.sh`
-- built extension library `libov_pointpillars_extensions.so`: `POINTPILLARS_ROOT/ov_extensions/build/`
+- built extension library `libov_pointpillars_extensions.so`: `POINTPILLARS_ROOT/ov_extensions/build/` (the build runs in place)
 
 By default the script uses:
 
@@ -85,18 +91,18 @@ By default the script uses:
 
 The generated config points to:
 
-- `libov_pointpillars_extensions.so` built from `openvino_contrib/modules/3d/pointPillars/ov_extensions`
+- `libov_pointpillars_extensions.so` built from `POINTPILLARS_ROOT/ov_extensions`
 - `pointpillars_ov_pillar_layer.xml`
 - `pointpillars_ov_nn.xml`
 - `pointpillars_ov_postproc.xml`
 
-If `POINTPILLARS_ROOT` is not set, `g3dinference_prepare.sh` first looks for a sibling checkout at `../openvino_contrib/modules/3d/pointPillars`. If that is missing, it performs a sparse fetch of a pinned `openvino_contrib` revision into the sample cache and builds the extension from there.
+`POINTPILLARS_ROOT` defaults to `MODELS_PATH/public/pointpillars`; the IR directory can be overridden with `POINTPILLARS_MODEL_DIR` (default `MODELS_PATH/public/pointpillars/FP16`). The script does not fetch any sources and fails if something is missing.
 
 ## Notes
 
-- `g3dinference_prepare.sh` uses the PointPillars source tree as the single source of truth for sample data, pretrained IR files, and the extension build script.
+- `g3dinference_prepare.sh` uses `POINTPILLARS_ROOT` as the single source of truth for sample data and the extension build script.
 - `g3dinference_prepare.sh` writes a fresh runtime JSON config with absolute paths, so it does not depend on the upstream `pointpillars_ov_config.json` having usable paths on your machine.
-- If you already downloaded the IR files with `download_other_models.py pointpillars`, the preparation script reuses them from `MODELS_PATH/public/pointpillars/FP16`.
+- The IR files are read from `MODELS_PATH/public/pointpillars/FP16`; the preparation script fails if any of them is missing.
 
 ## Validation
 

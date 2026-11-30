@@ -34,7 +34,7 @@ The sample reuses the assets prepared by the `g3dinference` sample. Run its prep
 ../g3dinference/g3dinference_prepare.sh
 ```
 
-This downloads/builds the PointPillars models, the OpenVINO extension, and the `pointpillars_ov_config.json`, and copies the demo frame (`000002.bin`, `000002.png`, `000002.txt`) into `../g3dinference/.pointpillars/data`.
+This builds the OpenVINO extension and the `pointpillars_ov_config.json` for the PointPillars assets (which must already be in `$MODELS_PATH/public/pointpillars`, see the `g3dinference` sample), and copies the demo frame (`000002.bin`, `000002.png`, `000002.txt`) into `../g3dinference/.pointpillars/data`.
 
 ### 3. Camera detection model
 
