@@ -59,6 +59,11 @@ Key design points:
    before EOS are still batched (so the last frames of a stream, or a single-frame source, are
    not lost). A pad with no remaining buffers and EOS set is excluded from future batches. When
    all pads are EOS and all queues are drained, the src pad emits EOS and the task pauses.
+   A pad that receives a new `stream-start` after its EOS (an upstream element that was
+   restarted, a source that reconnected) is live again: it is batched and waited for like any
+   other, and the stream does not end while it delivers. That holds only until the src pad has
+   emitted EOS. After that the output is over, a new stream on any pad is refused with
+   `GST_FLOW_EOS`, and a flush or a restart from `READY` is needed to batch again.
 5. The muxer presents a single stream assembled from several, so it emits exactly one
    `stream-start` with its own stream id. Each sink pad's upstream `stream-start` is consumed
    rather than forwarded.
