@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 import ctypes
+import importlib.util
 
 import gi
 gi.require_version("Gst", "1.0")
@@ -64,13 +65,32 @@ def _run_checked(command, env, description):
         raise RuntimeError(f"{description} failed (exit code {result.returncode}):\n{tail}")
 
 
+def find_openvino_cmake_dir():
+    """Return the directory with OpenVINOConfig.cmake: $OpenVINO_DIR, the Python package, or /opt/intel/openvino."""
+    candidates = []
+    if os.environ.get("OpenVINO_DIR"):
+        candidates.append(os.environ["OpenVINO_DIR"])
+    spec = importlib.util.find_spec("openvino")
+    if spec and spec.origin:
+        package_dir = os.path.dirname(spec.origin)
+        candidates.append(os.path.join(package_dir, "cmake"))
+        candidates.append(os.path.join(os.path.dirname(os.path.dirname(package_dir)), "runtime", "cmake"))
+    candidates.append("/opt/intel/openvino/runtime/cmake")
+
+    for candidate in candidates:
+        if os.path.isfile(os.path.join(candidate, "OpenVINOConfig.cmake")):
+            return candidate
+    raise RuntimeError(f"OpenVINOConfig.cmake not found; set OpenVINO_DIR. Searched: {candidates}")
+
+
 def prepare_pointpillars_assets(test_class):
-    """Build the PointPillars extension and run g3dinference_prepare.sh.
+    """Build the PointPillars extension with cmake and run g3dinference_prepare.sh.
 
     Returns (generated config path, prepared sample data dir). Expects the test environment to provide
-    MODELS_PATH/public/pointpillars/{FP16,ov_extensions,demo_data}; POINTPILLARS_ROOT overrides the
-    pointpillars directory. The extension is built in a temporary copy of ov_extensions/, so MODELS_PATH
-    may be read-only; everything is removed when the test class finishes.
+    MODELS_PATH/public/pointpillars/{FP16,ov_extensions,demo_data}, where ov_extensions/ holds the
+    CMakeLists.txt and sources; POINTPILLARS_ROOT overrides the pointpillars directory. The extension is
+    built in a temporary copy, so MODELS_PATH may be read-only; everything is removed when the test class
+    finishes.
     """
     nn_model = get_model_path("pointpillars_ov_nn", precision="FP16")
     model_dir = os.path.dirname(nn_model)
@@ -79,16 +99,25 @@ def prepare_pointpillars_assets(test_class):
     cache_dir = tempfile.mkdtemp(prefix="g3dinference_pointpillars_")
     test_class.addClassCleanup(shutil.rmtree, cache_dir, ignore_errors=True)
 
-    build_root = os.path.join(cache_dir, "ov_extensions")
-    shutil.copytree(os.path.join(root, "ov_extensions"), build_root, ignore=shutil.ignore_patterns("build"))
+    source_dir = os.path.join(cache_dir, "ov_extensions")
+    build_dir = os.path.join(source_dir, "build")
+    shutil.copytree(os.path.join(root, "ov_extensions"), source_dir, ignore=shutil.ignore_patterns("build"))
 
     env = os.environ.copy()
-    env["PATH"] = os.path.dirname(sys.executable) + os.pathsep + env.get("PATH", "")
-    _run_checked(["bash", os.path.join(build_root, "build.sh")], env, "PointPillars extension build")
+    _run_checked(
+        [
+            "cmake", "-S", source_dir, "-B", build_dir,
+            "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_FLAGS=-fPIC",
+            f"-DOpenVINO_DIR={find_openvino_cmake_dir()}",
+        ],
+        env,
+        "PointPillars extension configure",
+    )
+    _run_checked(["cmake", "--build", build_dir, "--parallel"], env, "PointPillars extension build")
 
     env["POINTPILLARS_CACHE_DIR"] = cache_dir
     env["POINTPILLARS_MODEL_DIR"] = model_dir
-    env["POINTPILLARS_EXTENSION_LIB"] = os.path.join(build_root, "build", "libov_pointpillars_extensions.so")
+    env["POINTPILLARS_EXTENSION_LIB"] = os.path.join(build_dir, "libov_pointpillars_extensions.so")
     env["POINTPILLARS_DATA_DIR"] = os.path.join(root, "demo_data")
     _run_checked(["bash", PREPARE_SCRIPT], env, "g3dinference_prepare.sh")
 
