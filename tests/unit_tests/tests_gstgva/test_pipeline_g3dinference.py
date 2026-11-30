@@ -98,6 +98,10 @@ def prepare_pointpillars_assets(test_class):
     )
 
 
+SKIP_ON_WINDOWS = unittest.skipIf(sys.platform == "win32", "PointPillars extension build and libdlstreamer_gst_meta.so are Linux-only")
+
+
+@SKIP_ON_WINDOWS
 class TestG3DInference(unittest.TestCase):
     BOX_DELTA = 1e-2
     CONFIDENCE_DELTA = 2e-2

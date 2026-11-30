@@ -37,6 +37,7 @@ Gst.init([])
 # Shared provisioning + golden detections from the g3dinference test (same dir, on sys.path).
 from test_pipeline_g3dinference import (  # pylint: disable=wrong-import-position
     EXPECTED_DETECTIONS,
+    SKIP_ON_WINDOWS,
     prepare_pointpillars_assets,
 )
 
@@ -67,6 +68,7 @@ def build_kitti_calibration(calib_txt_path):
     return {"p2": p2, "r0_rect": r0_4x4, "tr_velo_to_cam": tr_4x4}
 
 
+@SKIP_ON_WINDOWS
 class TestG3DObjectFuser(unittest.TestCase):
     # Same tolerances as test_pipeline_g3dinference: the fuser forwards the 3D
     # detections unchanged, so they must still match the golden values.
