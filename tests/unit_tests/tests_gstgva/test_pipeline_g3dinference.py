@@ -69,8 +69,8 @@ def prepare_pointpillars_assets(test_class):
 
     Returns (generated config path, prepared sample data dir). Expects the test environment to provide
     MODELS_PATH/public/pointpillars/{FP16,ov_extensions,demo_data}; POINTPILLARS_ROOT overrides the
-    pointpillars directory. Temporary files and a newly built extension are removed when the test class
-    finishes.
+    pointpillars directory. The extension is built in a temporary copy of ov_extensions/, so MODELS_PATH
+    may be read-only; everything is removed when the test class finishes.
     """
     nn_model = get_model_path("pointpillars_ov_nn", precision="FP16")
     model_dir = os.path.dirname(nn_model)
@@ -79,20 +79,16 @@ def prepare_pointpillars_assets(test_class):
     cache_dir = tempfile.mkdtemp(prefix="g3dinference_pointpillars_")
     test_class.addClassCleanup(shutil.rmtree, cache_dir, ignore_errors=True)
 
-    build_dir = os.path.join(root, "ov_extensions", "build")
-    if not os.path.exists(build_dir):
-        test_class.addClassCleanup(shutil.rmtree, build_dir, ignore_errors=True)
+    build_root = os.path.join(cache_dir, "ov_extensions")
+    shutil.copytree(os.path.join(root, "ov_extensions"), build_root, ignore=shutil.ignore_patterns("build"))
 
     env = os.environ.copy()
     env["PATH"] = os.path.dirname(sys.executable) + os.pathsep + env.get("PATH", "")
-
-    extension_lib = os.path.join(build_dir, "libov_pointpillars_extensions.so")
-    if not os.path.exists(extension_lib):
-        _run_checked(["bash", os.path.join(root, "ov_extensions", "build.sh")], env, "PointPillars extension build")
+    _run_checked(["bash", os.path.join(build_root, "build.sh")], env, "PointPillars extension build")
 
     env["POINTPILLARS_CACHE_DIR"] = cache_dir
     env["POINTPILLARS_MODEL_DIR"] = model_dir
-    env["POINTPILLARS_EXTENSION_LIB"] = extension_lib
+    env["POINTPILLARS_EXTENSION_LIB"] = os.path.join(build_root, "build", "libov_pointpillars_extensions.so")
     env["POINTPILLARS_DATA_DIR"] = os.path.join(root, "demo_data")
     _run_checked(["bash", PREPARE_SCRIPT], env, "g3dinference_prepare.sh")
 
