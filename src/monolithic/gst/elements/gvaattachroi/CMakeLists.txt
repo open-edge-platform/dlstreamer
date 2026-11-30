@@ -48,4 +48,6 @@ target_link_libraries(${TARGET_NAME}
         utils
     )
 
+dls_add_plugin(${TARGET_NAME})
+
 install(TARGETS ${TARGET_NAME} DESTINATION lib/gst-video-analytics)
