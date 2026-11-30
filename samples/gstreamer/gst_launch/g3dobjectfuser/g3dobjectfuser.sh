@@ -101,7 +101,7 @@ cmd=(
   multifilesrc "location=${LIDAR_PATTERN}" "start-index=${FRAME_INDEX}" "stop-index=${FRAME_INDEX}"
   "caps=application/octet-stream" "!"
   g3dlidarparse "!" g3dinference "config=${PP_CONFIG}" "device=${DEVICE}" "!" mux.sink_1
-  gvastreammux name=mux output-mode=container sync-mode=first-pts "!"
+  gvastreammux name=mux output-mode=container sync-mode=first-pts max-wait-time=10000000000 "!"
   g3dobjectfuser "calibration=${CALIB_JSON}" "tracking-space=${TRACKING_SPACE}" "!"
   gvametaconvert format=json json-indent=2 "!"
   gvametapublish file-format=2 "file-path=${OUTPUT_JSON}" "!"
