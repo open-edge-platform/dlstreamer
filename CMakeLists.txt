@@ -36,6 +36,7 @@ set(VERSION_PATCH 0)
 
 include(cmake/version.cmake)
 include(cmake/vs_version.cmake)
+include(cmake/windows_plugin_stub.cmake)
 
 if (NOT DEFINED GIT_INFO OR "${GIT_INFO}" STREQUAL "")
     set(GIT_INFO "0")
