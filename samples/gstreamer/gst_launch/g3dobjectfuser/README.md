@@ -28,13 +28,16 @@ gst-inspect-1.0 g3dobjectfuser
 
 ### 2. Prepare the PointPillars demo assets
 
-The sample reuses the assets prepared by the `g3dinference` sample. Run its prepare script once:
+The sample reuses the assets prepared by the `g3dinference` sample. It needs the PointPillars IR files and extension library described there, plus a demo frame (`000002.bin`, `000002.png`, `000002.txt`, a KITTI camera image with its calibration) in a directory of your choice. Run the prepare script once:
 
 ```bash
+export POINTPILLARS_MODEL_DIR=/path/to/pointpillars/FP16
+export POINTPILLARS_EXTENSION_LIB=/path/to/libov_pointpillars_extensions.so
+export POINTPILLARS_DATA_DIR=/path/to/frames
 ../g3dinference/g3dinference_prepare.sh
 ```
 
-This builds the OpenVINO extension and the `pointpillars_ov_config.json` for the PointPillars assets (which must already be in `$MODELS_PATH/public/pointpillars`, see the `g3dinference` sample), and copies the demo frame (`000002.bin`, `000002.png`, `000002.txt`) into `../g3dinference/.pointpillars/data`.
+This writes the `pointpillars_ov_config.json` and copies the demo frame into `../g3dinference/.pointpillars/data`.
 
 ### 3. Camera detection model
 

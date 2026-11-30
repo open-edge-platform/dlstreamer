@@ -50,10 +50,27 @@ EXPECTED_DETECTIONS = [
 ]
 
 
-def prepare_pointpillars_assets(test_class):
-    """Run g3dinference_prepare.sh; return (generated config path, prepared sample data dir).
+def _run_checked(command, env, description):
+    result = subprocess.run(
+        command,
+        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        env=env,
+    )
+    if result.returncode != 0:
+        tail = "\n".join(result.stdout.strip().splitlines()[-20:])
+        raise RuntimeError(f"{description} failed (exit code {result.returncode}):\n{tail}")
 
-    Temporary files and a newly built extension are removed when the test class finishes.
+
+def prepare_pointpillars_assets(test_class):
+    """Build the PointPillars extension and run g3dinference_prepare.sh.
+
+    Returns (generated config path, prepared sample data dir). Expects the test environment to provide
+    MODELS_PATH/public/pointpillars/{FP16,ov_extensions,demo_data}; POINTPILLARS_ROOT overrides the
+    pointpillars directory. Temporary files and a newly built extension are removed when the test class
+    finishes.
     """
     nn_model = get_model_path("pointpillars_ov_nn", precision="FP16")
     model_dir = os.path.dirname(nn_model)
@@ -67,22 +84,17 @@ def prepare_pointpillars_assets(test_class):
         test_class.addClassCleanup(shutil.rmtree, build_dir, ignore_errors=True)
 
     env = os.environ.copy()
-    env["POINTPILLARS_CACHE_DIR"] = cache_dir
-    env["POINTPILLARS_MODEL_DIR"] = model_dir
-    env["POINTPILLARS_ROOT"] = root
     env["PATH"] = os.path.dirname(sys.executable) + os.pathsep + env.get("PATH", "")
 
-    result = subprocess.run(
-        ["bash", PREPARE_SCRIPT],
-        check=False,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        env=env,
-    )
-    if result.returncode != 0:
-        tail = "\n".join(result.stdout.strip().splitlines()[-20:])
-        raise RuntimeError(f"g3dinference_prepare.sh failed (exit code {result.returncode}):\n{tail}")
+    extension_lib = os.path.join(build_dir, "libov_pointpillars_extensions.so")
+    if not os.path.exists(extension_lib):
+        _run_checked(["bash", os.path.join(root, "ov_extensions", "build.sh")], env, "PointPillars extension build")
+
+    env["POINTPILLARS_CACHE_DIR"] = cache_dir
+    env["POINTPILLARS_MODEL_DIR"] = model_dir
+    env["POINTPILLARS_EXTENSION_LIB"] = extension_lib
+    env["POINTPILLARS_DATA_DIR"] = os.path.join(root, "demo_data")
+    _run_checked(["bash", PREPARE_SCRIPT], env, "g3dinference_prepare.sh")
 
     return (
         os.path.join(cache_dir, "config", "pointpillars_ov_config.json"),
