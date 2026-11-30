@@ -273,9 +273,16 @@ class TestG3DObjectFuser(unittest.TestCase):
             for obj in stream.get("objects", [])
             if isinstance(obj.get("associated_3d_object_id"), int)
         ]
+        camera_objects = [
+            {key: obj.get(key) for key in ("id", "detection", "associated_3d_object_id")}
+            for stream in camera_streams
+            for obj in stream.get("objects", [])
+        ]
         self.assertGreater(
             len(associations), 0,
-            "No camera detection carried an 'associated_3d_object_id' (cross-modal IS_PART_OF not serialized)",
+            "No camera detection carried an 'associated_3d_object_id' (cross-modal IS_PART_OF not serialized)\n"
+            f"YOLO model: {self.yolo_model}\n"
+            f"Camera detections: {json.dumps(camera_objects, indent=2)}",
         )
         for assoc_id in associations:
             self.assertIn(
