@@ -213,6 +213,11 @@ Each output buffer carries a `GstAnalyticsBatchMeta`. The way it is populated de
 > `batch_size - 1` zeroed entries on every buffer. How many sources were in the batch is a
 > different fact and is not carried here.
 
+`gvametaconvert` converts a passthrough buffer like any other video frame, so the JSON is the
+same as without the mux, plus a `stream_index` field holding `streams[0].index`. That field tells
+the sources apart when the messages are published before `gvastreamdemux`. A container buffer
+is converted to one message with a `streams` array, one entry per packed source.
+
 **CONTAINER (heterogeneous):** one container buffer per batch, `n_streams` entries.
 
 | Field                       | Type     | Description |
