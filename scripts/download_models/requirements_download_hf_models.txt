@@ -6,14 +6,14 @@ openvino==2026.5.0
 # Transitive dependency of optimum-intel; pinned explicitly to the matching
 # release so dependency resolution doesn't fall back to a mismatched version.
 openvino-tokenizers==2026.5.0.0
-optimum-intel==2.1.0
-transformers==5.5.0
+optimum-intel==2.3.0
+transformers==5.10.1
 pillow==13.0.0
 torch==2.13.0+cpu
 torchvision==0.28.0+cpu
 onnx==1.22.0
 onnxruntime==1.22.1
-nncf==3.0.0
+nncf==3.3.0
 safetensors==0.7.0
 einops==0.8.2
 timm==1.0.26
