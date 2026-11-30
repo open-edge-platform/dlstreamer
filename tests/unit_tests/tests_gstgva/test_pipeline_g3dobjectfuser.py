@@ -296,7 +296,7 @@ class TestG3DObjectFuser(unittest.TestCase):
             f'gvadetect model="{self.yolo_model}" pre-process-backend=opencv device=CPU ! mux.sink_0 '
             f'multifilesrc location="{self.lidar_pattern}" '
             f'start-index={self.frame_index} stop-index={self.frame_index} caps=application/octet-stream ! '
-            f'g3dlidarparse ! g3dinference config="{self.config_file}" device=CPU ! mux.sink_1 '
+            f'g3dlidarparse ! g3dinference config="{self.config_file}" device=CPU score-threshold=0 ! mux.sink_1 '
             f'gvastreammux name=mux output-mode=container sync-mode=first-pts ! '
             f'g3dobjectfuser calibration="{self.calib_json}" ! '
             f'gvametaconvert format=json json-indent=2 ! '
