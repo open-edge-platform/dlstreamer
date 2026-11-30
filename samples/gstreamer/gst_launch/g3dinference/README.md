@@ -90,7 +90,7 @@ The generated config points to:
 - `pointpillars_ov_nn.xml`
 - `pointpillars_ov_postproc.xml`
 
-If `POINTPILLARS_ROOT` is not set, `g3dinference_prepare.sh` first looks for a sibling checkout at `../openvino_contrib/modules/3d/pointPillars`. If that is missing, it performs a sparse clone of `openvino_contrib` into the sample cache and builds the extension from there.
+If `POINTPILLARS_ROOT` is not set, `g3dinference_prepare.sh` first looks for a sibling checkout at `../openvino_contrib/modules/3d/pointPillars`. If that is missing, it performs a sparse fetch of a pinned `openvino_contrib` revision into the sample cache and builds the extension from there.
 
 ## Notes
 

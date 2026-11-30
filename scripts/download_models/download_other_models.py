@@ -419,8 +419,8 @@ def download_colorcls2(models_path: Path) -> None:
 def download_pointpillars(models_path: Path) -> None:
     model_dir = models_path / "public" / "pointpillars" / "FP16"
     base_url = (
-        "https://raw.githubusercontent.com/openvinotoolkit/openvino_contrib/master/"
-        "modules/3d/pointPillars/pretrained"
+        "https://raw.githubusercontent.com/openvinotoolkit/openvino_contrib/"
+        "f3c621350f93a31a08c7657fe75120e3038d15eb/modules/3d/pointPillars/pretrained"
     )
     file_names = (
         "pointpillars_ov_nn.bin",

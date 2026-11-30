@@ -16,6 +16,7 @@ DEFAULT_MODELS_PATH="${DLSTREAMER_ROOT}/../models"
 MODELS_PATH="${MODELS_PATH:-${DEFAULT_MODELS_PATH}}"
 POINTPILLARS_MODEL_DIR="${MODELS_PATH}/public/pointpillars/FP16"
 OPENVINO_CONTRIB_URL="https://github.com/openvinotoolkit/openvino_contrib.git"
+OPENVINO_CONTRIB_REVISION="f3c621350f93a31a08c7657fe75120e3038d15eb"
 POINTPILLARS_MODEL_FILES=(
   "pointpillars_ov_nn.bin"
   "pointpillars_ov_nn.xml"
@@ -101,11 +102,14 @@ resolve_pointpillars_root() {
   fi
 
   local sparse_root="${POINTPILLARS_CACHE_DIR}/openvino_contrib"
-  if [[ ! -d "${sparse_root}/.git" ]]; then
-    log "Cloning openvino_contrib PointPillars sources into ${sparse_root}"
+  if [[ "$(git -C "${sparse_root}" rev-parse HEAD 2>/dev/null || true)" != "${OPENVINO_CONTRIB_REVISION}" ]]; then
+    log "Fetching openvino_contrib PointPillars sources (${OPENVINO_CONTRIB_REVISION}) into ${sparse_root}"
     rm -rf "${sparse_root}"
-    git clone --depth 1 --filter=blob:none --sparse "${OPENVINO_CONTRIB_URL}" "${sparse_root}"
+    git init -q "${sparse_root}"
+    git -C "${sparse_root}" remote add origin "${OPENVINO_CONTRIB_URL}"
     git -C "${sparse_root}" sparse-checkout set modules/3d/pointPillars
+    git -C "${sparse_root}" fetch -q --depth 1 --filter=blob:none origin "${OPENVINO_CONTRIB_REVISION}"
+    git -C "${sparse_root}" checkout -q FETCH_HEAD
   fi
 
   POINTPILLARS_ROOT="${sparse_root}/modules/3d/pointPillars"
