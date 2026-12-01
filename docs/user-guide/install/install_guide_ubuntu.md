@@ -77,49 +77,85 @@ drivers. For more details see [prerequisites](#prerequisites).
 ./DLS_install_prerequisites.sh
 ```
 
-### Step 2: Set up the repositories
+### Step 2: Set up the DL Streamer repository
 
 - **In Ubuntu 22**
 
   ```bash
-  sudo -E wget -O- https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB | gpg --dearmor | sudo tee /usr/share/keyrings/intel-gpg-archive-keyring.gpg > /dev/null
   sudo -E wget -O- https://apt.repos.intel.com/edgeai/dlstreamer/GPG-PUB-KEY-INTEL-DLS.gpg | sudo tee /usr/share/keyrings/dls-archive-keyring.gpg > /dev/null
   echo "deb [signed-by=/usr/share/keyrings/dls-archive-keyring.gpg] https://apt.repos.intel.com/edgeai/dlstreamer/ubuntu22 ubuntu22 main" | sudo tee /etc/apt/sources.list.d/intel-dlstreamer.list
-  sudo bash -c 'echo "deb [signed-by=/usr/share/keyrings/intel-gpg-archive-keyring.gpg] https://apt.repos.intel.com/openvino ubuntu22 main" | sudo tee /etc/apt/sources.list.d/intel-openvino.list'
   ```
 
 - **Ubuntu 24**
 
   ```bash
-  sudo -E wget -O- https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB | gpg --dearmor | sudo tee /usr/share/keyrings/intel-gpg-archive-keyring.gpg > /dev/null
   sudo -E wget -O- https://apt.repos.intel.com/edgeai/dlstreamer/GPG-PUB-KEY-INTEL-DLS.gpg | sudo tee /usr/share/keyrings/dls-archive-keyring.gpg > /dev/null
   echo "deb [signed-by=/usr/share/keyrings/dls-archive-keyring.gpg] https://apt.repos.intel.com/edgeai/dlstreamer/ubuntu24 ubuntu24 main" | sudo tee /etc/apt/sources.list.d/intel-dlstreamer.list
-  sudo bash -c 'echo "deb [signed-by=/usr/share/keyrings/intel-gpg-archive-keyring.gpg] https://apt.repos.intel.com/openvino ubuntu24 main" | sudo tee /etc/apt/sources.list.d/intel-openvino.list'
   ```
 
 - **Ubuntu 26**
 
   ```bash
-  sudo -E wget -O- https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB | gpg --dearmor | sudo tee /usr/share/keyrings/intel-gpg-archive-keyring.gpg > /dev/null
   sudo -E wget -O- https://apt.repos.intel.com/edgeai/dlstreamer/GPG-PUB-KEY-INTEL-DLS.gpg | sudo tee /usr/share/keyrings/dls-archive-keyring.gpg > /dev/null
   echo "deb [signed-by=/usr/share/keyrings/dls-archive-keyring.gpg] https://apt.repos.intel.com/edgeai/dlstreamer/ubuntu26 ubuntu26 main" | sudo tee /etc/apt/sources.list.d/intel-dlstreamer.list
-  sudo bash -c 'echo "deb [signed-by=/usr/share/keyrings/intel-sw-products.gpg] https://apt.repos.intel.com/openvino ubuntu26 main" | sudo tee /etc/apt/sources.list.d/intel-openvino.list'
   ```
 
   > [!NOTE]
-  > If you have OpenVINO™ installed in any version other than 2026.3.1,
-  > please uninstall the OpenVINO™ packages using the following commands.
+  > If you have an older `intel-openvino` APT repository configured from a
+  > previous DL Streamer version, remove it - it is no longer used:
   >
   > ```bash
+  > sudo rm -f /etc/apt/sources.list.d/intel-openvino*.list
   > sudo apt remove -y openvino* libopenvino-* python3-openvino*
   > sudo apt-get autoremove
   > ```
 
-### Step 3: Install the Deep Learning Streamer Pipeline Framework
+### Step 3: Install OpenVINO™ GenAI
+
+The `intel-dlstreamer` package does not bundle OpenVINO™ - it links against
+the OpenVINO™ C++ runtime and Python bindings provided by the
+[OpenVINO™ GenAI archive](https://docs.openvino.ai/2026/get-started/install-openvino/install-openvino-genai.html)
+(which bundles the full OpenVINO™ Runtime), so it must be installed first,
+regardless of whether you plan to use the
+[gvagenai element](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/dlstreamer/elements/gvagenai.html).
+
+- **Ubuntu 22**
+
+  ```bash
+  wget -O- https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/2026.5/linux/openvino_genai_ubuntu22_2026.5.0.0_x86_64.tar.gz | tar -xz
+  sudo mv openvino_genai_ubuntu22_2026.5.0.0_x86_64 /opt/intel/openvino_genai
+  ```
+
+- **Ubuntu 24**
+
+  ```bash
+  wget -O- https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/2026.5/linux/openvino_genai_ubuntu24_2026.5.0.0_x86_64.tar.gz | tar -xz
+  sudo mv openvino_genai_ubuntu24_2026.5.0.0_x86_64 /opt/intel/openvino_genai
+  ```
+
+- **Ubuntu 26**
+
+  ```bash
+  wget -O- https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/2026.5/linux/openvino_genai_ubuntu26_2026.5.0.0_x86_64.tar.gz | tar -xz
+  sudo mv openvino_genai_ubuntu26_2026.5.0.0_x86_64 /opt/intel/openvino_genai
+  ```
+
+Then, for all Ubuntu versions, link it as `/opt/intel/openvino` and register
+its library directory with `ldconfig` so DL Streamer's GStreamer plugins can
+resolve `libopenvino*`/`libopenvino_genai*` at runtime:
+
+```bash
+sudo ln -sfn /opt/intel/openvino_genai /opt/intel/openvino
+echo "/opt/intel/openvino/runtime/lib/intel64" | sudo tee /etc/ld.so.conf.d/openvino.conf > /dev/null
+sudo ldconfig
+```
+
+### Step 4: Install the Deep Learning Streamer Pipeline Framework
 
 > [!NOTE]
-> This step will also install the required dependencies, including the
-> OpenVINO™ toolkit and GStreamer.
+> This step will also install the required dependencies, including
+> GStreamer. It links against the OpenVINO™ GenAI runtime installed in the
+> previous step, so make sure that step is completed first.
 
 ```bash
 sudo apt update
@@ -132,14 +168,14 @@ use!**
 To see the full list of installed components check the
 [Dockerfile content for Ubuntu 24](https://github.com/open-edge-platform/dlstreamer/blob/main/docker/ubuntu/ubuntu24.Dockerfile)
 
-### (Optional) Step 4: Python dependencies
+### (Optional) Step 5: Python dependencies
 
 The Python packages required to run Deep Learning Streamer python elements
 or samples are not installed by default. You can install them using
 the commands from
 [Advanced Install Guide Compilation / Install Python dependencies](../dev_guide/advanced_install/advanced_install_guide_compilation.md#step-9-install-python-dependencies-optional).
 
-### (Optional) Step 5: Post installation steps
+### (Optional) Step 6: Post installation steps
 
 #### Prepare a model and run hello_dlstreamer
 
@@ -223,7 +259,7 @@ is installed correctly. Provide a local video path, stream URL, or camera device
 
   to configure environment variables for the current terminal session.
 
-### (Optional) Step 6: Auxiliary installation steps
+### (Optional) Step 7: Auxiliary installation steps
 
 A. Check for installed packages and versions
 
