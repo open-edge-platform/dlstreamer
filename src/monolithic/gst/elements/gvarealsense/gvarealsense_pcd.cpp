@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (C) 2025 Intel Corporation
+ * Copyright (C) 2025-2026 Intel Corporation
  *
  * SPDX-License-Identifier: MIT
  ******************************************************************************/
@@ -15,6 +15,8 @@
 #include "gvarealsense_pcd.h"
 #include "gvarealsense_common.h"
 #include <librealsense2/rs.hpp>
+
+#include <algorithm>
 
 /**
  * @brief Reads a PCD (Point Cloud Data) file in ASCII format and extracts 3D points with RGB color information.
@@ -129,15 +131,19 @@ std::string GvaRealSensePcd::getPcdHeader(guint width, guint pointCount) {
  *
  * This function generates a 3D point cloud from the provided depth frame using the RealSense SDK.
  * Each point in the resulting vector contains the 3D coordinates (x, y, z) and RGB color values.
+ * The depth and color streams have different resolutions and fields of view, so each point's color is
+ * looked up through the texture coordinates of the point cloud mapped to the color frame. Points without
+ * depth or outside the color frame are colored black.
  *
  * @param depthFrame The RealSense depth frame containing depth information.
- * @param rgbFrame The RealSense RGB frame containing color information.
+ * @param rgbFrame The RealSense RGB8 frame containing color information.
  * @return std::vector<PointXYZRGB> A vector containing the 3D points with RGB values.
  */
 std::vector<PointXYZRGB> GvaRealSensePcd::convertToPointXYZRGB(rs2::depth_frame &depthFrame,
                                                                rs2::video_frame &rgbFrame) {
     std::vector<PointXYZRGB> pointCloud;
     rs2::pointcloud pc;
+    pc.map_to(rgbFrame);
     rs2::points points = pc.calculate(depthFrame);
 
     size_t size = points.size();
@@ -148,8 +154,13 @@ std::vector<PointXYZRGB> GvaRealSensePcd::convertToPointXYZRGB(rs2::depth_frame 
 
     // Access point cloud data
     const rs2::vertex *vertices = points.get_vertices();
+    const rs2::texture_coordinate *texCoords = points.get_texture_coordinates();
 
-    const uint8_t *rgb_data = reinterpret_cast<const uint8_t *>(rgbFrame.get_data());
+    const uint8_t *rgbData = reinterpret_cast<const uint8_t *>(rgbFrame.get_data());
+    const int width = rgbFrame.get_width();
+    const int height = rgbFrame.get_height();
+    const int stride = rgbFrame.get_stride_in_bytes();
+    const int bytesPerPixel = rgbFrame.get_bytes_per_pixel();
 
     pointCloud.reserve(size);
     for (size_t i = 0; i < size; ++i) {
@@ -157,9 +168,21 @@ std::vector<PointXYZRGB> GvaRealSensePcd::convertToPointXYZRGB(rs2::depth_frame 
         pt.x = vertices[i].x;
         pt.y = vertices[i].y;
         pt.z = vertices[i].z;
-        pt.r = static_cast<guint8>(rgb_data[i * 3]);
-        pt.g = static_cast<guint8>(rgb_data[i * 3] + 1);
-        pt.b = static_cast<guint8>(rgb_data[i * 3] + 2);
+
+        // Points without depth have no color. The range check is done on the floats before converting to int
+        // because texture coordinates are NaN when the device has no valid depth-to-color calibration.
+        const float u = texCoords[i].u;
+        const float v = texCoords[i].v;
+        if (pt.z > 0 && u >= 0.f && u < 1.f && v >= 0.f && v < 1.f) {
+            const int px = std::min(static_cast<int>(u * width), width - 1);
+            const int py = std::min(static_cast<int>(v * height), height - 1);
+            const uint8_t *pixel = rgbData + py * stride + px * bytesPerPixel;
+            pt.r = pixel[0];
+            pt.g = pixel[1];
+            pt.b = pixel[2];
+        } else {
+            pt.r = pt.g = pt.b = 0;
+        }
         pointCloud.push_back(pt);
     }
 
