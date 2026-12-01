@@ -520,7 +520,9 @@ FunctionEnd
 
 Function SetupEnvironmentVariables
   DetailPrint 'Setup environment variables'
-  nsExec::ExecToLog 'powershell.exe -ExecutionPolicy Bypass -File "$INSTDIR\scripts\setup_dls_env.ps1" -Persist'
+  ; The installer is elevated. Run the script as the logged-on user without admin rights,
+  ; so it configures that user's environment and loads no DLLs with admin rights.
+  nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\deps\invoke_as_user.ps1" -Script "$INSTDIR\scripts\setup_dls_env.ps1" -Persist'
   Pop $0
   ${If} $0 != 0
     DetailPrint 'Environment setup failed. Error code: $0'

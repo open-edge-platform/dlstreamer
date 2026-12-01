@@ -88,6 +88,11 @@ install(FILES ${CMAKE_BINARY_DIR}/env.txt
     DESTINATION deps
     COMPONENT c03_env
 )
+# Helper the elevated installer uses to run setup_dls_env.ps1 as the non-admin user
+install(FILES ${CMAKE_CURRENT_LIST_DIR}/invoke_as_user.ps1
+    DESTINATION deps
+    COMPONENT c03_env
+)
 
 # ============================================================================
 # Samples Component
