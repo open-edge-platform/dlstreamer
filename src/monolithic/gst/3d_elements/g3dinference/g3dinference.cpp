@@ -91,6 +91,37 @@ bool is_supported_device(const gchar *device) {
     return true;
 }
 
+#ifdef __linux__
+struct OriginalAffinity {
+    cpu_set_t *set = nullptr;
+    size_t size = 0;
+};
+
+OriginalAffinity &original_affinity() {
+    static OriginalAffinity affinity;
+    return affinity;
+}
+
+void capture_original_affinity() {
+    constexpr int MAX_SUPPORTED_CPUS = 4096;
+    OriginalAffinity &affinity = original_affinity();
+
+    cpu_set_t *set = CPU_ALLOC(MAX_SUPPORTED_CPUS);
+    if (!set)
+        return;
+
+    const size_t size = CPU_ALLOC_SIZE(MAX_SUPPORTED_CPUS);
+    if (sched_getaffinity(0, size, set) != 0) {
+        GST_WARNING("Failed to read CPU affinity; g3dinference workers keep the affinity they inherit");
+        CPU_FREE(set);
+        return;
+    }
+
+    affinity.set = set;
+    affinity.size = size;
+}
+#endif
+
 /* A private voxel/nn/postproc InferRequest triplet. Each worker thread owns one
  * for the whole lifetime of a frame, so no ov::InferRequest is ever touched
  * concurrently from two threads. */
@@ -349,30 +380,12 @@ class PointPillarsRuntime {
      * on one CPU while the rest of the machine sits idle. */
     static void reset_thread_affinity() {
 #ifdef __linux__
-        /* CPU_ALLOC()/CPU_ALLOC_SIZE() take the CPU count as an int, so the long
-         * returned by sysconf() is clamped before it is narrowed: an unbounded
-         * value would otherwise overflow the allocation size and leave the set
-         * smaller than the range CPU_SET_S() writes below. */
-        constexpr long MAX_SUPPORTED_CPUS = 4096;
-        const long online_cores = sysconf(_SC_NPROCESSORS_ONLN);
-        if (online_cores <= 0)
+        const OriginalAffinity &original = original_affinity();
+        if (!original.set)
             return;
 
-        const int cores = static_cast<int>(std::min(online_cores, MAX_SUPPORTED_CPUS));
-
-        cpu_set_t *set = CPU_ALLOC(cores);
-        if (!set)
-            return;
-
-        const size_t size = CPU_ALLOC_SIZE(cores);
-        CPU_ZERO_S(size, set);
-        for (int cpu = 0; cpu < cores; ++cpu)
-            CPU_SET_S(cpu, size, set);
-
-        if (pthread_setaffinity_np(pthread_self(), size, set) != 0)
+        if (pthread_setaffinity_np(pthread_self(), original.size, original.set) != 0)
             GST_WARNING("Failed to reset worker thread CPU affinity; inference may be confined to one core");
-
-        CPU_FREE(set);
 #endif
     }
 
@@ -719,15 +732,15 @@ void push_ready_frames(GstG3DInference *filter) {
         for (const PendingFramePtr &frame : ready) {
             frame->unmap();
 
-            if (frame->status != GST_FLOW_OK) {
-                GST_ELEMENT_ERROR(filter, STREAM, FAILED, ("Failed to process LiDAR buffer"),
-                                  ("%s", frame->error.c_str()));
-                state->last_flow.store(frame->status);
+            if (state->flushing.load() || frame->status == GST_FLOW_FLUSHING) {
                 discard_frame(frame);
                 continue;
             }
 
-            if (state->flushing.load()) {
+            if (frame->status != GST_FLOW_OK) {
+                GST_ELEMENT_ERROR(filter, STREAM, FAILED, ("Failed to process LiDAR buffer"),
+                                  ("%s", frame->error.c_str()));
+                state->last_flow.store(frame->status);
                 discard_frame(frame);
                 continue;
             }
@@ -804,6 +817,9 @@ static void gst_g3d_inference_class_init(GstG3DInferenceClass *klass) {
     GstBaseTransformClass *base_transform_class = GST_BASE_TRANSFORM_CLASS(klass);
 
     GST_DEBUG_CATEGORY_INIT(gst_g3d_inference_debug, "g3dinference", 0, "3D LiDAR inference element");
+#ifdef __linux__
+    capture_original_affinity();
+#endif
 
     gobject_class->set_property = gst_g3d_inference_set_property;
     gobject_class->get_property = gst_g3d_inference_get_property;
@@ -963,8 +979,6 @@ static gboolean gst_g3d_inference_start(GstBaseTransform *trans) {
          * ownership has not been handed to filter->runtime yet. */
         auto runtime = std::make_unique<PointPillarsRuntime>();
         runtime->load(filter->config, filter->device ? filter->device : DEFAULT_DEVICE, filter->nireq);
-        delete get_runtime(filter);
-        filter->initialized = TRUE;
 
         G3DInferenceAsyncState *state = get_async_state(filter);
         state->flushing.store(false);
@@ -972,10 +986,15 @@ static gboolean gst_g3d_inference_start(GstBaseTransform *trans) {
 
         GST_INFO_OBJECT(filter, "Loaded PointPillars runtime with config=%s device=%s nireq=%zu", filter->config,
                         filter->device ? filter->device : DEFAULT_DEVICE, runtime->concurrency());
+
+        GMutexLockGuard lock(&filter->mutex);
+        delete get_runtime(filter);
         filter->runtime = runtime.release();
+        filter->initialized = TRUE;
         return TRUE;
     } catch (const std::exception &e) {
         GST_ELEMENT_ERROR(filter, LIBRARY, INIT, ("Failed to initialize PointPillars runtime"), ("%s", e.what()));
+        GMutexLockGuard lock(&filter->mutex);
         delete get_runtime(filter);
         filter->runtime = NULL;
         filter->initialized = FALSE;
@@ -1001,6 +1020,7 @@ static gboolean gst_g3d_inference_stop(GstBaseTransform *trans) {
             discard_frame(frame);
     }
 
+    GMutexLockGuard lock(&filter->mutex);
     delete get_runtime(filter);
     filter->runtime = NULL;
     filter->initialized = FALSE;
@@ -1023,6 +1043,14 @@ static void gst_g3d_inference_process(GstG3DInference *filter, InferChain &chain
                                       LidarMeta *lidar_meta, float score_threshold) {
     G3DInferenceAsyncState *state = get_async_state(filter);
     PointPillarsRuntime *runtime = get_runtime(filter);
+
+    if (state->flushing.load()) {
+        frame->status = GST_FLOW_FLUSHING;
+        frame->ready.store(true, std::memory_order_release);
+        push_ready_frames(filter);
+        state->end_frame();
+        return;
+    }
 
     try {
         const float *points = reinterpret_cast<const float *>(frame->map_info.data);
@@ -1147,8 +1175,11 @@ static gboolean gst_g3d_inference_sink_event(GstBaseTransform *trans, GstEvent *
          * FLUSH_STOP. This event is delivered on a different thread, so it can
          * run while the streaming thread is blocked. */
         state->flushing.store(true);
-        if (PointPillarsRuntime *runtime = get_runtime(filter))
-            runtime->set_submit_unblocked(true);
+        {
+            GMutexLockGuard lock(&filter->mutex);
+            if (PointPillarsRuntime *runtime = get_runtime(filter))
+                runtime->set_submit_unblocked(true);
+        }
         break;
     case GST_EVENT_FLUSH_STOP:
         /* Wait only for workers to stop touching their frames -- results are
@@ -1159,15 +1190,15 @@ static gboolean gst_g3d_inference_sink_event(GstBaseTransform *trans, GstEvent *
             discard_frame(frame);
         state->flushing.store(false);
         state->last_flow.store(GST_FLOW_OK);
-        if (PointPillarsRuntime *runtime = get_runtime(filter))
-            runtime->set_submit_unblocked(false);
-        break;
-    case GST_EVENT_EOS:
-        /* EOS must not overtake frames still being processed, otherwise the
-         * tail of the stream is lost. */
-        drain_pending(filter);
+        {
+            GMutexLockGuard lock(&filter->mutex);
+            if (PointPillarsRuntime *runtime = get_runtime(filter))
+                runtime->set_submit_unblocked(false);
+        }
         break;
     default:
+        if (gst_event_type_get_flags(GST_EVENT_TYPE(event)) & GST_EVENT_TYPE_SERIALIZED)
+            drain_pending(filter);
         break;
     }
 

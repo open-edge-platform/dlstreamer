@@ -11,6 +11,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import ctypes
 
@@ -332,6 +333,32 @@ class TestG3DInference(unittest.TestCase):
 
         return exceptions
 
+    def _make_lidar_buffer(self, payload_bytes, lidar_point_count, pts):
+        buffer = Gst.Buffer.new_allocate(None, len(payload_bytes), None)
+        buffer.fill(0, payload_bytes)
+        buffer.pts = pts
+        meta = self.__class__._lidar_meta_lib.add_lidar_meta(
+            hash(buffer), lidar_point_count, 0, int(Gst.CLOCK_TIME_NONE), 0
+        )
+        self.assertIsNotNone(meta, "Failed to attach LidarMeta")
+        return buffer
+
+    def _read_point_cloud(self):
+        if not os.path.exists(self.pc_file):
+            self.skipTest(f"Point cloud file not found: {self.pc_file}")
+        with open(self.pc_file, "rb") as handle:
+            payload_bytes = handle.read()
+        return payload_bytes, len(payload_bytes) // (4 * 4)
+
+    @staticmethod
+    def _pop_errors(bus):
+        errors = []
+        while True:
+            msg = bus.pop_filtered(Gst.MessageType.ERROR)
+            if msg is None:
+                return errors
+            errors.append(msg.parse_error())
+
     @staticmethod
     def _format_pipeline_exception(exception):
         if isinstance(exception, tuple):
@@ -573,6 +600,90 @@ class TestG3DInference(unittest.TestCase):
             "Property 'config' is required" in joined or "Pipeline failed to start" in joined,
             f"Expected missing-config failure in pipeline errors:\n{joined}",
         )
+
+    def test_g3dinference_flush_while_queue_full_does_not_error(self):
+        element = Gst.ElementFactory.make("g3dinference", None)
+        if element is None:
+            self.skipTest("g3dinference element not available")
+
+        self._assert_runtime_assets_exist()
+        self._write_runtime_config()
+        payload_bytes, point_count = self._read_point_cloud()
+
+        gst_pipeline = Gst.parse_launch(
+            'appsrc name=mysrc format=time caps=application/x-lidar ! '
+            f'g3dinference name=infer config="{self.config_file}" device=CPU nireq=1 ! '
+            'fakesink sync=true'
+        )
+        bus = gst_pipeline.get_bus()
+        appsrc = gst_pipeline.get_by_name("mysrc")
+        sinkpad = gst_pipeline.get_by_name("infer").get_static_pad("sink")
+
+        try:
+            self.assertNotEqual(gst_pipeline.set_state(Gst.State.PLAYING), Gst.StateChangeReturn.FAILURE)
+            for index in range(8):
+                appsrc.emit("push-buffer", self._make_lidar_buffer(payload_bytes, point_count, index * 10 * Gst.SECOND))
+            time.sleep(2)
+
+            self.assertTrue(sinkpad.send_event(Gst.Event.new_flush_start()))
+            time.sleep(1)
+            self.assertTrue(sinkpad.send_event(Gst.Event.new_flush_stop(True)))
+            time.sleep(0.5)
+
+            errors = self._pop_errors(bus)
+        finally:
+            gst_pipeline.set_state(Gst.State.NULL)
+
+        self.assertEqual(errors, [], f"A flush must not post errors: {errors}")
+
+    def test_g3dinference_serialized_event_keeps_buffer_order(self):
+        element = Gst.ElementFactory.make("g3dinference", None)
+        if element is None:
+            self.skipTest("g3dinference element not available")
+
+        self._assert_runtime_assets_exist()
+        self._write_runtime_config()
+        payload_bytes, point_count = self._read_point_cloud()
+        frame_count = 4
+
+        gst_pipeline = Gst.parse_launch(
+            'appsrc name=mysrc format=time caps=application/x-lidar ! '
+            f'g3dinference config="{self.config_file}" device=CPU nireq={frame_count} ! '
+            'fakesink name=sink sync=false'
+        )
+        bus = gst_pipeline.get_bus()
+        appsrc = gst_pipeline.get_by_name("mysrc")
+        arrivals = []
+
+        def on_probe(_pad, info):
+            if info.type & Gst.PadProbeType.BUFFER:
+                arrivals.append("buffer")
+            elif info.get_event().has_name("g3dinference-test-marker"):
+                arrivals.append("marker")
+            return Gst.PadProbeReturn.OK
+
+        gst_pipeline.get_by_name("sink").get_static_pad("sink").add_probe(
+            Gst.PadProbeType.BUFFER | Gst.PadProbeType.EVENT_DOWNSTREAM, on_probe
+        )
+
+        try:
+            self.assertNotEqual(gst_pipeline.set_state(Gst.State.PLAYING), Gst.StateChangeReturn.FAILURE)
+            for index in range(frame_count):
+                appsrc.emit("push-buffer", self._make_lidar_buffer(payload_bytes, point_count, index * Gst.SECOND))
+            marker = Gst.Event.new_custom(
+                Gst.EventType.CUSTOM_DOWNSTREAM, Gst.Structure.new_empty("g3dinference-test-marker")
+            )
+            self.assertTrue(appsrc.send_event(marker))
+            appsrc.emit("end-of-stream")
+
+            msg = bus.timed_pop_filtered(10 * Gst.SECOND, Gst.MessageType.ERROR | Gst.MessageType.EOS)
+            self.assertIsNotNone(msg, "Pipeline did not finish")
+            if msg.type == Gst.MessageType.ERROR:
+                self.fail(f"Pipeline failed: {msg.parse_error()}")
+        finally:
+            gst_pipeline.set_state(Gst.State.NULL)
+
+        self.assertEqual(arrivals, ["buffer"] * frame_count + ["marker"])
 
 
 if __name__ == "__main__":
