@@ -16,6 +16,7 @@ DEFAULT_MODELS_PATH="${DLSTREAMER_ROOT}/../models"
 MODELS_PATH="${MODELS_PATH:-${DEFAULT_MODELS_PATH}}"
 POINTPILLARS_MODEL_DIR="${MODELS_PATH}/public/pointpillars/FP16"
 OPENVINO_CONTRIB_URL="https://github.com/openvinotoolkit/openvino_contrib.git"
+OPENVINO_CONTRIB_REVISION="f3c621350f93a31a08c7657fe75120e3038d15eb"
 POINTPILLARS_MODEL_FILES=(
   "pointpillars_ov_nn.bin"
   "pointpillars_ov_nn.xml"
@@ -104,11 +105,25 @@ resolve_pointpillars_root() {
   if [[ ! -d "${sparse_root}/.git" ]]; then
     log "Cloning openvino_contrib PointPillars sources into ${sparse_root}"
     rm -rf "${sparse_root}"
-    git clone --depth 1 --filter=blob:none --sparse "${OPENVINO_CONTRIB_URL}" "${sparse_root}"
+    git clone --depth 1 --filter=blob:none --sparse --no-checkout "${OPENVINO_CONTRIB_URL}" "${sparse_root}"
     git -C "${sparse_root}" sparse-checkout set modules/3d/pointPillars
   fi
 
+  if [[ "$(git -C "${sparse_root}" rev-parse HEAD 2>/dev/null)" != "${OPENVINO_CONTRIB_REVISION}" ]]; then
+    log "Checking out openvino_contrib revision ${OPENVINO_CONTRIB_REVISION}"
+    git -C "${sparse_root}" fetch --depth 1 origin "${OPENVINO_CONTRIB_REVISION}"
+    git -C "${sparse_root}" checkout --detach "${OPENVINO_CONTRIB_REVISION}"
+  fi
+
   POINTPILLARS_ROOT="${sparse_root}/modules/3d/pointPillars"
+}
+
+check_pointpillars_layout() {
+  if [[ ! -f "${POINTPILLARS_ROOT}/ov_extensions/build.sh" || ! -d "${POINTPILLARS_ROOT}/pretrained" ]]; then
+    fail "${POINTPILLARS_ROOT} does not contain ov_extensions/ and pretrained/. g3dinference requires the" \
+      "PointPillars layout from openvino_contrib revision ${OPENVINO_CONTRIB_REVISION}; newer revisions" \
+      "(PR #1152 and later) are not supported yet."
+  fi
 }
 
 ensure_sample_data() {
@@ -191,6 +206,7 @@ require_command make
 require_command c++
 
 resolve_pointpillars_root
+check_pointpillars_layout
 ensure_sample_data
 ensure_model_files
 build_extension
