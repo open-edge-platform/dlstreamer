@@ -416,27 +416,6 @@ def download_colorcls2(models_path: Path) -> None:
         download_file(f"{base_url}/{file_name}", model_dir / file_name)
 
 
-def download_pointpillars(models_path: Path) -> None:
-    model_dir = models_path / "public" / "pointpillars" / "FP16"
-    base_url = (
-        "https://raw.githubusercontent.com/openvinotoolkit/openvino_contrib/master/"
-        "modules/3d/pointPillars/pretrained"
-    )
-    file_names = (
-        "pointpillars_ov_nn.bin",
-        "pointpillars_ov_nn.xml",
-        "pointpillars_ov_pillar_layer.xml",
-        "pointpillars_ov_postproc.xml",
-    )
-    if all_exist(*(model_dir / name for name in file_names)):
-        report_cached(model_dir)
-        return
-
-    log(f"Downloading: {model_dir}")
-    for file_name in file_names:
-        download_file(f"{base_url}/{file_name}", model_dir / file_name)
-
-
 MODEL_HANDLERS: dict[str, tuple[str, Callable[[Path], None]]] = {
     "yolox-tiny": ("YOLOx-TINY", download_yolox_tiny),
     "yolov8_license_plate_detector": (
@@ -469,7 +448,6 @@ MODEL_HANDLERS: dict[str, tuple[str, Callable[[Path], None]]] = {
     ),
     "pallet_defect_detection": ("Pallet Defect Detection", download_pallet_defect_detection),
     "colorcls2": ("Colorcls2", download_colorcls2),
-    "pointpillars": ("PointPillars", download_pointpillars),
 }
 
 
