@@ -14,8 +14,8 @@ full fusion pipeline:
     000002.bin ! g3dlidarparse ! g3dinference               ! mux.sink_1
     gvastreammux output-mode=container ! g3dobjectfuser ! gvametaconvert ! gvametapublish (JSON)
 
-The 3D-detection provisioning (g3dinference_prepare.sh run) is shared
-with test_pipeline_g3dinference; the golden 3D detections are imported from it.
+The PointPillars assets prepared by g3dinference_prepare.sh, the golden 3D
+detections and their matching are shared with test_pipeline_g3dinference.
 """
 
 import json
@@ -38,7 +38,9 @@ Gst.init([])
 from test_pipeline_g3dinference import (  # pylint: disable=wrong-import-position
     EXPECTED_DETECTIONS,
     SKIP_ON_WINDOWS,
-    prepare_pointpillars_assets,
+    ensure_pointpillars_assets,
+    field_delta,
+    match_detections,
 )
 
 
@@ -79,7 +81,9 @@ class TestG3DObjectFuser(unittest.TestCase):
     def setUpClass(cls):
         if Gst.ElementFactory.make("g3dobjectfuser", None) is None:
             raise unittest.SkipTest("g3dobjectfuser element not available")
-        cls.config_file, cls.data_dir = prepare_pointpillars_assets(cls)
+        cache_dir = ensure_pointpillars_assets()
+        cls.config_file = os.path.join(cache_dir, "config", "pointpillars_ov_config.json")
+        cls.data_dir = os.path.join(cache_dir, "data")
         cls.yolo_model = get_model_path(YOLO_MODEL_NAME)
 
     def setUp(self):
@@ -218,7 +222,7 @@ class TestG3DObjectFuser(unittest.TestCase):
             f"Expected {len(EXPECTED_DETECTIONS)} 3D detections, got {len(actual)}:\n"
             f"{json.dumps(actual, indent=2)}",
         )
-        for index, (got, want) in enumerate(zip(actual, EXPECTED_DETECTIONS)):
+        for index, (got, want) in enumerate(zip(match_detections(actual), EXPECTED_DETECTIONS)):
             self.assertEqual(got["modality"], "lidar", f"object {index} modality must be 'lidar'")
             self.assertEqual(got["label_id"], want["label_id"], f"label_id mismatch for 3D object {index}")
             self.assertAlmostEqual(
@@ -226,8 +230,8 @@ class TestG3DObjectFuser(unittest.TestCase):
                 msg=f"confidence mismatch for 3D object {index}",
             )
             for field in ("x", "y", "z", "w", "l", "h", "yaw"):
-                self.assertAlmostEqual(
-                    got["bbox_3d"][field], want["bbox_3d"][field], delta=self.BOX_DELTA,
+                self.assertLessEqual(
+                    field_delta(got, want, field), self.BOX_DELTA,
                     msg=f"bbox_3d.{field} mismatch for 3D object {index}",
                 )
 

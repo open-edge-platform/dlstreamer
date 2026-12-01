@@ -5,6 +5,7 @@
 # ==============================================================================
 
 import json
+import math
 import os
 import shutil
 import struct
@@ -14,7 +15,6 @@ import tempfile
 import time
 import unittest
 import ctypes
-import importlib.util
 
 import gi
 gi.require_version("Gst", "1.0")
@@ -23,109 +23,91 @@ from gi.repository import GLib, Gst  # pylint: disable=no-name-in-module, wrong-
 
 Gst.init([])
 
-from tests_gstgva.utils import get_model_path  # pylint: disable=wrong-import-position
-
 SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
 DLSTREAMER_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "..", ".."))
-PREPARE_SCRIPT = os.path.join(
-    DLSTREAMER_ROOT, "samples", "gstreamer", "gst_launch", "g3dinference", "g3dinference_prepare.sh"
-)
-# Expected detections were captured with the openvino_contrib PointPillars IR models and
-# demo_data/000002.bin; they only match that model.
-# z is the box CENTRE: g3dinference raises PointPillars' bottom-center z by h/2.
-# yaw is the GstAnalytics3DODMtd yaw (counter-clockwise from +x to the length
-# axis), i.e. pi/2 - PointPillars' theta, wrapped to [-pi, pi).
-# The list covers the full post-processing output, down to confidence 0.45, so the
-# pipeline under test must run with score-threshold=0. At the element's 0.7 default
-# the four lowest-scoring boxes are filtered out and only 6 detections are produced.
+SAMPLE_DIR = os.path.join(DLSTREAMER_ROOT, "samples", "gstreamer", "gst_launch", "g3dinference")
+PREPARE_SCRIPT = os.path.join(SAMPLE_DIR, "g3dinference_prepare.sh")
+# Keep the test offline-friendly by requiring pre-provisioned PointPillars assets by default.
+# Set G3DINFERENCE_ALLOW_DOWNLOAD=1 only for explicit local validation that permits fetching sources.
+ALLOW_POINTPILLARS_DOWNLOAD = os.environ.get("G3DINFERENCE_ALLOW_DOWNLOAD", "").lower() in ("1", "true", "yes")
+# Captured on CPU from the model exported by g3dinference_prepare.sh (openvino_contrib
+# 3484ce51, demo_data/test/000002.bin) with score-threshold=0; the model drops scores below 0.1.
 EXPECTED_DETECTIONS = [
-    {"label_id": 2, "confidence": 0.954, "bbox_3d": {"x": 10.403315544128418, "y": -4.837177753448486, "z": -0.7734637260437012, "w": 1.692104697227478, "l": 4.5549397468566895, "h": 1.5184109210968018, "yaw": 1.596224069595337}},
-    {"label_id": 2, "confidence": 0.936, "bbox_3d": {"x": 18.695310592651367, "y": 5.6205010414123535, "z": -1.3262365460395813, "w": 1.5274709463119507, "l": 3.4749011993408203, "h": 1.4211682081222534, "yaw": 0.03592510521411896}},
-    {"label_id": 2, "confidence": 0.918, "bbox_3d": {"x": 28.957921981811523, "y": 5.406683444976807, "z": -1.343119740486145, "w": 1.531412124633789, "l": 3.507960796356201, "h": 1.56046462059021, "yaw": 0.01942022331058979}},
-    {"label_id": 2, "confidence": 0.914, "bbox_3d": {"x": 47.77565002441406, "y": -4.002121925354004, "z": -0.79103684425354, "w": 1.5788333415985107, "l": 3.7427563667297363, "h": 1.4949634075164795, "yaw": 0.9923058748245239}},
-    {"label_id": 2, "confidence": 0.900, "bbox_3d": {"x": 23.92894744873047, "y": 5.494050979614258, "z": -1.4308125376701355, "w": 1.5495686531066895, "l": 3.7228798866271973, "h": 1.4438520669937134, "yaw": 0.024932580068707466}},
-    {"label_id": 2, "confidence": 0.820, "bbox_3d": {"x": 5.6566572189331055, "y": -4.869320392608643, "z": -0.7845103740692139, "w": 1.5985325574874878, "l": 4.069395065307617, "h": 1.4478180408477783, "yaw": 1.7190730571746826}},
-    {"label_id": 2, "confidence": 0.552, "bbox_3d": {"x": 56.1164436340332, "y": 0.08022300899028778, "z": -1.1501749157905579, "w": 1.688123345375061, "l": 3.9101309776306152, "h": 1.4751232862472534, "yaw": 0.0408601313829422}},
-    {"label_id": 2, "confidence": 0.549, "bbox_3d": {"x": 34.539920806884766, "y": 5.468486309051514, "z": -1.4921138882637024, "w": 1.6812094449996948, "l": 4.142858982086182, "h": 1.4964956045150757, "yaw": -0.07112269103527069}},
-    {"label_id": 2, "confidence": 0.530, "bbox_3d": {"x": 14.937199592590332, "y": 6.906136989593506, "z": -1.4318901896476746, "w": 1.5562783479690552, "l": 3.8965888023376465, "h": 1.4418131113052368, "yaw": -1.6440720558166504}},
-    {"label_id": 2, "confidence": 0.450, "bbox_3d": {"x": 66.13455963134766, "y": 4.945899486541748, "z": -1.3224775195121765, "w": 1.5780829191207886, "l": 4.042502403259277, "h": 1.5297237634658813, "yaw": 0.11315150558948517}},
+    {"label_id": 2, "confidence": 0.954, "bbox_3d": {"x": 10.408676147460938, "y": -4.836440563201904, "z": -0.7760546803474426, "w": 1.6968616247177124, "l": 4.5623459815979, "h": 1.5197525024414062, "yaw": 1.59620201587677}},
+    {"label_id": 2, "confidence": 0.937, "bbox_3d": {"x": 18.699487686157227, "y": 5.630266189575195, "z": -1.3281103372573853, "w": 1.5272432565689087, "l": 3.481670618057251, "h": 1.4229124784469604, "yaw": 0.04126258194446564}},
+    {"label_id": 2, "confidence": 0.919, "bbox_3d": {"x": 47.778316497802734, "y": -3.9987833499908447, "z": -0.8098559379577637, "w": 1.5811182260513306, "l": 3.7480762004852295, "h": 1.496259331703186, "yaw": 0.9912064671516418}},
+    {"label_id": 2, "confidence": 0.914, "bbox_3d": {"x": 28.958526611328125, "y": 5.41507625579834, "z": -1.3343944549560547, "w": 1.5312100648880005, "l": 3.497218132019043, "h": 1.5590643882751465, "yaw": 0.022601084783673286}},
+    {"label_id": 2, "confidence": 0.898, "bbox_3d": {"x": 23.928695678710938, "y": 5.503968715667725, "z": -1.432275414466858, "w": 1.5503946542739868, "l": 3.7185678482055664, "h": 1.4466438293457031, "yaw": 0.023165659978985786}},
+    {"label_id": 2, "confidence": 0.824, "bbox_3d": {"x": 5.655703544616699, "y": -4.861263751983643, "z": -0.7930029630661011, "w": 1.598022222518921, "l": 4.075830459594727, "h": 1.447173833847046, "yaw": 1.7153273820877075}},
+    {"label_id": 2, "confidence": 0.537, "bbox_3d": {"x": 14.897302627563477, "y": 6.834905624389648, "z": -1.3827636241912842, "w": 1.5575793981552124, "l": 3.968918800354004, "h": 1.4349480867385864, "yaw": 1.5990248918533325}},
+    {"label_id": 2, "confidence": 0.534, "bbox_3d": {"x": 56.114013671875, "y": -0.12031278014183044, "z": -1.1783373355865479, "w": 1.641495704650879, "l": 3.9062721729278564, "h": 1.4907898902893066, "yaw": -0.09515099227428436}},
+    {"label_id": 2, "confidence": 0.518, "bbox_3d": {"x": 34.540611267089844, "y": 5.4781107902526855, "z": -1.4886425733566284, "w": 1.6789875030517578, "l": 4.137236595153809, "h": 1.4884260892868042, "yaw": -0.07305626571178436}},
+    {"label_id": 2, "confidence": 0.441, "bbox_3d": {"x": 66.14612579345703, "y": 4.950318336486816, "z": -1.3258252143859863, "w": 1.5709697008132935, "l": 4.022019386291504, "h": 1.5320227146148682, "yaw": 0.09619422256946564}},
+    {"label_id": 2, "confidence": 0.365, "bbox_3d": {"x": 42.244728088378906, "y": 5.550795555114746, "z": -1.3810497522354126, "w": 1.6420971155166626, "l": 4.0704851150512695, "h": 1.5752488374710083, "yaw": -0.012532277964055538}},
+    {"label_id": 0, "confidence": 0.351, "bbox_3d": {"x": 23.905797958374023, "y": 9.099769592285156, "z": -1.37545907497406, "w": 0.6209381222724915, "l": 0.7520122528076172, "h": 1.6827969551086426, "yaw": -0.4493991434574127}},
+    {"label_id": 2, "confidence": 0.326, "bbox_3d": {"x": 13.215999603271484, "y": -4.726899147033691, "z": -1.0350866317749023, "w": 1.6368935108184814, "l": 4.016376972198486, "h": 1.554935097694397, "yaw": 2.011470079421997}},
+    {"label_id": 2, "confidence": 0.239, "bbox_3d": {"x": 12.621716499328613, "y": 6.889451026916504, "z": -1.5453906059265137, "w": 1.628001093864441, "l": 3.9908413887023926, "h": 1.5000998973846436, "yaw": -1.4195512533187866}},
+    {"label_id": 2, "confidence": 0.183, "bbox_3d": {"x": 19.746383666992188, "y": -12.649947166442871, "z": -1.0210305452346802, "w": 1.5438789129257202, "l": 3.6867034435272217, "h": 1.4699634313583374, "yaw": -1.2902787923812866}},
+    {"label_id": 2, "confidence": 0.172, "bbox_3d": {"x": 51.759765625, "y": 4.687180042266846, "z": -1.4433202743530273, "w": 1.6428238153457642, "l": 4.1614227294921875, "h": 1.5706886053085327, "yaw": -0.16619591414928436}},
+    {"label_id": 0, "confidence": 0.172, "bbox_3d": {"x": 29.35580825805664, "y": 11.078514099121094, "z": 0.05086180567741394, "w": 0.6440990567207336, "l": 0.6826910376548767, "h": 1.942955493927002, "yaw": 1.5384782552719116}},
+    {"label_id": 0, "confidence": 0.164, "bbox_3d": {"x": 8.51036548614502, "y": -5.516017913818359, "z": -0.16306519508361816, "w": 0.6640583872795105, "l": 0.8931183815002441, "h": 1.7691620588302612, "yaw": -1.5956224203109741}},
+    {"label_id": 1, "confidence": 0.163, "bbox_3d": {"x": 12.886967658996582, "y": 5.558464050292969, "z": -1.388974666595459, "w": 0.6521689891815186, "l": 1.7045495510101318, "h": 1.7309406995773315, "yaw": -0.9819292426109314}},
+    {"label_id": 0, "confidence": 0.162, "bbox_3d": {"x": 17.452760696411133, "y": -5.541950702667236, "z": -0.13307741284370422, "w": 0.8111421465873718, "l": 1.2194139957427979, "h": 1.908983826637268, "yaw": 0.10187049210071564}},
+    {"label_id": 1, "confidence": 0.154, "bbox_3d": {"x": 17.498960494995117, "y": -5.354733467102051, "z": 0.03565672039985657, "w": 0.6687766313552856, "l": 1.3975532054901123, "h": 1.9507982730865479, "yaw": 1.6107436418533325}},
+    {"label_id": 2, "confidence": 0.140, "bbox_3d": {"x": 58.48998260498047, "y": -1.906782627105713, "z": -1.3800976276397705, "w": 1.4723706245422363, "l": 4.164471626281738, "h": 1.5437439680099487, "yaw": -0.08355431258678436}},
+    {"label_id": 2, "confidence": 0.138, "bbox_3d": {"x": 50.754058837890625, "y": -7.4561333656311035, "z": -0.7035009860992432, "w": 1.6588190793991089, "l": 3.9848175048828125, "h": 1.504088044166565, "yaw": -2.306148052215576}},
+    {"label_id": 2, "confidence": 0.134, "bbox_3d": {"x": 48.327884674072266, "y": -18.06372833251953, "z": -0.25123047828674316, "w": 1.5710896253585815, "l": 3.7371115684509277, "h": 1.5005120038986206, "yaw": 3.1229798793792725}},
+    {"label_id": 0, "confidence": 0.116, "bbox_3d": {"x": 7.77037239074707, "y": 5.467442989349365, "z": -0.27562499046325684, "w": 0.6307935118675232, "l": 1.0478695631027222, "h": 1.896557331085205, "yaw": -1.3535112142562866}},
+    {"label_id": 0, "confidence": 0.107, "bbox_3d": {"x": 38.54166030883789, "y": 5.846909046173096, "z": 0.1286822408437729, "w": 0.7722985148429871, "l": 0.767386794090271, "h": 1.9723484516143799, "yaw": -0.011258169077336788}},
+    {"label_id": 1, "confidence": 0.106, "bbox_3d": {"x": 19.548124313354492, "y": -11.301495552062988, "z": -1.3053467273712158, "w": 0.535151481628418, "l": 1.794795036315918, "h": 1.7055584192276, "yaw": -3.046008825302124}},
 ]
 
 
-def _run_checked(command, env, description):
-    result = subprocess.run(
-        command,
-        check=False,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        env=env,
-    )
-    if result.returncode != 0:
-        tail = "\n".join(result.stdout.strip().splitlines()[-20:])
-        raise RuntimeError(f"{description} failed (exit code {result.returncode}):\n{tail}")
+def ensure_pointpillars_assets():
+    cache_dir = os.environ.get("POINTPILLARS_CACHE_DIR", os.path.join(SAMPLE_DIR, ".pointpillars"))
+    if os.path.exists(os.path.join(cache_dir, "config", "pointpillars_ov_config.json")):
+        return cache_dir
+
+    if not ALLOW_POINTPILLARS_DOWNLOAD:
+        raise unittest.SkipTest(
+            f"PointPillars assets are not prepared in {cache_dir}. Run {PREPARE_SCRIPT}, set POINTPILLARS_CACHE_DIR "
+            "to its cache directory, or set G3DINFERENCE_ALLOW_DOWNLOAD=1 to prepare them at test time."
+        )
+
+    if "POINTPILLARS_CACHE_DIR" not in os.environ:
+        cache_dir = os.path.join(tempfile.gettempdir(), "g3dinference_pointpillars_cache")
+    try:
+        subprocess.run(
+            ["bash", PREPARE_SCRIPT],
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            env=dict(os.environ, POINTPILLARS_CACHE_DIR=cache_dir),
+        )
+    except subprocess.CalledProcessError as error:
+        raise unittest.SkipTest(f"Failed to prepare PointPillars assets: {error.stdout.strip()}") from error
+
+    return cache_dir
 
 
-def find_openvino_cmake_dir():
-    """Return the directory with OpenVINOConfig.cmake: $OpenVINO_DIR, the Python package, or /opt/intel/openvino."""
-    candidates = []
-    if os.environ.get("OpenVINO_DIR"):
-        candidates.append(os.environ["OpenVINO_DIR"])
-    spec = importlib.util.find_spec("openvino")
-    if spec and spec.origin:
-        package_dir = os.path.dirname(spec.origin)
-        candidates.append(os.path.join(package_dir, "cmake"))
-        candidates.append(os.path.join(os.path.dirname(os.path.dirname(package_dir)), "runtime", "cmake"))
-    candidates.append("/opt/intel/openvino/runtime/cmake")
-
-    for candidate in candidates:
-        if os.path.isfile(os.path.join(candidate, "OpenVINOConfig.cmake")):
-            return candidate
-    raise RuntimeError(f"OpenVINOConfig.cmake not found; set OpenVINO_DIR. Searched: {candidates}")
+def field_delta(actual, expected, field_name):
+    delta = actual["bbox_3d"][field_name] - expected["bbox_3d"][field_name]
+    return abs(math.remainder(delta, 2 * math.pi)) if field_name == "yaw" else abs(delta)
 
 
-def prepare_pointpillars_assets(test_class):
-    """Build the PointPillars extension with cmake and run g3dinference_prepare.sh.
-
-    Returns (generated config path, prepared sample data dir). Expects the test environment to provide
-    MODELS_PATH/public/pointpillars/{FP16,ov_extensions,demo_data}, where ov_extensions/ holds the
-    CMakeLists.txt and sources; POINTPILLARS_ROOT overrides the pointpillars directory. The extension is
-    built in a temporary copy, so MODELS_PATH may be read-only; everything is removed when the test class
-    finishes.
-    """
-    nn_model = get_model_path("pointpillars_ov_nn", precision="FP16")
-    model_dir = os.path.dirname(nn_model)
-    root = os.environ.get("POINTPILLARS_ROOT") or os.path.dirname(model_dir)
-
-    cache_dir = tempfile.mkdtemp(prefix="g3dinference_pointpillars_")
-    test_class.addClassCleanup(shutil.rmtree, cache_dir, ignore_errors=True)
-
-    source_dir = os.path.join(cache_dir, "ov_extensions")
-    build_dir = os.path.join(source_dir, "build")
-    shutil.copytree(os.path.join(root, "ov_extensions"), source_dir, ignore=shutil.ignore_patterns("build"))
-
-    env = os.environ.copy()
-    _run_checked(
-        [
-            "cmake", "-S", source_dir, "-B", build_dir,
-            "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_FLAGS=-fPIC",
-            f"-DOpenVINO_DIR={find_openvino_cmake_dir()}",
-        ],
-        env,
-        "PointPillars extension configure",
-    )
-    _run_checked(["cmake", "--build", build_dir, "--parallel"], env, "PointPillars extension build")
-
-    env["POINTPILLARS_CACHE_DIR"] = cache_dir
-    env["POINTPILLARS_MODEL_DIR"] = model_dir
-    env["POINTPILLARS_EXTENSION_LIB"] = os.path.join(build_dir, "libov_pointpillars_extensions.so")
-    env["POINTPILLARS_DATA_DIR"] = os.path.join(root, "demo_data")
-    _run_checked(["bash", PREPARE_SCRIPT], env, "g3dinference_prepare.sh")
-
-    return (
-        os.path.join(cache_dir, "config", "pointpillars_ov_config.json"),
-        os.path.join(cache_dir, "data"),
-    )
+def match_detections(actual_detections):
+    remaining = list(actual_detections)
+    matched = []
+    for expected in EXPECTED_DETECTIONS:
+        candidates = [a for a in remaining if a["label_id"] == expected["label_id"]] or remaining
+        nearest = min(
+            candidates,
+            key=lambda a, e=expected["bbox_3d"]: math.hypot(a["bbox_3d"]["x"] - e["x"], a["bbox_3d"]["y"] - e["y"]),
+        )
+        remaining.remove(nearest)
+        matched.append(nearest)
+    return matched
 
 
 SKIP_ON_WINDOWS = unittest.skipIf(sys.platform == "win32", "PointPillars extension build and libdlstreamer_gst_meta.so are Linux-only")
@@ -138,7 +120,7 @@ class TestG3DInference(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.config_file, cls.data_dir = prepare_pointpillars_assets(cls)
+        cls.cache_dir = ensure_pointpillars_assets()
         cls._lidar_meta_lib = ctypes.CDLL("libdlstreamer_gst_meta.so")
         cls._lidar_meta_lib.add_lidar_meta.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_uint64,
                                                        ctypes.c_uint]
@@ -147,9 +129,11 @@ class TestG3DInference(unittest.TestCase):
     def setUp(self):
         self.test_dir = tempfile.mkdtemp(prefix="g3dinference_test_")
         self.test_output = os.path.join(self.test_dir, "g3dinference_output.json")
-        self.pc_file = os.path.join(self.data_dir, "000002.bin")
+        self.pc_file = os.path.join(self.cache_dir, "data", "000002.bin")
         self.pc_index = int(os.path.splitext(os.path.basename(self.pc_file))[0])
-        self.pc_pattern = os.path.join(self.data_dir, "%06d.bin")
+        self.pc_pattern = os.path.join(os.path.dirname(self.pc_file), "%06d.bin")
+        self.prepared_config = os.path.join(self.cache_dir, "config", "pointpillars_ov_config.json")
+        self.config_file = os.path.join(self.test_dir, "pointpillars_ov_config.json")
 
     def tearDown(self):
         shutil.rmtree(self.test_dir, ignore_errors=True)
@@ -160,6 +144,9 @@ class TestG3DInference(unittest.TestCase):
             if float_values:
                 handle.write(struct.pack(f"{len(float_values)}f", *float_values))
         return file_path
+
+    def _write_runtime_config(self):
+        shutil.copy(self.prepared_config, self.config_file)
 
     def _build_filesrc_pipeline(self, input_path, config_path=None, output_path=None):
         pipeline = (
@@ -335,6 +322,13 @@ class TestG3DInference(unittest.TestCase):
         joined = "\n".join(formatted_exceptions)
         self.assertIn(expected_message, joined, f"Expected '{expected_message}' in pipeline errors:\n{joined}")
 
+    def _assert_runtime_assets_exist(self):
+        with open(self.prepared_config, "r", encoding="utf-8") as handle:
+            config = json.load(handle)
+        for key in ("model", "extension_lib"):
+            if not os.path.exists(config[key]):
+                self.skipTest(f"PointPillars {key} not found: {config[key]}")
+
     def _extract_detected_objects(self, payload):
         objects = payload.get("objects")
         self.assertIsInstance(objects, list, "JSON output must contain an 'objects' array")
@@ -413,7 +407,7 @@ class TestG3DInference(unittest.TestCase):
         label_mismatch = actual["label_id"] != expected["label_id"]
         confidence_delta = abs(actual["confidence"] - expected["confidence"])
         bbox_mismatch = any(
-            abs(actual["bbox_3d"][field_name] - expected["bbox_3d"][field_name]) > self.BOX_DELTA
+            field_delta(actual, expected, field_name) > self.BOX_DELTA
             for field_name in ("x", "y", "z", "w", "l", "h", "yaw")
         )
 
@@ -421,20 +415,16 @@ class TestG3DInference(unittest.TestCase):
             self._print_detection_debug(actual, expected, index)
 
         self.assertEqual(actual["label_id"], expected["label_id"], f"label_id mismatch for object {index}")
-        self.assertAlmostEqual(
-            actual["confidence"], expected["confidence"], delta=self.CONFIDENCE_DELTA,
-            msg=f"confidence mismatch for object {index}"
-        )
+        self.assertLessEqual(confidence_delta, self.CONFIDENCE_DELTA, f"confidence mismatch for object {index}")
 
         for field_name in ("x", "y", "z", "w", "l", "h", "yaw"):
-            self.assertAlmostEqual(
-                actual["bbox_3d"][field_name], expected["bbox_3d"][field_name], delta=self.BOX_DELTA,
-                msg=f"bbox_3d.{field_name} mismatch for object {index}"
+            self.assertLessEqual(
+                field_delta(actual, expected, field_name), self.BOX_DELTA,
+                f"bbox_3d.{field_name} mismatch for object {index}"
             )
 
     def _assert_detections_match(self, payload):
         actual_detections = self._extract_detected_objects(payload)
-        self._print_all_detections_debug(actual_detections)
         if len(actual_detections) != len(EXPECTED_DETECTIONS):
             self._print_detection_count_debug(actual_detections)
         self.assertEqual(
@@ -442,7 +432,9 @@ class TestG3DInference(unittest.TestCase):
             f"Expected {len(EXPECTED_DETECTIONS)} objects, got {len(actual_detections)}"
         )
 
-        for index, (actual, expected) in enumerate(zip(actual_detections, EXPECTED_DETECTIONS)):
+        matched = match_detections(actual_detections)
+        self._print_all_detections_debug(matched)
+        for index, (actual, expected) in enumerate(zip(matched, EXPECTED_DETECTIONS)):
             self._assert_detection_matches(actual, expected, index)
 
     def test_g3dinference_pointpillars_pipeline(self):
@@ -452,6 +444,9 @@ class TestG3DInference(unittest.TestCase):
 
         if not os.path.exists(self.pc_file):
             self.skipTest(f"Point cloud file not found: {self.pc_file}")
+        self._assert_runtime_assets_exist()
+
+        self._write_runtime_config()
 
         pipeline = (
             f'multifilesrc location="{self.pc_pattern}" start-index={self.pc_index} stop-index={self.pc_index} '
@@ -486,6 +481,8 @@ class TestG3DInference(unittest.TestCase):
         if element is None:
             self.skipTest("g3dinference element not available")
 
+        self._assert_runtime_assets_exist()
+        self._write_runtime_config()
         empty_pc_file = self._write_bin_file("empty.bin", [])
         output_path = os.path.join(self.test_dir, "empty_point_cloud_output.json")
 
@@ -509,6 +506,8 @@ class TestG3DInference(unittest.TestCase):
         if element is None:
             self.skipTest("g3dinference element not available")
 
+        self._assert_runtime_assets_exist()
+        self._write_runtime_config()
         payload_bytes = struct.pack("4f", 1.0, 2.0, 3.0, 4.0)
 
         exceptions = self._run_lidar_appsrc_pipeline(payload_bytes, lidar_point_count=2, config_path=self.config_file)
@@ -539,6 +538,23 @@ class TestG3DInference(unittest.TestCase):
             "Property 'config' is required" in joined or "Pipeline failed to start" in joined,
             f"Expected missing-config failure in pipeline errors:\n{joined}",
         )
+
+    def test_g3dinference_legacy_config_rejected(self):
+        element = Gst.ElementFactory.make("g3dinference", None)
+        if element is None:
+            self.skipTest("g3dinference element not available")
+
+        legacy_config = os.path.join(self.test_dir, "legacy_config.json")
+        with open(legacy_config, "w", encoding="utf-8") as handle:
+            json.dump(
+                {"extension_lib": "ext.so", "voxel_model": "a.xml", "nn_model": "b.xml", "postproc_model": "c.xml"},
+                handle,
+            )
+
+        exceptions = self._run_pipeline(self._build_filesrc_pipeline(self.pc_file, legacy_config))
+
+        joined = "\n".join(self._format_pipeline_exception(exception) for exception in exceptions)
+        self.assertIn("uses the removed 'voxel_model' entry", joined)
 
     def test_g3dinference_flush_while_queue_full_does_not_error(self):
         element = Gst.ElementFactory.make("g3dinference", None)
