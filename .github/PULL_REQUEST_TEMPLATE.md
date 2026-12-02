@@ -1,7 +1,7 @@
 
 ### Description
 
-<!-- Summarize the changes and why they are needed. A short summary is also generated automatically from the diff. -->
+<!-- Summarize the changes and why they are needed. If you leave this empty, a summary is generated from the diff. -->
 
 Fixes # (issue)
 
