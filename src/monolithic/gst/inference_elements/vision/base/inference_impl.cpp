@@ -61,7 +61,7 @@ namespace {
 
 const int DEFAULT_GPU_DRM_ID = 128;          // -> /dev/dri/renderD128
 const int MAX_STREAMS_SHARING_VADISPLAY = 4; // Maximum number of streams sharing the same VADisplay context
-// How long a frame may wait at the head of output_frames for its inference request before the element fails
+// How long the oldest pending frame of an element may wait for its inference request before the element fails
 // (model compilation happens before the first frame; a single inference takes milliseconds to a few seconds)
 constexpr std::chrono::seconds kStuckInferenceTimeout{30};
 
@@ -1633,10 +1633,9 @@ void InferenceImpl::PushOutput() {
                 }
             } catch (const std::exception &e) {
                 // This runs in the inference completion callback, where exceptions are only logged. A frame that is
-                // left at the head of output_frames blocks every later frame of every stream sharing the model
-                // instance (frames leave in order), and each of them pins its decoded surface: under multi-stream
-                // load this ends in a host OOM within minutes (issue #1240). Deliver the frame without the
-                // classification history update for this region instead.
+                // never delivered holds back every later frame of its element, each pinning a decoded surface, until
+                // the host runs out of memory (issue #1240). Deliver the frame without the classification history
+                // update for this region instead.
                 GVA_ERROR("Element '%s': region %d of frame %" GST_TIME_FORMAT
                           " is delivered without classification history update: %s",
                           GST_ELEMENT_NAME((*frame).filter), inference_roi->roi.id,
@@ -1917,22 +1916,27 @@ GstFlowReturn InferenceImpl::TransformFrameIp(GvaBaseInference *gva_base_inferen
             return GST_FLOW_OK;
         }
 
-        // Frames leave output_frames strictly in order, so a frame whose inference request never completes blocks
-        // the head while every later frame (of every stream sharing the instance) is still accepted here without
-        // back-pressure. Each of them pins a decoded surface, which under multi-stream load grows into a host OOM
-        // within minutes (issue #1240: a lost NPU request). No inference takes anywhere near this long, so fail the
-        // element with a clear message instead.
-        const auto pending = std::find_if(output_frames.begin(), output_frames.end(),
-                                          [](const OutputFrame &f) { return f.inference_count != 0; });
+        // A frame whose inference request never completes holds back every later frame of this element, while new
+        // frames are still accepted here without back-pressure. Each of them pins a decoded surface, which grows
+        // into a host OOM within minutes (issue #1240: a lost NPU request). No inference takes anywhere near this
+        // long, so fail the element with a clear message instead.
+        const auto pending =
+            std::find_if(output_frames.begin(), output_frames.end(), [gva_base_inference](const OutputFrame &f) {
+                return f.filter == gva_base_inference && f.inference_count != 0;
+            });
         if (pending != output_frames.end()) {
             const auto waited = std::chrono::steady_clock::now() - pending->queued_at;
             if (waited > kStuckInferenceTimeout) {
                 const auto waited_s = std::chrono::duration_cast<std::chrono::seconds>(waited).count();
+                const auto waiting =
+                    std::count_if(pending, output_frames.end(), [gva_base_inference](const OutputFrame &f) {
+                        return f.filter == gva_base_inference;
+                    });
                 throw std::runtime_error(
-                    "Inference request of element '" + std::string(GST_ELEMENT_NAME(pending->filter)) +
-                    "' has not completed for " + std::to_string(waited_s) + " s; " +
-                    std::to_string(output_frames.size()) + " frames are waiting in model instance '" +
-                    std::string(gva_base_inference->model_instance_id) + "' (stuck inference request)");
+                    "Inference request of element '" + std::string(GST_ELEMENT_NAME(gva_base_inference)) +
+                    "' has not completed for " + std::to_string(waited_s) + " s; " + std::to_string(waiting) +
+                    " frames of this element are waiting (model instance '" +
+                    std::string(gva_base_inference->model_instance_id) + "', stuck inference request)");
             }
         }
 
