@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 import ctypes
+import importlib.util
 
 import gi
 gi.require_version("Gst", "1.0")
@@ -21,15 +22,15 @@ from gi.repository import GLib, Gst  # pylint: disable=no-name-in-module, wrong-
 
 Gst.init([])
 
+from tests_gstgva.utils import get_model_path  # pylint: disable=wrong-import-position
+
 SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
 DLSTREAMER_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "..", ".."))
-OPENVINO_CONTRIB_URL = "https://github.com/openvinotoolkit/openvino_contrib.git"
-POINTPILLARS_OPENVINO_CONTRIB_REVISION = "f3c621350f93a31a08c7657fe75120e3038d15eb"
-# Keep the test offline-friendly by requiring pre-provisioned PointPillars assets by default.
-# Set G3DINFERENCE_ALLOW_DOWNLOAD=1 only for explicit local validation that permits fetching sources.
-ALLOW_POINTPILLARS_DOWNLOAD = os.environ.get("G3DINFERENCE_ALLOW_DOWNLOAD", "").lower() in ("1", "true", "yes")
-# Expected detections were captured from the openvino_contrib PointPillars assets at
-# revision f3c621350f93a31a08c7657fe75120e3038d15eb using demo_data/test/000002.bin.
+PREPARE_SCRIPT = os.path.join(
+    DLSTREAMER_ROOT, "samples", "gstreamer", "gst_launch", "g3dinference", "g3dinference_prepare.sh"
+)
+# Expected detections were captured with the openvino_contrib PointPillars IR models and
+# demo_data/000002.bin; they only match that model.
 # z is the box CENTRE: g3dinference raises PointPillars' bottom-center z by h/2.
 # yaw is the GstAnalytics3DODMtd yaw (counter-clockwise from +x to the length
 # axis), i.e. pi/2 - PointPillars' theta, wrapped to [-pi, pi).
@@ -50,116 +51,93 @@ EXPECTED_DETECTIONS = [
 ]
 
 
-def ensure_pointpillars_root():
-    """Resolve PointPillars assets from the environment or an existing checkout, with optional download fallback."""
-    env_root = os.environ.get("POINTPILLARS_ROOT")
-    if env_root:
-        if not os.path.isdir(env_root):
-            raise unittest.SkipTest(f"POINTPILLARS_ROOT does not exist: {env_root}")
-        return env_root
-
-    sibling_root = os.path.join(DLSTREAMER_ROOT, "..", "openvino_contrib", "modules", "3d", "pointPillars")
-    if os.path.isdir(sibling_root):
-        return sibling_root
-
-    if not ALLOW_POINTPILLARS_DOWNLOAD:
-        raise unittest.SkipTest(
-            "PointPillars sources are not available locally. Set POINTPILLARS_ROOT, provide a sibling "
-            "openvino_contrib checkout, or set G3DINFERENCE_ALLOW_DOWNLOAD=1 to enable test-time download."
-        )
-
-    cache_root = os.environ.get(
-        "POINTPILLARS_CACHE_DIR",
-        os.path.join(tempfile.gettempdir(), "g3dinference_pointpillars_cache"),
+def _run_checked(command, env, description):
+    result = subprocess.run(
+        command,
+        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        env=env,
     )
-    sparse_root = os.path.join(cache_root, "openvino_contrib")
-    checkout_root = os.path.join(sparse_root, "modules", "3d", "pointPillars")
-
-    git_bin = shutil.which("git")
-    if git_bin is None:
-        raise unittest.SkipTest("git is required to fetch openvino_contrib for PointPillars")
-
-    os.makedirs(cache_root, exist_ok=True)
-
-    try:
-        if not os.path.isdir(os.path.join(sparse_root, ".git")):
-            shutil.rmtree(sparse_root, ignore_errors=True)
-            subprocess.run(
-                [git_bin, "clone", "--filter=blob:none", "--sparse", OPENVINO_CONTRIB_URL, sparse_root],
-                check=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-            )
-        subprocess.run(
-            [git_bin, "-C", sparse_root, "sparse-checkout", "set", "modules/3d/pointPillars"],
-            check=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
-        subprocess.run(
-            [git_bin, "-C", sparse_root, "fetch", "--depth", "1", "origin", POINTPILLARS_OPENVINO_CONTRIB_REVISION],
-            check=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
-        subprocess.run(
-            [git_bin, "-C", sparse_root, "checkout", POINTPILLARS_OPENVINO_CONTRIB_REVISION],
-            check=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
-    except subprocess.CalledProcessError as error:
-        raise unittest.SkipTest(
-            f"Failed to fetch openvino_contrib PointPillars sources: {error.stdout.strip()}"
-        ) from error
-
-    return checkout_root
+    if result.returncode != 0:
+        tail = "\n".join(result.stdout.strip().splitlines()[-20:])
+        raise RuntimeError(f"{description} failed (exit code {result.returncode}):\n{tail}")
 
 
-def ensure_pointpillars_extension(pointpillars_root):
-    ext_library = os.path.join(pointpillars_root, "ov_extensions", "build", "libov_pointpillars_extensions.so")
-    if os.path.exists(ext_library):
-        return ext_library
+def find_openvino_cmake_dir():
+    """Return the directory with OpenVINOConfig.cmake: $OpenVINO_DIR, the Python package, or /opt/intel/openvino."""
+    candidates = []
+    if os.environ.get("OpenVINO_DIR"):
+        candidates.append(os.environ["OpenVINO_DIR"])
+    spec = importlib.util.find_spec("openvino")
+    if spec and spec.origin:
+        package_dir = os.path.dirname(spec.origin)
+        candidates.append(os.path.join(package_dir, "cmake"))
+        candidates.append(os.path.join(os.path.dirname(os.path.dirname(package_dir)), "runtime", "cmake"))
+    candidates.append("/opt/intel/openvino/runtime/cmake")
 
-    build_script = os.path.join(pointpillars_root, "ov_extensions", "build.sh")
-    if not os.path.exists(build_script):
-        raise unittest.SkipTest(f"PointPillars build script not found: {build_script}")
+    for candidate in candidates:
+        if os.path.isfile(os.path.join(candidate, "OpenVINOConfig.cmake")):
+            return candidate
+    raise RuntimeError(f"OpenVINOConfig.cmake not found; set OpenVINO_DIR. Searched: {candidates}")
+
+
+def prepare_pointpillars_assets(test_class):
+    """Build the PointPillars extension with cmake and run g3dinference_prepare.sh.
+
+    Returns (generated config path, prepared sample data dir). Expects the test environment to provide
+    MODELS_PATH/public/pointpillars/{FP16,ov_extensions,demo_data}, where ov_extensions/ holds the
+    CMakeLists.txt and sources; POINTPILLARS_ROOT overrides the pointpillars directory. The extension is
+    built in a temporary copy, so MODELS_PATH may be read-only; everything is removed when the test class
+    finishes.
+    """
+    nn_model = get_model_path("pointpillars_ov_nn", precision="FP16")
+    model_dir = os.path.dirname(nn_model)
+    root = os.environ.get("POINTPILLARS_ROOT") or os.path.dirname(model_dir)
+
+    cache_dir = tempfile.mkdtemp(prefix="g3dinference_pointpillars_")
+    test_class.addClassCleanup(shutil.rmtree, cache_dir, ignore_errors=True)
+
+    source_dir = os.path.join(cache_dir, "ov_extensions")
+    build_dir = os.path.join(source_dir, "build")
+    shutil.copytree(os.path.join(root, "ov_extensions"), source_dir, ignore=shutil.ignore_patterns("build"))
 
     env = os.environ.copy()
-    env["PATH"] = os.path.dirname(sys.executable) + os.pathsep + env.get("PATH", "")
+    _run_checked(
+        [
+            "cmake", "-S", source_dir, "-B", build_dir,
+            "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_FLAGS=-fPIC",
+            f"-DOpenVINO_DIR={find_openvino_cmake_dir()}",
+        ],
+        env,
+        "PointPillars extension configure",
+    )
+    _run_checked(["cmake", "--build", build_dir, "--parallel"], env, "PointPillars extension build")
 
-    try:
-        subprocess.run(
-            ["bash", build_script],
-            check=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            env=env,
-        )
-    except subprocess.CalledProcessError as error:
-        raise unittest.SkipTest(
-            f"Failed to build PointPillars extension: {error.stdout.strip()}"
-        ) from error
+    env["POINTPILLARS_CACHE_DIR"] = cache_dir
+    env["POINTPILLARS_MODEL_DIR"] = model_dir
+    env["POINTPILLARS_EXTENSION_LIB"] = os.path.join(build_dir, "libov_pointpillars_extensions.so")
+    env["POINTPILLARS_DATA_DIR"] = os.path.join(root, "demo_data")
+    _run_checked(["bash", PREPARE_SCRIPT], env, "g3dinference_prepare.sh")
 
-    if not os.path.exists(ext_library):
-        raise unittest.SkipTest(f"PointPillars extension library was not produced: {ext_library}")
-
-    return ext_library
+    return (
+        os.path.join(cache_dir, "config", "pointpillars_ov_config.json"),
+        os.path.join(cache_dir, "data"),
+    )
 
 
+SKIP_ON_WINDOWS = unittest.skipIf(sys.platform == "win32", "PointPillars extension build and libdlstreamer_gst_meta.so are Linux-only")
+
+
+@SKIP_ON_WINDOWS
 class TestG3DInference(unittest.TestCase):
     BOX_DELTA = 1e-2
     CONFIDENCE_DELTA = 2e-2
 
     @classmethod
     def setUpClass(cls):
-        cls.pointpillars_root = ensure_pointpillars_root()
-        cls.extension_lib = ensure_pointpillars_extension(cls.pointpillars_root)
+        cls.config_file, cls.data_dir = prepare_pointpillars_assets(cls)
         cls._lidar_meta_lib = ctypes.CDLL("libdlstreamer_gst_meta.so")
         cls._lidar_meta_lib.add_lidar_meta.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_uint64,
                                                        ctypes.c_uint]
@@ -168,14 +146,9 @@ class TestG3DInference(unittest.TestCase):
     def setUp(self):
         self.test_dir = tempfile.mkdtemp(prefix="g3dinference_test_")
         self.test_output = os.path.join(self.test_dir, "g3dinference_output.json")
-        self.pc_file = os.path.join(self.pointpillars_root, "pointpillars", "dataset", "demo_data", "test", "000002.bin")
+        self.pc_file = os.path.join(self.data_dir, "000002.bin")
         self.pc_index = int(os.path.splitext(os.path.basename(self.pc_file))[0])
-        self.pc_pattern = os.path.join(os.path.dirname(self.pc_file), "%06d.bin")
-        self.config_file = os.path.join(self.test_dir, "pointpillars_ov_config.json")
-        self.extension_lib = self.__class__.extension_lib
-        self.voxel_model = os.path.join(self.pointpillars_root, "pretrained", "pointpillars_ov_pillar_layer.xml")
-        self.nn_model = os.path.join(self.pointpillars_root, "pretrained", "pointpillars_ov_nn.xml")
-        self.postproc_model = os.path.join(self.pointpillars_root, "pretrained", "pointpillars_ov_postproc.xml")
+        self.pc_pattern = os.path.join(self.data_dir, "%06d.bin")
 
     def tearDown(self):
         shutil.rmtree(self.test_dir, ignore_errors=True)
@@ -186,23 +159,6 @@ class TestG3DInference(unittest.TestCase):
             if float_values:
                 handle.write(struct.pack(f"{len(float_values)}f", *float_values))
         return file_path
-
-    def _write_runtime_config(self):
-        config_payload = {
-            "voxel_params": {
-                "voxel_size": [0.16, 0.16, 4],
-                "point_cloud_range": [0, -39.68, -3, 69.12, 39.68, 1],
-                "max_num_points": 32,
-                "max_voxels": 16000,
-            },
-            "extension_lib": self.extension_lib,
-            "voxel_model": self.voxel_model,
-            "nn_model": self.nn_model,
-            "postproc_model": self.postproc_model,
-        }
-
-        with open(self.config_file, "w", encoding="utf-8") as handle:
-            json.dump(config_payload, handle)
 
     def _build_filesrc_pipeline(self, input_path, config_path=None, output_path=None):
         pipeline = (
@@ -352,16 +308,6 @@ class TestG3DInference(unittest.TestCase):
         joined = "\n".join(formatted_exceptions)
         self.assertIn(expected_message, joined, f"Expected '{expected_message}' in pipeline errors:\n{joined}")
 
-    def _assert_runtime_assets_exist(self):
-        if not os.path.exists(self.extension_lib):
-            self.skipTest(f"PointPillars extension library not found: {self.extension_lib}")
-        if not os.path.exists(self.voxel_model):
-            self.skipTest(f"PointPillars voxel model not found: {self.voxel_model}")
-        if not os.path.exists(self.nn_model):
-            self.skipTest(f"PointPillars NN model not found: {self.nn_model}")
-        if not os.path.exists(self.postproc_model):
-            self.skipTest(f"PointPillars postproc model not found: {self.postproc_model}")
-
     def _extract_detected_objects(self, payload):
         objects = payload.get("objects")
         self.assertIsInstance(objects, list, "JSON output must contain an 'objects' array")
@@ -479,9 +425,6 @@ class TestG3DInference(unittest.TestCase):
 
         if not os.path.exists(self.pc_file):
             self.skipTest(f"Point cloud file not found: {self.pc_file}")
-        self._assert_runtime_assets_exist()
-
-        self._write_runtime_config()
 
         pipeline = (
             f'multifilesrc location="{self.pc_pattern}" start-index={self.pc_index} stop-index={self.pc_index} '
@@ -516,8 +459,6 @@ class TestG3DInference(unittest.TestCase):
         if element is None:
             self.skipTest("g3dinference element not available")
 
-        self._assert_runtime_assets_exist()
-        self._write_runtime_config()
         empty_pc_file = self._write_bin_file("empty.bin", [])
         output_path = os.path.join(self.test_dir, "empty_point_cloud_output.json")
 
@@ -541,8 +482,6 @@ class TestG3DInference(unittest.TestCase):
         if element is None:
             self.skipTest("g3dinference element not available")
 
-        self._assert_runtime_assets_exist()
-        self._write_runtime_config()
         payload_bytes = struct.pack("4f", 1.0, 2.0, 3.0, 4.0)
 
         exceptions = self._run_lidar_appsrc_pipeline(payload_bytes, lidar_point_count=2, config_path=self.config_file)
