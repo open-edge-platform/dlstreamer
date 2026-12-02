@@ -3,8 +3,6 @@
 
 <!-- Summarize the changes and why they are needed. If you leave this empty, a summary is generated from the diff. -->
 
-Fixes # (issue)
-
 ### Any Newly Introduced Dependencies
 
 <!-- List new 3rd party dependencies: name, license, how it is used. Write "None" if there are none. -->

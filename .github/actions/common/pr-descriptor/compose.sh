@@ -27,37 +27,16 @@ if [ -z "$(printf '%s' "$author" | tr -d '[:space:]')" ]; then
   author=$(cat "$template")
 fi
 
-# Placeholder from the previous template version
-author=$(printf '%s\n' "$author" | sed '/^Please include a summary of the changes and the related issue/d' | cat -s)
+# Placeholders from the template: old Description hint and the unused Fixes line
+author=$(printf '%s\n' "$author" | sed -e '/^Please include a summary of the changes and the related issue/d' -e '/^Fixes # (issue)[[:space:]]*$/d' | cat -s)
 
-stripped=$(printf '%s\n' "$author" | sed -e 's/<!--.*-->//g' -e '/^Please describe /d')
-
-has_heading=$(printf '%s\n' "$stripped" | grep -c '^### Description[[:space:]]*$' || true)
-
-empty_sections=$(printf '%s\n' "$stripped" | awk '
-  function check() {
-    if (name ~ /^(Any Newly Introduced Dependencies|How Has This Been Tested\?)$/ && !filled) print name
-  }
-  /^### / { check(); name = $0; sub(/^### /, "", name); filled = 0; next }
-  /^[[:space:]]*$/ || /^[[:space:]]*Fixes #/ || /^[[:space:]]*- \[/ { next }
-  { filled = 1 }
-  END { check() }')
-
-unchecked=$(printf '%s\n' "$stripped" | grep -c '^[[:space:]]*- \[ \]' || true)
+has_heading=$(printf '%s\n' "$author" | grep -c '^### Description[[:space:]]*$' || true)
 
 # Model output is untrusted: drop HTML comments (marker injection), cap length, defuse @mentions
 summary_text=$(grep -v -e 'dls-pr-descriptor' -e '<!--' -e '-->' "$summary" | head -c 4000 | sed 's/@/@\xe2\x80\x8b/g')
 
 purpose_part=$(printf '%s\n' "$summary_text" | awk '/^\*\*Missing\*\*/ { exit } { print }')
-model_missing=$(printf '%s\n' "$summary_text" | awk 'f { print } /^\*\*Missing\*\*/ { f = 1 }')
-
-missing=$({
-  printf '%s\n' "$model_missing" | sed '/^[[:space:]]*$/d'
-  while IFS= read -r section; do
-    if [ -n "$section" ]; then echo "- Section \"$section\" is empty."; fi
-  done <<< "$empty_sections"
-  if [ "$unchecked" -gt 0 ]; then echo "- $unchecked checklist item(s) not ticked."; fi
-})
+missing=$(printf '%s\n' "$summary_text" | awk 'f { print } /^\*\*Missing\*\*/ { f = 1 }' | sed '/^[[:space:]]*$/d')
 
 block=$(mktemp)
 trap 'rm -f "$block"' EXIT
@@ -66,8 +45,6 @@ trap 'rm -f "$block"' EXIT
   echo "$start_prefix diff=$diff_hash -->"
   visible=0
   if [ -n "$(printf '%s' "$purpose_part" | tr -d '[:space:]')" ]; then
-    echo "_Generated from the diff by AI and may be inaccurate. Updated on code changes._"
-    echo
     printf '%s\n' "$purpose_part"
     visible=1
   fi
@@ -75,6 +52,11 @@ trap 'rm -f "$block"' EXIT
     if [ "$visible" -eq 1 ]; then echo; fi
     echo "**Missing**"
     printf '%s\n' "$missing"
+    visible=1
+  fi
+  if [ "$visible" -eq 1 ]; then
+    echo
+    echo "_The Purpose, Key changes and Missing sections are generated from the diff by AI and may be inaccurate. They are updated when the code changes._"
   fi
   echo "$end"
 } > "$block"
@@ -88,7 +70,7 @@ if [ "$has_heading" -gt 0 ]; then
     END {
       if (!n) n = NR + 1
       e = n - 1
-      while (e > h && (line[e] ~ /^[[:space:]]*$/ || line[e] ~ /^[[:space:]]*Fixes #/)) e--
+      while (e > h && line[e] ~ /^[[:space:]]*$/) e--
       for (i = 1; i <= e; i++) print line[i]
       print ""
       while ((getline l < bf) > 0) print l
