@@ -128,7 +128,7 @@ Runs a large vision model at a low frame rate (0.5 fps) to answer a
 natural-language question about the video content. This is the heaviest inference
 task and the primary driver of GT0 utilization.
 
-Based on the DL Streamer [VLM alerts sample](https://github.com/open-edge-platform/dlstreamer/blob/main/samples/gstreamer/python/vlm_alerts).
+Based on the DL Streamer [VLM alerts sample](https://github.com/open-edge-platform/dlstreamer/tree/main/samples/gstreamer/python/vlm_alerts).
 
 ```text
 filesrc location=Videos/police_highway_1280_720_60fps_loop10.mp4 ! decodebin3
