@@ -1,0 +1,45 @@
+name: "[DLS] Nightly full samples sweep"
+run-name: "[DLS] Nightly full samples sweep (by @${{ github.actor }} via ${{ github.event_name }})"
+on:
+  schedule:
+    - cron: '0 1 * * *' # 1:00 UTC every day
+  workflow_dispatch:
+    inputs:
+      test-repo-branch:
+        description: "Branch in dl-streamer-tests repo (default is main)"
+        required: false
+        type: string
+        default: "main"
+
+permissions: {}
+
+jobs:
+  # Runs the full samples_config.json (all model/precision/device variants) that
+  # dls-pr-workflow.yaml intentionally skips in favor of the trimmed PR scope.
+  dls-full-samples-sweep:
+    permissions:
+      contents: read
+      packages: read
+      actions: write # needed by merge-diff-reports to delete intermediate per-platform artifacts
+    name: "DLS TEST: full samples sweep"
+    uses: ./.github/workflows/dls-build-and-test-deb_pkgs-and-deb_imgs.yaml
+    with:
+      test-repo-branch: ${{ inputs.test-repo-branch || 'main' }}
+      host-samples-config: "samples_config.json"
+
+  check-full-samples-sweep-status:
+    needs: dls-full-samples-sweep
+    runs-on: dlstreamer
+    name: "Check Full Samples Sweep Status"
+    if: always()
+    steps:
+      - name: Report full samples sweep status
+        env:
+          dls_full_samples_sweep_result: ${{ needs.dls-full-samples-sweep.result }}
+        run: |
+          if [ "${dls_full_samples_sweep_result}" == "success" ]; then
+            echo "✅ Full samples sweep completed successfully!"
+          else
+            echo "❌ Full samples sweep failed with status: ${dls_full_samples_sweep_result}"
+            exit 1
+          fi

@@ -8,6 +8,11 @@ on:
         required: false
         type: string
         default: "main"
+      host-samples-config:
+        description: "Meta-config file(s) for the on-host samples run (default is the trimmed PR scope)"
+        required: false
+        type: string
+        default: "samples_config_pr.json"
     outputs:
       current-image-size-ubuntu24:
         description: "Current DEB image size in MB for ubuntu24"
@@ -22,6 +27,11 @@ on:
         required: false
         type: string
         default: "main"
+      host-samples-config:
+        description: "Meta-config file(s) for the on-host samples run (default is the trimmed PR scope)"
+        required: false
+        type: string
+        default: "samples_config_pr.json"
       platform:
         description: "Platform to build and test on"
         required: false
@@ -443,11 +453,12 @@ jobs:
         if: ${{ !cancelled() && needs.setup.outputs.should_run == 'true' }}
         env:
           runner_print_label: ${{ matrix.runner_print_label }}
+          host_samples_config: ${{ inputs.host-samples-config }}
         run: |
           if [[ "${runner_print_label}" == "ARL" ]]; then
-            echo "HOST_TEST_CONFIGS=samples_config.json watermark_config.json" >> $GITHUB_ENV
+            echo "HOST_TEST_CONFIGS=${host_samples_config} watermark_config.json" >> $GITHUB_ENV
           else
-            echo "HOST_TEST_CONFIGS=samples_config.json" >> $GITHUB_ENV
+            echo "HOST_TEST_CONFIGS=${host_samples_config}" >> $GITHUB_ENV
           fi
           echo "Selected test configuration file: $HOST_TEST_CONFIGS" >> $GITHUB_STEP_SUMMARY
 
