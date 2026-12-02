@@ -267,7 +267,7 @@ struct BranchKeyHash {
     }
 };
 
-// Branches are shared so that a push which looked one up can keep using it after forget_element() has erased it
+// Branches are shared so that a push which looked one up can keep using it after release_element() has erased it
 using BranchStatsMap = unordered_map<BranchKey, shared_ptr<BranchStats>, BranchKeyHash>;
 
 // Helper function to create a branch key using pointers (optimized)
@@ -330,7 +330,7 @@ struct ElementWatch {
     GstElement *elem;
 };
 
-static void forget_element(gpointer data) {
+static void release_element(gpointer data) {
     auto *watch = static_cast<ElementWatch *>(data);
     LatencyTracer *lt = watch->lt;
     GstElement *elem = watch->elem;
@@ -354,16 +354,16 @@ static void forget_element(gpointer data) {
 }
 
 // Caller must hold the tracer mutex, so that two threads cannot both attach a watch (replacing the qdata would
-// run forget_element on a live element). The watch keeps the tracer alive until the element is finalized.
+// run release_element on a live element). The watch keeps the tracer alive until the element is finalized.
 static void watch_element(LatencyTracer *lt, GstElement *elem) {
     if (elem && !g_object_get_qdata(G_OBJECT(elem), watch_quark))
         g_object_set_qdata_full(G_OBJECT(elem), watch_quark,
                                 new ElementWatch{static_cast<LatencyTracer *>(gst_object_ref(lt)), elem},
-                                forget_element);
+                                release_element);
 }
 
 // The topology cache does not hold references, so a source taken from it may have been finalized since. Caller
-// must hold the tracer mutex; forget_element() removes a source from the list under it.
+// must hold the tracer mutex; release_element() removes a source from the list under it.
 static gboolean is_tracked_source(LatencyTracer *lt, GstElement *elem) {
     auto *sources = get_sources_list(lt);
     return std::find(sources->begin(), sources->end(), elem) != sources->end();
