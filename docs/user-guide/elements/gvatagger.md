@@ -81,5 +81,5 @@ gst-launch-1.0 filesrc location=input.264 ! h264parse ! gvatagger k=1.5 ! decode
 ```
 
 See the
-[`gvatagger_motion`](https://github.com/open-edge-platform/dlstreamer/tree/main/samples/gstreamer/python/gvatagger_motion)
+[`gvatagger_motion`](https://github.com/open-edge-platform/dlstreamer/tree/v2026.3.0/samples/gstreamer/python/gvatagger_motion)
 sample for a full walkthrough that prints a motion summary.
