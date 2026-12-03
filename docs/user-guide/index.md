@@ -2,10 +2,10 @@
 
 <!--hide_directive
 <div class="component_card_widget">
-  <a class="icon_github" href="https://github.com/open-edge-platform/dlstreamer/tree/main/">
+  <a class="icon_github" href="https://github.com/open-edge-platform/dlstreamer/tree/v2026.3.0/">
      GitHub
   </a>
-  <a class="icon_document" href="https://github.com/open-edge-platform/dlstreamer/blob/main/README.md">
+  <a class="icon_document" href="https://github.com/open-edge-platform/dlstreamer/blob/v2026.3.0/README.md">
      Readme
   </a>
 </div>
@@ -48,7 +48,7 @@ Media analytics — the analysis of video and audio streams to detect, classify,
 
 **DL Streamer** uses OpenVINO™ Runtime inference back-end,
 optimized for Intel hardware platforms and supports over
-[70 NN Intel and open-source community pre-trained models](https://github.com/open-edge-platform/dlstreamer/blob/main/docs/scripts/supported_models.json), and models converted
+[70 NN Intel and open-source community pre-trained models](https://github.com/open-edge-platform/dlstreamer/blob/v2026.3.0/docs/scripts/supported_models.json), and models converted
 [from other training frameworks](https://docs.openvino.ai/2026/openvino-workflow/model-preparation/convert-model-to-ir.html).
 These models include object detection, object classification, human pose
 detection, sound classification, semantic segmentation, and other use

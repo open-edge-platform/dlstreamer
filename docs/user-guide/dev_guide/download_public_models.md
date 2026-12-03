@@ -2,12 +2,12 @@
 
 The recommended way to obtain models for Deep Learning Streamer is to use the
 standalone conversion scripts in
-[`scripts/download_models`](https://github.com/open-edge-platform/dlstreamer/tree/main/scripts/download_models).
+[`scripts/download_models`](https://github.com/open-edge-platform/dlstreamer/tree/v2026.3.0/scripts/download_models).
 They download models from their original sources, convert them to OpenVINO IR,
 and save the resulting files in the requested output directory.
 
 For the complete setup, command reference, supported options, and examples, see
-the [Model Conversion Scripts README](https://github.com/open-edge-platform/dlstreamer/blob/main/scripts/download_models/README.md).
+the [Model Conversion Scripts README](https://github.com/open-edge-platform/dlstreamer/blob/v2026.3.0/scripts/download_models/README.md).
 
 ## Available Scripts
 
@@ -41,5 +41,5 @@ After conversion, use the generated OpenVINO `.xml` file with the appropriate
 Deep Learning Streamer inference element. The matching `.bin` file must remain
 in the same directory. See the
 [Supported Models](../supported_models.md) table and the
-[GStreamer samples](https://github.com/open-edge-platform/dlstreamer/tree/main/samples/gstreamer/gst_launch)
+[GStreamer samples](https://github.com/open-edge-platform/dlstreamer/tree/v2026.3.0/samples/gstreamer/gst_launch)
 for model-specific elements and pipeline examples.

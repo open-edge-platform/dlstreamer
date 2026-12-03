@@ -15,7 +15,7 @@ when building your own application.
 
 Each sample lives in its own folder with a `README.md` and a run script. Browse them
 online in the
-[samples directory on GitHub](https://github.com/open-edge-platform/dlstreamer/tree/main/samples)
+[samples directory on GitHub](https://github.com/open-edge-platform/dlstreamer/tree/v2026.3.0/samples)
 or, after installation, under `/opt/intel/dlstreamer/samples`.
 
 > [!TIP]
@@ -29,14 +29,14 @@ or, after installation, under `/opt/intel/dlstreamer/samples`.
 - When a sample requires a model, prepare a compatible model before running it. The models listed
   in the sample index or README may be examples or defaults, not the only supported choices.
   General conversion helpers are available under
-  [scripts/download_models](https://github.com/open-edge-platform/dlstreamer/tree/main/scripts/download_models).
+  [scripts/download_models](https://github.com/open-edge-platform/dlstreamer/tree/v2026.3.0/scripts/download_models).
   They export models from Hugging Face, Ultralytics, TIMM, and other sources to OpenVINO™ IR:
   - `download_hf_models.py` — Hugging Face models (VLMs, CLIP, Whisper, …).
   - `download_ultralytics_models.py` — Ultralytics YOLO models.
   - `download_timm_models.py` — TIMM image-classification models.
   - `download_other_models.py` — other helper models (e.g. `deeplabv3`, `aclnet`).
 
-  See the [download_models README](https://github.com/open-edge-platform/dlstreamer/tree/main/scripts/download_models)
+  See the [download_models README](https://github.com/open-edge-platform/dlstreamer/tree/v2026.3.0/scripts/download_models)
   for prerequisites, per-script requirements files and usage examples. Some specialized models
   and datasets use their own preparation steps. Each sample's `README.md` explains its model
   requirements, example models, compatible alternatives, and expected file layout (see the
@@ -46,7 +46,7 @@ or, after installation, under `/opt/intel/dlstreamer/samples`.
 > [!NOTE]
 > **Platform support:** Samples target **Linux (Ubuntu 22.04/24.04)** by default. A subset also
 > ships a **Windows** variant (PowerShell scripts, D3D11/`ksvideosrc` backends). See the
-> [Windows samples folder](https://github.com/open-edge-platform/dlstreamer/tree/main/samples/windows).
+> [Windows samples folder](https://github.com/open-edge-platform/dlstreamer/tree/v2026.3.0/samples/windows).
 
 ## Next Step
 
