@@ -12,6 +12,10 @@ inputs:
     description: 'Base branch to compare against'
     required: false
     default: 'main'
+  extra-excluded-paths:
+    description: 'Newline-separated path globs to exclude in addition to the built-in docs/license excludes (e.g. samples/** to skip unit tests on samples-only changes)'
+    required: false
+    default: ''
 outputs:
   should_run:
     description: 'Whether the job should continue running'
@@ -102,8 +106,17 @@ runs:
       env:
         BASE_BRANCH: ${{ inputs.base_branch }}
         JOB_NAME: ${{ inputs.job_name }}
+        EXTRA_EXCLUDED_PATHS: ${{ inputs.extra-excluded-paths }}
       run: |
         echo "🔍 Checking for changes outside documentation and configuration files"
+
+        EXTRA_EXCLUDES=()
+        while IFS= read -r pattern; do
+          [ -n "$pattern" ] && EXTRA_EXCLUDES+=(":(exclude)$pattern")
+        done <<< "${EXTRA_EXCLUDED_PATHS}"
+        if [ "${#EXTRA_EXCLUDES[@]}" -gt 0 ]; then
+          echo "📎 Extra excluded paths for this job: ${EXTRA_EXCLUDED_PATHS}"
+        fi
 
         CHANGED_FILES_CODE=$(git diff --name-only origin/$BASE_BRANCH...HEAD -- \
           . \
@@ -113,7 +126,8 @@ runs:
           ':(exclude).github/ISSUE_TEMPLATE/' \
           ':(exclude).github/skills/' \
           ':(exclude).github/CODEOWNERS' \
-          ':(exclude)LICENSE')
+          ':(exclude)LICENSE' \
+          "${EXTRA_EXCLUDES[@]}")
 
         CHANGED_FILES_DOCS=$(git diff --name-only origin/$BASE_BRANCH...HEAD -- \
           'docs/')
