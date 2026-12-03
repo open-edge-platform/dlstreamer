@@ -62,6 +62,8 @@ jobs:
         with:
           job_name: "Build and Test on Windows"
           working_directory: "."
+          extra-excluded-paths: |
+            docker/**
 
       - name: Check if unit tests should run
         id: unit-test-skip-check

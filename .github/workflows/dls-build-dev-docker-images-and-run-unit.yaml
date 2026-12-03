@@ -52,6 +52,10 @@ jobs:
         with:
           job_name: "Build dev imgs and run Unit Tests"
           working_directory: "."
+          extra-excluded-paths: |
+            docker/fedora41/**
+            docker/ubuntu/ubuntu22.Dockerfile
+            docker/ubuntu/ubuntu-testing.Dockerfile
 
       - name: Check if unit tests should run
         id: unit-test-skip-check
