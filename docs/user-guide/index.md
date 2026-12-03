@@ -106,7 +106,7 @@ AIVID TECHVISION and others.
 > others.*
 
 ## Initial steps
-
+ 
 New to Deep Learning Streamer? Start here:
 
 - [Install Guide](./install/install_guide_index.md) — install DL Streamer on your system.
