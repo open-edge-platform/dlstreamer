@@ -37,6 +37,9 @@ outputs:
   run_docs_ci:
     description: 'Whether documentation CI should run'
     value: ${{ steps.check.outputs.run_docs_ci }}
+  ci_only_change:
+    description: 'True if every changed file is under .github/** (pure CI/workflow change). should_run stays based on the normal logic above - use this to additionally skip expensive test-execution steps (Docker tests, on-host tests, unit tests) while still letting the build itself validate the workflow edit.'
+    value: ${{ steps.check.outputs.ci_only_change }}
 runs:
   using: 'composite'
   steps:
@@ -80,6 +83,7 @@ runs:
         echo "run_docs_ci=true" >> "$GITHUB_OUTPUT"
         echo "skip_ci=false" >> "$GITHUB_OUTPUT"
         echo "skip_reason=workflow dispatch run" >> "$GITHUB_OUTPUT"
+        echo "ci_only_change=false" >> "$GITHUB_OUTPUT"
         echo "🔄 Running $JOB_NAME - manual dispatch"
 
     - name: Handle main branch push
@@ -95,6 +99,7 @@ runs:
         echo "run_docs_ci=true" >> "$GITHUB_OUTPUT"
         echo "skip_ci=false" >> "$GITHUB_OUTPUT"
         echo "skip_reason=push to $BASE_BRANCH" >> "$GITHUB_OUTPUT"
+        echo "ci_only_change=false" >> "$GITHUB_OUTPUT"
         echo "🔄 Running $JOB_NAME - push to $BASE_BRANCH"
 
     - name: Fetch base branch for comparison
@@ -151,6 +156,15 @@ runs:
         CHANGED_FILES_DOCS=$(git diff --name-only origin/$BASE_BRANCH...HEAD -- \
           'docs/')
 
+        ALL_CHANGED_FILES=$(git diff --name-only origin/$BASE_BRANCH...HEAD)
+        CHANGED_FILES_NON_CI=$(git diff --name-only origin/$BASE_BRANCH...HEAD -- . ':(exclude).github/**')
+        if [ -n "${ALL_CHANGED_FILES}" ] && [ -z "${CHANGED_FILES_NON_CI}" ]; then
+          echo "🔧 All changes are under .github/** - this is a CI/workflow-only change"
+          CI_ONLY_CHANGE=true
+        else
+          CI_ONLY_CHANGE=false
+        fi
+
         SKIP_CI=true
         JOB_NAME="$JOB_NAME"
 
@@ -177,6 +191,7 @@ runs:
 
         echo "skip_ci=${SKIP_CI}" >> "$GITHUB_OUTPUT"
         echo "run_docs_ci=${RUN_DOCS_CI}" >> "$GITHUB_OUTPUT"
+        echo "ci_only_change=${CI_ONLY_CHANGE}" >> "$GITHUB_OUTPUT"
 
         if [ "$SKIP_CI" = "true" ]; then
           echo "✅ Skipping $JOB_NAME - changes only in excluded files"
@@ -198,14 +213,17 @@ runs:
         DISPATCH_SKIP_CI: ${{ steps.dispatch-handler.outputs.skip_ci }}
         DISPATCH_SKIP_REASON: ${{ steps.dispatch-handler.outputs.skip_reason }}
         DISPATCH_RUN_DOCS_CI: ${{ steps.dispatch-handler.outputs.run_docs_ci }}
+        DISPATCH_CI_ONLY_CHANGE: ${{ steps.dispatch-handler.outputs.ci_only_change }}
         MAIN_PUSH_SHOULD_RUN: ${{ steps.main-push-handler.outputs.should_run }}
         MAIN_PUSH_SKIP_CI: ${{ steps.main-push-handler.outputs.skip_ci }}
         MAIN_PUSH_SKIP_REASON: ${{ steps.main-push-handler.outputs.skip_reason }}
         MAIN_PUSH_RUN_DOCS_CI: ${{ steps.main-push-handler.outputs.run_docs_ci }}
+        MAIN_PUSH_CI_ONLY_CHANGE: ${{ steps.main-push-handler.outputs.ci_only_change }}
         FILE_SHOULD_RUN: ${{ steps.file-check.outputs.should_run }}
         FILE_SKIP_CI: ${{ steps.file-check.outputs.skip_ci }}
         FILE_SKIP_REASON: ${{ steps.file-check.outputs.skip_reason }}
         FILE_RUN_DOCS_CI: ${{ steps.file-check.outputs.run_docs_ci }}
+        FILE_CI_ONLY_CHANGE: ${{ steps.file-check.outputs.ci_only_change }}
         MANUAL_OVERRIDE: ${{ inputs.manual-override }}
       run: |
         if [ "${IS_DISPATCH}" = "true" ]; then
@@ -213,16 +231,19 @@ runs:
           SKIP_CI="${DISPATCH_SKIP_CI}"
           SKIP_REASON="${DISPATCH_SKIP_REASON}"
           RUN_DOCS_CI="${DISPATCH_RUN_DOCS_CI}"
+          CI_ONLY_CHANGE="${DISPATCH_CI_ONLY_CHANGE}"
         elif [ "${IS_MAIN_PUSH}" = "true" ]; then
           SHOULD_RUN="${MAIN_PUSH_SHOULD_RUN}"
           SKIP_CI="${MAIN_PUSH_SKIP_CI}"
           SKIP_REASON="${MAIN_PUSH_SKIP_REASON}"
           RUN_DOCS_CI="${MAIN_PUSH_RUN_DOCS_CI}"
+          CI_ONLY_CHANGE="${MAIN_PUSH_CI_ONLY_CHANGE}"
         else
           SHOULD_RUN="${FILE_SHOULD_RUN}"
           SKIP_CI="${FILE_SKIP_CI}"
           SKIP_REASON="${FILE_SKIP_REASON}"
           RUN_DOCS_CI="${FILE_RUN_DOCS_CI}"
+          CI_ONLY_CHANGE="${FILE_CI_ONLY_CHANGE}"
         fi
 
         if [ "${MANUAL_OVERRIDE}" = "false" ]; then
@@ -236,6 +257,7 @@ runs:
         echo "skip_ci=${SKIP_CI}" >> "$GITHUB_OUTPUT"
         echo "skip_reason=${SKIP_REASON}" >> "$GITHUB_OUTPUT"
         echo "run_docs_ci=${RUN_DOCS_CI}" >> "$GITHUB_OUTPUT"
+        echo "ci_only_change=${CI_ONLY_CHANGE}" >> "$GITHUB_OUTPUT"
 
     - name: Mark job as passed when skipped
       if: steps.check.outputs.should_run == 'false' && steps.check.outputs.run_docs_ci == 'false'
