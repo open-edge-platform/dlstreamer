@@ -16,6 +16,10 @@ inputs:
     description: 'Newline-separated path globs to exclude in addition to the built-in docs/license excludes (e.g. samples/** to skip unit tests on samples-only changes)'
     required: false
     default: ''
+  relevant-paths:
+    description: 'Newline-separated path globs this job actually depends on (allowlist mode). When set, should_run is true only if a changed file matches one of these globs, and extra-excluded-paths/the built-in docs excludes are ignored. Use for jobs with a narrow, sparse dependency set (e.g. a single workflow file + the scripts it calls) where excluding everything else would be unmaintainable.'
+    required: false
+    default: ''
   manual-override:
     description: "Set to 'false' to force should_run=false regardless of detected changes or trigger type (e.g. to respect a caller's own disable flag). Leave empty or 'true' for normal behavior."
     required: false
@@ -111,27 +115,38 @@ runs:
         BASE_BRANCH: ${{ inputs.base_branch }}
         JOB_NAME: ${{ inputs.job_name }}
         EXTRA_EXCLUDED_PATHS: ${{ inputs.extra-excluded-paths }}
+        RELEVANT_PATHS: ${{ inputs.relevant-paths }}
       run: |
         echo "🔍 Checking for changes outside documentation and configuration files"
 
-        EXTRA_EXCLUDES=()
+        RELEVANT=()
         while IFS= read -r pattern; do
-          [ -n "$pattern" ] && EXTRA_EXCLUDES+=(":(exclude)$pattern")
-        done <<< "${EXTRA_EXCLUDED_PATHS}"
-        if [ "${#EXTRA_EXCLUDES[@]}" -gt 0 ]; then
-          echo "📎 Extra excluded paths for this job: ${EXTRA_EXCLUDED_PATHS}"
-        fi
+          [ -n "$pattern" ] && RELEVANT+=("$pattern")
+        done <<< "${RELEVANT_PATHS}"
 
-        CHANGED_FILES_CODE=$(git diff --name-only origin/$BASE_BRANCH...HEAD -- \
-          . \
-          ':(exclude)*.md' \
-          ':(exclude)**/*.md' \
-          ':(exclude)docs/' \
-          ':(exclude).github/ISSUE_TEMPLATE/' \
-          ':(exclude).github/skills/' \
-          ':(exclude).github/CODEOWNERS' \
-          ':(exclude)LICENSE' \
-          "${EXTRA_EXCLUDES[@]}")
+        if [ "${#RELEVANT[@]}" -gt 0 ]; then
+          echo "📎 Allowlist mode - relevant paths for this job: ${RELEVANT_PATHS}"
+          CHANGED_FILES_CODE=$(git diff --name-only origin/$BASE_BRANCH...HEAD -- "${RELEVANT[@]}")
+        else
+          EXTRA_EXCLUDES=()
+          while IFS= read -r pattern; do
+            [ -n "$pattern" ] && EXTRA_EXCLUDES+=(":(exclude)$pattern")
+          done <<< "${EXTRA_EXCLUDED_PATHS}"
+          if [ "${#EXTRA_EXCLUDES[@]}" -gt 0 ]; then
+            echo "📎 Extra excluded paths for this job: ${EXTRA_EXCLUDED_PATHS}"
+          fi
+
+          CHANGED_FILES_CODE=$(git diff --name-only origin/$BASE_BRANCH...HEAD -- \
+            . \
+            ':(exclude)*.md' \
+            ':(exclude)**/*.md' \
+            ':(exclude)docs/' \
+            ':(exclude).github/ISSUE_TEMPLATE/' \
+            ':(exclude).github/skills/' \
+            ':(exclude).github/CODEOWNERS' \
+            ':(exclude)LICENSE' \
+            "${EXTRA_EXCLUDES[@]}")
+        fi
 
         CHANGED_FILES_DOCS=$(git diff --name-only origin/$BASE_BRANCH...HEAD -- \
           'docs/')
