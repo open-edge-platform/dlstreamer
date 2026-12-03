@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+# ==============================================================================
+# Copyright (C) 2026 Intel Corporation
+#
+# SPDX-License-Identifier: MIT
+# ==============================================================================
 # Usage: compose.sh <summary.md> <current_body.md> <template.md> <diff_sha256>  (new PR body on stdout)
 set -euo pipefail
 

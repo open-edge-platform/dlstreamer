@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+# ==============================================================================
+# Copyright (C) 2026 Intel Corporation
+#
+# SPDX-License-Identifier: MIT
+# ==============================================================================
 # Usage: filter_diff.sh < full.diff  (shrinks a unified diff to limit the tokens sent to the LLM)
 set -euo pipefail
 
