@@ -62,6 +62,8 @@ jobs:
           extra-excluded-paths: |
             docker/fedora41/**
             docker/ubuntu/ubuntu22.Dockerfile
+            SPECS/**
+            tests/unit_tests/**
             scripts/build_dlstreamer_dlls.ps1
             scripts/remove_dls_env.ps1
             scripts/setup_dls_env.ps1
