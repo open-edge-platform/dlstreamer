@@ -62,6 +62,16 @@ jobs:
           extra-excluded-paths: |
             docker/fedora41/**
             docker/ubuntu/ubuntu22.Dockerfile
+            scripts/build_dlstreamer_dlls.ps1
+            scripts/remove_dls_env.ps1
+            scripts/setup_dls_env.ps1
+            scripts/setup_python_env.ps1
+            scripts/download_models/**
+            scripts/install_dependencies/**
+            scripts/install_metapublish_dependencies.sh
+            scripts/install_radar_dependencies.sh
+            scripts/install_realsense_dependencies.sh
+            scripts/optimizer/**
 
       - name: Set matrix configuration
         id: set-matrix
