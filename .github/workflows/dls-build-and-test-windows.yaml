@@ -48,7 +48,7 @@ jobs:
     outputs:
       should_run: ${{ steps.skip-check.outputs.should_run }}
       matrix: ${{ steps.set-matrix.outputs.matrix }}
-      run_unit_tests: ${{ steps.compute-run-unit-tests.outputs.value }}
+      run_unit_tests: ${{ steps.unit-test-skip-check.outputs.should_run }}
     steps:
       - name: Check out dlstreamer repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #7.0.1
@@ -71,18 +71,7 @@ jobs:
           working_directory: "."
           extra-excluded-paths: |
             samples/**
-
-      - name: Compute effective run-unit-tests flag
-        id: compute-run-unit-tests
-        env:
-          INPUT_RUN_UNIT_TESTS: ${{ inputs.run-unit-tests }}
-          DETECTED_SHOULD_RUN: ${{ steps.unit-test-skip-check.outputs.should_run }}
-        run: |
-          if [[ "${INPUT_RUN_UNIT_TESTS}" == "true" && "${DETECTED_SHOULD_RUN}" == "true" ]]; then
-            echo "value=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "value=false" >> "$GITHUB_OUTPUT"
-          fi
+          manual-override: ${{ inputs.run-unit-tests }}
 
       - name: Set matrix configuration
         id: set-matrix

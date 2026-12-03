@@ -16,6 +16,10 @@ inputs:
     description: 'Newline-separated path globs to exclude in addition to the built-in docs/license excludes (e.g. samples/** to skip unit tests on samples-only changes)'
     required: false
     default: ''
+  manual-override:
+    description: "Set to 'false' to force should_run=false regardless of detected changes or trigger type (e.g. to respect a caller's own disable flag). Leave empty or 'true' for normal behavior."
+    required: false
+    default: ''
 outputs:
   should_run:
     description: 'Whether the job should continue running'
@@ -187,23 +191,36 @@ runs:
         FILE_SKIP_CI: ${{ steps.file-check.outputs.skip_ci }}
         FILE_SKIP_REASON: ${{ steps.file-check.outputs.skip_reason }}
         FILE_RUN_DOCS_CI: ${{ steps.file-check.outputs.run_docs_ci }}
+        MANUAL_OVERRIDE: ${{ inputs.manual-override }}
       run: |
         if [ "${IS_DISPATCH}" = "true" ]; then
-          echo "should_run=${DISPATCH_SHOULD_RUN}" >> "$GITHUB_OUTPUT"
-          echo "skip_ci=${DISPATCH_SKIP_CI}" >> "$GITHUB_OUTPUT"
-          echo "skip_reason=${DISPATCH_SKIP_REASON}" >> "$GITHUB_OUTPUT"
-          echo "run_docs_ci=${DISPATCH_RUN_DOCS_CI}" >> "$GITHUB_OUTPUT"
+          SHOULD_RUN="${DISPATCH_SHOULD_RUN}"
+          SKIP_CI="${DISPATCH_SKIP_CI}"
+          SKIP_REASON="${DISPATCH_SKIP_REASON}"
+          RUN_DOCS_CI="${DISPATCH_RUN_DOCS_CI}"
         elif [ "${IS_MAIN_PUSH}" = "true" ]; then
-          echo "should_run=${MAIN_PUSH_SHOULD_RUN}" >> "$GITHUB_OUTPUT"
-          echo "skip_ci=${MAIN_PUSH_SKIP_CI}" >> "$GITHUB_OUTPUT"
-          echo "skip_reason=${MAIN_PUSH_SKIP_REASON}" >> "$GITHUB_OUTPUT"
-          echo "run_docs_ci=${MAIN_PUSH_RUN_DOCS_CI}" >> "$GITHUB_OUTPUT"
+          SHOULD_RUN="${MAIN_PUSH_SHOULD_RUN}"
+          SKIP_CI="${MAIN_PUSH_SKIP_CI}"
+          SKIP_REASON="${MAIN_PUSH_SKIP_REASON}"
+          RUN_DOCS_CI="${MAIN_PUSH_RUN_DOCS_CI}"
         else
-          echo "should_run=${FILE_SHOULD_RUN}" >> "$GITHUB_OUTPUT"
-          echo "skip_ci=${FILE_SKIP_CI}" >> "$GITHUB_OUTPUT"
-          echo "skip_reason=${FILE_SKIP_REASON}" >> "$GITHUB_OUTPUT"
-          echo "run_docs_ci=${FILE_RUN_DOCS_CI}" >> "$GITHUB_OUTPUT"
+          SHOULD_RUN="${FILE_SHOULD_RUN}"
+          SKIP_CI="${FILE_SKIP_CI}"
+          SKIP_REASON="${FILE_SKIP_REASON}"
+          RUN_DOCS_CI="${FILE_RUN_DOCS_CI}"
         fi
+
+        if [ "${MANUAL_OVERRIDE}" = "false" ]; then
+          echo "🛑 manual-override=false - forcing should_run=false regardless of trigger type or detected changes"
+          SHOULD_RUN="false"
+          SKIP_CI="true"
+          SKIP_REASON="disabled via manual-override input"
+        fi
+
+        echo "should_run=${SHOULD_RUN}" >> "$GITHUB_OUTPUT"
+        echo "skip_ci=${SKIP_CI}" >> "$GITHUB_OUTPUT"
+        echo "skip_reason=${SKIP_REASON}" >> "$GITHUB_OUTPUT"
+        echo "run_docs_ci=${RUN_DOCS_CI}" >> "$GITHUB_OUTPUT"
 
     - name: Mark job as passed when skipped
       if: steps.check.outputs.should_run == 'false' && steps.check.outputs.run_docs_ci == 'false'
