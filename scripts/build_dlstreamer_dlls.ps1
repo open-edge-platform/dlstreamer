@@ -53,12 +53,49 @@ function Update-Path {
 
 function Install-WinGet {
 	# Install or repair the WinGet CLI via the Microsoft.WinGet.Client module.
+	# Failures are not fatal: Repair-WinGetSource reports if WinGet is still unusable.
 	$progressPreference = 'silentlyContinue'
-	Install-PackageProvider -Name NuGet -Force | Out-Null
-	Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery | Out-Null
-	Write-Host "Using Repair-WinGetPackageManager cmdlet to bootstrap WinGet..."
-	Repair-WinGetPackageManager -AllUsers
+	try {
+		Install-PackageProvider -Name NuGet -Force | Out-Null
+		Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery | Out-Null
+		Write-Host "Using Repair-WinGetPackageManager cmdlet to bootstrap WinGet..."
+		Repair-WinGetPackageManager -AllUsers
+	}
+	catch {
+		Write-Host "Warning: failed to install/repair WinGet: $($_.Exception.Message)"
+	}
 	Update-Path
+}
+
+function Stop-StaleWinGetServer {
+	# App Installer processes of one user share a Desktop AppX container. If WinGet
+	# is left running in another session of the same user (e.g. the
+	# WindowsPackageManagerServer.exe COM server of an interactive/RDP session while
+	# this script runs from a service in session 0), launching winget.exe here fails
+	# with "Access is denied" (AppModel-Runtime event 212: "Cannot add process to
+	# Desktop AppX container"). Stopping those processes releases the container.
+	$sessionId = (Get-Process -Id $PID).SessionId
+	$user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+	$stale = Get-Process -Name WindowsPackageManagerServer, winget -IncludeUserName -ErrorAction SilentlyContinue |
+		Where-Object { $_.UserName -eq $user -and $_.SessionId -ne $sessionId }
+	foreach ($p in $stale) {
+		Write-Host "Stopping $($p.Name) (PID $($p.Id)) of $user in session $($p.SessionId), started $($p.StartTime)"
+		Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+	}
+	if ($stale) {
+		Start-Sleep -Seconds 3
+	}
+	return [bool]$stale
+}
+
+function Reset-WinGetSource {
+	try {
+		winget source reset --force 2>&1 | Out-Host
+		winget source update 2>&1 | Out-Host
+	}
+	catch {
+		Write-Host "WinGet failed to run: $($_.Exception.Message)"
+	}
 }
 
 function Test-WinGetSourceHealthy {
@@ -67,7 +104,13 @@ function Test-WinGetSourceHealthy {
 	if (-Not (Get-Command winget -ErrorAction SilentlyContinue)) {
 		return $false
 	}
-	$output = winget search --id Git.Git --source winget --accept-source-agreements --disable-interactivity 2>&1
+	try {
+		$output = winget search --id Git.Git --source winget --accept-source-agreements --disable-interactivity 2>&1
+	}
+	catch {
+		Write-Host "WinGet failed to run: $($_.Exception.Message)"
+		return $false
+	}
 	return (($output | Out-String) -notmatch '0x8a15000f|Failed when opening source')
 }
 
@@ -76,10 +119,13 @@ function Repair-WinGetSource {
 		return $true
 	}
 
-	Write-Host "WinGet source error detected - reinstalling WinGet..."
+	if ((Stop-StaleWinGetServer) -and (Test-WinGetSourceHealthy)) {
+		return $true
+	}
+
+	Write-Host "WinGet unusable or source error detected - reinstalling WinGet..."
 	Install-WinGet
-	winget source reset --force 2>&1 | Out-Host
-	winget source update 2>&1 | Out-Host
+	Reset-WinGetSource
 	if (Test-WinGetSourceHealthy) {
 		return $true
 	}
