@@ -150,11 +150,15 @@ void ImageInferenceAsync::SubmitInference(VaApiImage *va_api_image, IFrameBase::
         image.reset(new Image(mapped), deleter);
     } catch (...) {
         _va_image_pool->ReleaseBuffer(va_api_image);
-        throw;
+        std::throw_with_nested(std::runtime_error("VA-API pre-processing failed"));
     }
     // From here on the frame owns the pool image: the deleter returns it to the pool when the frame is done or failed.
     frame->SetImage(std::move(image));
-    _inference->SubmitImage(std::move(frame), input_preprocessors);
+    try {
+        _inference->SubmitImage(std::move(frame), input_preprocessors);
+    } catch (...) {
+        std::throw_with_nested(std::runtime_error("Inference submit failed"));
+    }
 }
 
 void ImageInferenceAsync::SubmitImage(IFrameBase::Ptr frame,
@@ -180,7 +184,7 @@ void ImageInferenceAsync::SubmitImage(IFrameBase::Ptr frame,
             SubmitInference(dst_image, std::move(f), input_preprocessors);
         } catch (const std::exception &e) {
             // No infer request will ever complete for this frame. Report it as failed so that the element pushes its
-            // buffer; otherwise the frame blocks the shared output queue forever and every later frame is retained.
+            // buffer; otherwise it stays pending forever and holds back every later frame of the element.
             GVA_ERROR("Submitting a frame for inference failed, the frame is passed on without results: %s",
                       Utils::createNestedErrorMsg(e).c_str());
             if (_error_handler && !_destroying)
