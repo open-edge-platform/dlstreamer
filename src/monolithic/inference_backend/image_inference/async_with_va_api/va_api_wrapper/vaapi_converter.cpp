@@ -61,9 +61,14 @@ VASurfaceID ConvertVASurfaceFromDifferentDriverContext(VaDpyWrapper src_display,
         ITT_TASK("vaSyncSurface");
         const VAStatus status = src_display.drvVtable().vaSyncSurface(src_display.drvCtx(), src_surface);
         if (status == VA_STATUS_ERROR_DECODING_ERROR)
-            throw DecodedFrameError("the decoder flagged surface " + std::to_string(src_surface) +
-                                    " as corrupted (vaSyncSurface sts=" + std::to_string(status) + " " +
-                                    status_to_string(status) + ")");
+            throw FrameSyncError("the decoder flagged surface " + std::to_string(src_surface) +
+                                     " as corrupted (vaSyncSurface sts=" + std::to_string(status) + " " +
+                                     status_to_string(status) + ")",
+                                 status);
+        if (status == VA_STATUS_ERROR_OPERATION_FAILED)
+            throw FrameSyncError("vaSyncSurface on the decoded surface " + std::to_string(src_surface) +
+                                     " failed (sts=" + std::to_string(status) + " " + status_to_string(status) + ")",
+                                 status);
         if (status != VA_STATUS_SUCCESS)
             throw std::runtime_error("vaSyncSurface failed, sts=" + std::to_string(status) + " " +
                                      status_to_string(status));

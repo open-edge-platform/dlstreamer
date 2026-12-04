@@ -25,11 +25,20 @@ class InputLayerDesc;
 class InputImageLayerDesc;
 class ImageTransformationParams;
 
-// The hardware decoder flagged the frame as corrupted (VA-API: VA_STATUS_ERROR_DECODING_ERROR from vaSyncSurface). The
-// status concerns that one frame only; the stream goes on normally, so the frame can be skipped instead of failing.
-class DecodedFrameError : public std::runtime_error {
+// Synchronising the decoded source frame failed in a way that concerns this one frame only (VA-API: vaSyncSurface on
+// the decoder's surface returned VA_STATUS_ERROR_DECODING_ERROR, or VA_STATUS_ERROR_OPERATION_FAILED while the device
+// recovers from another client's crash). The frame is already decoded and the stream goes on normally, so the caller
+// can skip it instead of failing. `status` is the VA status code, for the log.
+class FrameSyncError : public std::runtime_error {
   public:
-    using std::runtime_error::runtime_error;
+    FrameSyncError(const std::string &what, int status) : std::runtime_error(what), status_(status) {
+    }
+    int status() const {
+        return status_;
+    }
+
+  private:
+    int status_;
 };
 
 using InferenceConfig = std::map<std::string, std::map<std::string, std::string>>;
