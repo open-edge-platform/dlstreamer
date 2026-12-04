@@ -1,4 +1,11 @@
 #!/usr/bin/env python3
+
+/*******************************************************************************
+ * Copyright (C) 2026 Intel Corporation
+ *
+ * SPDX-License-Identifier: MIT
+ ******************************************************************************/
+
 """Read-only DL Streamer environment diagnostics; Python standard library only."""
 import argparse
 import json
