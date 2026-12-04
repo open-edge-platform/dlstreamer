@@ -1615,14 +1615,21 @@ void InferenceImpl::SetAffinityMask(const WinCorePinningMask &mask) {
 #endif
 
 /**
- * Pushes every completed frame, in per-element order. Called on the completion thread. A frame whose downstream
- * queue is (about to be) full is left for the element's streaming thread (DrainOutput) instead: a blocked push here
- * would pin an infer request of the shared pool to one slow stream and hold up every completion of the instance.
+ * Pushes every completed frame, in per-element order. Called on the completion thread. When the instance is shared,
+ * a frame whose downstream queue is (about to be) full is left for the element's streaming thread (DrainOutput)
+ * instead - a blocked push would pin an infer request of the shared pool to one slow stream - and
  * output_frames_mutex is released around each push so other elements' completions never wait on a push.
+ * With a single element nothing else can use that request, so the push simply blocks here with the lock held, as
+ * before the shared-instance rework: releasing the lock only lets the streaming thread race the completion thread
+ * for output_frames_mutex, which measured 5-7% lower throughput on GPU detection + GPU classification.
+ * That lock-held push is only safe because IsShared() already counts every started element of the instance id
+ * (see countElementsWithIdUnlocked): a second element attaching while this thread blocks on a prerolling queue
+ * would wait for output_frames_mutex in DrainOutput() and the pipeline could never leave PAUSED.
  */
 void InferenceImpl::PushOutput() {
     ITT_TASK(__FUNCTION__);
     std::unique_lock<std::mutex> guard(output_frames_mutex);
+    const bool shared = IsShared();
 
     // track output queues that are full
     std::map<std::string, bool> output_full;
@@ -1644,12 +1651,18 @@ void InferenceImpl::PushOutput() {
         // 'output_frames' queue can be shared across streams and it is subject to HOL blocking
         // do not send frame to a blocked output, but check if there frames ready to non-blocked outputs
         GstObject *src = &(*frame).filter->base_transform.element.object;
-        if (output_full[src->name] || CheckSrcPadBlocked(src)) {
+        if (shared && (output_full[src->name] || CheckSrcPadBlocked(src))) {
             output_full[src->name] = true;
             frame++; // output blocked, try next frame
             continue;
         }
         RecordClassificationHistory(*frame);
+        if (!shared) {
+            PushBufferToSrcPad(*frame);
+            frame = output_frames.erase(frame);
+            output_frames_cv.notify_all();
+            continue;
+        }
         frame = DeliverFrame(guard, frame);
     }
 }
