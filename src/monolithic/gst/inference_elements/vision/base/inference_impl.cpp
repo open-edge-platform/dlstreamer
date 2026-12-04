@@ -60,6 +60,9 @@ namespace {
 
 const int DEFAULT_GPU_DRM_ID = 128;          // -> /dev/dri/renderD128
 const int MAX_STREAMS_SHARING_VADISPLAY = 4; // Maximum number of streams sharing the same VADisplay context
+// A frame whose decoded surface cannot be synchronised is skipped; this many in a row (~2 s at 15 fps) means the device
+// is not recovering and the element fails instead.
+constexpr unsigned kMaxConsecutiveFrameSyncFailures = 30;
 
 inline std::shared_ptr<Allocator> CreateAllocator(const char *const allocator_name) {
     std::shared_ptr<Allocator> allocator;
@@ -1766,20 +1769,36 @@ GstFlowReturn InferenceImpl::SubmitImages(GvaBaseInference *gva_base_inference,
             try {
                 auto submitted = result;
                 model.inference->SubmitImage(std::move(submitted), input_preprocessors);
-            } catch (const InferenceBackend::DecodedFrameError &e) {
-                // Issue #1240: under multi-stream load the decoder flags a frame about once an hour; the frames that
-                // follow (into the same surface too) decode fine. Pass this frame on without inference results
-                // instead of stopping every stream of the process. On the bus so that it is visible without GST_DEBUG;
-                // rate-limited in case a stream delivers nothing but corrupted frames.
-                static std::atomic<unsigned> corrupted_frames{0};
-                const unsigned count = ++corrupted_frames;
-                if (count <= 10 || count % 1000 == 0) {
-                    GST_ELEMENT_WARNING(gva_base_inference, STREAM, DECODE,
-                                        ("Skipping inference on a frame the decoder flagged as corrupted"),
-                                        ("occurrence %u: %s", count, e.what()));
+                gva_base_inference->priv->consecutive_frame_sync_failures = 0;
+            } catch (const InferenceBackend::FrameSyncError &e) {
+                // Issue #1240: under multi-stream load the decoder flags a frame about once an hour (sts=23), and right
+                // after another GPU client died the sync can fail for a second or two (sts=1); the frames that follow
+                // (into the same surface too) are fine. Pass this frame on without inference results instead of
+                // stopping every stream of the process. A device that does not recover keeps failing on every frame:
+                // fail the element then, so that a wedged device is still reported quickly.
+                const unsigned in_a_row = ++gva_base_inference->priv->consecutive_frame_sync_failures;
+                if (in_a_row >= kMaxConsecutiveFrameSyncFailures) {
+                    throw std::runtime_error(std::to_string(in_a_row) +
+                                             " consecutive frames could not be synchronised, the device is not "
+                                             "recovering (last failure: " +
+                                             e.what() + ")");
                 }
-                GVA_WARNING("Skipping inference on a frame the decoder flagged as corrupted (occurrence %u): %s", count,
-                            e.what());
+                // On the bus so that it is visible without GST_DEBUG; rate-limited in case a stream delivers nothing
+                // but such frames.
+                static std::atomic<unsigned> skipped_frames{0};
+                const unsigned count = ++skipped_frames;
+                if (count <= 10 || count % 1000 == 0) {
+                    GST_ELEMENT_WARNING(
+                        gva_base_inference, STREAM, DECODE,
+                        ("Skipping inference on a frame whose decoded surface could not be synchronised "
+                         "(VA status %d)",
+                         e.status()),
+                        ("occurrence %u, %u in a row on this element: %s", count, in_a_row, e.what()));
+                }
+                GVA_WARNING(
+                    "Skipping inference on a frame whose decoded surface could not be synchronised (VA status %d, "
+                    "occurrence %u, %u in a row on this element): %s",
+                    e.status(), count, in_a_row, e.what());
                 PushFramesIfInferenceFailed({result});
             }
         }
