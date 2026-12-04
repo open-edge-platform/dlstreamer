@@ -172,7 +172,7 @@ void ImageInferenceAsync::SubmitImage(IFrameBase::Ptr frame,
             *frame->GetImage(), *dst_image,
             getImagePreProcInfo(input_preprocessors), // contain operations order for Custom Image PreProcessing
             frame->GetImageTransformationParams());
-    } catch (const DecodedFrameError &) {
+    } catch (const FrameSyncError &) {
         _va_image_pool->ReleaseBuffer(dst_image);
         throw; // kept as is: the element skips the frame instead of failing
     } catch (std::exception &) {
