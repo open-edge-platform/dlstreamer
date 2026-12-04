@@ -38,6 +38,8 @@ jobs:
     outputs:
       should_run: ${{ steps.skip-check.outputs.should_run }}
       matrix: ${{ steps.set-matrix.outputs.matrix }}
+      ci_only_change: ${{ steps.skip-check.outputs.ci_only_change }}
+      run_unit_tests: ${{ steps.compute-run-unit-tests.outputs.value }}
     steps:
       - name: Check out dlstreamer repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #7.0.1
@@ -51,6 +53,32 @@ jobs:
         with:
           job_name: "Build dev imgs and run Unit Tests"
           working_directory: "."
+          extra-excluded-paths: |
+            docker/fedora41/**
+            docker/ubuntu/ubuntu22.Dockerfile
+            docker/ubuntu/ubuntu-testing.Dockerfile
+
+      - name: Check if unit tests should run
+        id: unit-test-skip-check
+        uses: ./.github/actions/common/check-skip-ci
+        with:
+          job_name: "Unit tests"
+          working_directory: "."
+          extra-excluded-paths: |
+            samples/**
+          manual-override: ${{ inputs.run-unit-tests }}
+
+      - name: Compute effective run-unit-tests flag
+        id: compute-run-unit-tests
+        env:
+          DETECTED_SHOULD_RUN: ${{ steps.unit-test-skip-check.outputs.should_run }}
+          CI_ONLY_CHANGE: ${{ steps.skip-check.outputs.ci_only_change }}
+        run: |
+          if [[ "${DETECTED_SHOULD_RUN}" == "true" && "${CI_ONLY_CHANGE}" != "true" ]]; then
+            echo "value=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Set matrix configuration
         id: set-matrix
@@ -171,13 +199,13 @@ jobs:
 
       # ====================================================== UNIT TESTS ============================================================
       - name: Skip unit tests notice
-        if: needs.setup.outputs.should_run == 'true' && inputs.run-unit-tests != 'true'
+        if: needs.setup.outputs.should_run == 'true' && needs.setup.outputs.run_unit_tests != 'true'
         run: |
           echo "## ⏭️ Unit tests skipped" >> $GITHUB_STEP_SUMMARY
           echo "**Reason:** PR changes only touch the samples/ folder" >> $GITHUB_STEP_SUMMARY
 
       - name: Check models
-        if: needs.setup.outputs.should_run == 'true' && inputs.run-unit-tests == 'true'
+        if: needs.setup.outputs.should_run == 'true' && needs.setup.outputs.run_unit_tests == 'true'
         run: |
           echo "## Basic checks" >> $GITHUB_STEP_SUMMARY
           if [ -d "${{ env.MODELS_PATH }}" ] && [ "$(ls -A "${{ env.MODELS_PATH }}")" ]; then
@@ -190,7 +218,7 @@ jobs:
           fi
 
       - name: Check videos
-        if: needs.setup.outputs.should_run == 'true' && inputs.run-unit-tests == 'true'
+        if: needs.setup.outputs.should_run == 'true' && needs.setup.outputs.run_unit_tests == 'true'
         run: |
           if [ -d "${{ env.VIDEO_INPUTS_PATH }}" ] && [ "$(ls -A "${{ env.VIDEO_INPUTS_PATH }}")" ]; then
             echo "Tests input videos: found ✅" >> $GITHUB_STEP_SUMMARY
@@ -200,7 +228,7 @@ jobs:
           fi
 
       - name: Create test results folder
-        if: needs.setup.outputs.should_run == 'true' && inputs.run-unit-tests == 'true'
+        if: needs.setup.outputs.should_run == 'true' && needs.setup.outputs.run_unit_tests == 'true'
         env:
           RESULTS_DIR: test-results
         run: |
@@ -208,7 +236,7 @@ jobs:
           chmod -R 777 ${RESULTS_DIR}
 
       - name: Run tests
-        if: needs.setup.outputs.should_run == 'true' && inputs.run-unit-tests == 'true'
+        if: needs.setup.outputs.should_run == 'true' && needs.setup.outputs.run_unit_tests == 'true'
         id: run-tests
         env:
           dev_debug_img: ghcr.io/${{ github.repository }}/dev-debug-img-${{ matrix.ubuntu_version }}:${{ github.sha }}
@@ -234,7 +262,7 @@ jobs:
 
       #this script creates output file called unit_test_summary.txt
       - name: Run python script to get Unit Test results
-        if: needs.setup.outputs.should_run == 'true' && inputs.run-unit-tests == 'true'
+        if: needs.setup.outputs.should_run == 'true' && needs.setup.outputs.run_unit_tests == 'true'
         env:
           dev_debug_img: ghcr.io/${{ github.repository }}/dev-debug-img-${{ matrix.ubuntu_version }}:${{ github.sha }}
           MAPPED_RESULTS_DIR: /home/dlstreamer/test-results
@@ -291,7 +319,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check and display unit test results
-        if: always() && needs.setup.outputs.should_run == 'true' && inputs.run-unit-tests == 'true'
+        if: always() && needs.setup.outputs.should_run == 'true' && needs.setup.outputs.run_unit_tests == 'true'
         env:
           RESULTS_DIR: test-results
           RUNNER_PRINT_LABEL: ${{ matrix.runner_print_label }}
@@ -313,7 +341,7 @@ jobs:
           fi
 
       - name: Upload test results
-        if: always() && needs.setup.outputs.should_run == 'true' && inputs.run-unit-tests == 'true'
+        if: always() && needs.setup.outputs.should_run == 'true' && needs.setup.outputs.run_unit_tests == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #7.0.1
         env:
           RESULTS_DIR: test-results

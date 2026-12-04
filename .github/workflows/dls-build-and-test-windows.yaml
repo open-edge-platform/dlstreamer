@@ -48,6 +48,8 @@ jobs:
     outputs:
       should_run: ${{ steps.skip-check.outputs.should_run }}
       matrix: ${{ steps.set-matrix.outputs.matrix }}
+      ci_only_change: ${{ steps.skip-check.outputs.ci_only_change }}
+      run_unit_tests: ${{ steps.compute-run-unit-tests.outputs.value }}
     steps:
       - name: Check out dlstreamer repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #7.0.1
@@ -61,6 +63,30 @@ jobs:
         with:
           job_name: "Build and Test on Windows"
           working_directory: "."
+          extra-excluded-paths: |
+            docker/**
+
+      - name: Check if unit tests should run
+        id: unit-test-skip-check
+        uses: ./.github/actions/common/check-skip-ci
+        with:
+          job_name: "Unit tests"
+          working_directory: "."
+          extra-excluded-paths: |
+            samples/**
+          manual-override: ${{ inputs.run-unit-tests }}
+
+      - name: Compute effective run-unit-tests flag
+        id: compute-run-unit-tests
+        env:
+          DETECTED_SHOULD_RUN: ${{ steps.unit-test-skip-check.outputs.should_run }}
+          CI_ONLY_CHANGE: ${{ steps.skip-check.outputs.ci_only_change }}
+        run: |
+          if [[ "${DETECTED_SHOULD_RUN}" == "true" && "${CI_ONLY_CHANGE}" != "true" ]]; then
+            echo "value=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Set matrix configuration
         id: set-matrix
@@ -157,7 +183,7 @@ jobs:
         if: needs.setup.outputs.should_run == 'true'
         shell: powershell
         env:
-          RUN_UNIT_TESTS: ${{ inputs.run-unit-tests }}
+          RUN_UNIT_TESTS: ${{ needs.setup.outputs.run_unit_tests }}
         run: |
           cd ${{ env.DLS_REPO_TARGET_DIRECTORY }}
           $buildArgs = @{ buildInstaller = $true; installerSkipCompression = $true }
@@ -374,14 +400,14 @@ jobs:
 
       # ====================================================== UNIT TESTS ============================================================
       - name: Skip unit tests notice
-        if: needs.setup.outputs.should_run == 'true' && inputs.run-unit-tests != 'true'
+        if: needs.setup.outputs.should_run == 'true' && needs.setup.outputs.run_unit_tests != 'true'
         shell: powershell
         run: |
           $utf8NoBom = New-Object System.Text.UTF8Encoding $false
           [System.IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, "## Unit tests skipped`n", $utf8NoBom)
 
       - name: Check unit test models and videos
-        if: needs.setup.outputs.should_run == 'true' && inputs.run-unit-tests == 'true'
+        if: needs.setup.outputs.should_run == 'true' && needs.setup.outputs.run_unit_tests == 'true'
         shell: powershell
         run: |
           # Models requested by the unit tests that run here.
@@ -416,7 +442,7 @@ jobs:
           Write-Host "Missing unit test resources: $missing (affected tests will fail)"
 
       - name: Install Python unit test dependencies
-        if: needs.setup.outputs.should_run == 'true' && inputs.run-unit-tests == 'true'
+        if: needs.setup.outputs.should_run == 'true' && needs.setup.outputs.run_unit_tests == 'true'
         shell: powershell
         run: |
           # A separate venv, so the functional tests' packages are not affected
@@ -429,7 +455,7 @@ jobs:
           "UNIT_TESTS_VENV=$venvDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: "${{ env.ERUN }} Run unit tests"
-        if: needs.setup.outputs.should_run == 'true' && inputs.run-unit-tests == 'true'
+        if: needs.setup.outputs.should_run == 'true' && needs.setup.outputs.run_unit_tests == 'true'
         id: run-unit-tests
         # pytest runs the Python tests in-process, so a crash ends the step. The results check step
         # reports the missing results, and the functional tests still run.

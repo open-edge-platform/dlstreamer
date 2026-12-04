@@ -28,6 +28,10 @@ jobs:
         with:
           job_name: "Test models downloading"
           working_directory: "."
+          relevant-paths: |
+            scripts/download_models/**
+            .github/workflows/dls-download-models-test.yaml
+            .github/actions/common/check-skip-ci/**
 
   test-readme-hf-examples:
     name: README examples - Hugging Face script
