@@ -1,3 +1,9 @@
+/*******************************************************************************
+ * Copyright (C) 2026 Intel Corporation
+ *
+ * SPDX-License-Identifier: MIT
+ ******************************************************************************/
+
 """Standard-library unit tests for the read-only diagnostics CLI."""
 import importlib.util
 import io
