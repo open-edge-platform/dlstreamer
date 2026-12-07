@@ -13,11 +13,7 @@ The sample builds a GStreamer pipeline using:
 
 ## Models
 
-Supports two Ultralytics segmentation variants:
-- **yolo26s-seg** - default
-- **yolo11s-seg**
-
-> **NOTE**: Run `download_ultralytics_models.py` before using this sample.
+`instance_segmentation.ps1` only accepts the Ultralytics segmentation models `yolo26s-seg` and `yolo11s-seg` (selected with `-Model`), loaded from `%MODELS_PATH%\public\<model>\FP16\<model>.xml` (no model-proc file needed). Prepare them with `download_ultralytics_models.py` (see [Model Conversion Scripts](../../../../../scripts/download_models/README.md)). The models used to validate this sample are listed in [Validation](#validation).
 
 ## Environment Variables
 
@@ -28,6 +24,8 @@ $set MODELS_PATH = "C:\models"
 Models should be located at:
 - `%MODELS_PATH%\public\yolo26s-seg\FP16\yolo26s-seg.xml`
 - `%MODELS_PATH%\public\yolo11s-seg\FP16\yolo11s-seg.xml`
+
+Use any video supported by the installed GStreamer plugins; the street-video paths below are examples. A clip with objects from the model's label set is useful for checking the output.
 
 ## Running
 
@@ -40,7 +38,7 @@ Parameters:
   - Supported: `yolo26s-seg`, `yolo11s-seg`
 - **-Device** - Inference device (default: `CPU`)
   - Supported: `CPU`, `GPU`, `NPU`
-- **-InputSource** - Input source (default: `https://videos.pexels.com/video-files/1192116/1192116-sd_640_360_30fps.mp4`)
+- **-InputSource** - Required input video file path or URL
   - Local file path (e.g., `C:\videos\street.mp4`)
   - URL (e.g., `https://...`)
 - **-OutputType** - Output type (default: `file`)
@@ -58,9 +56,9 @@ Parameters:
 
 ## Examples
 
-### Use default settings (YOLO26s-seg, CPU, Pexels video, save to file)
+### Run with a local video (YOLO26s-seg, CPU, save to file)
 ```PowerShell
-.\instance_segmentation.ps1
+.\instance_segmentation.ps1 -InputSource "C:\videos\street.mp4"
 ```
 
 ### YOLO11s-seg on GPU with display
@@ -175,6 +173,13 @@ graph LR
 2. **GPU device** provides best performance
 3. **Lower input resolution** reduces processing time
 4. **Preprocessing backend**: `d3d12-surface-sharing` for GPU, `d3d12` for NPU, `opencv` for CPU
+
+## Validation
+
+This sample was validated with:
+
+- Model: `yolo26s-seg` (FP16)
+- Video: [`1192116-sd_640_360_30fps.mp4`](https://videos.pexels.com/video-files/1192116/1192116-sd_640_360_30fps.mp4)
 
 ## See also
 * [Windows Samples overview](../../../../README.md)

@@ -17,9 +17,10 @@ carries a `GstAnalyticsBatchMeta` whose `streams[].index` identifies the origina
 Key design points:
 
 - **PTS-anchor batch assembly** — for each batch the element picks the earliest PTS across all
-  non-EOS pads as the *anchor*, then waits up to `max-wait-time` for the other pads to deliver
-  buffers whose PTS lies within `pts-tolerance` of that anchor. Pads that miss the window do
-  not block the batch indefinitely; they simply do not contribute to that cycle.
+  non-EOS pads as the *anchor*. A buffer joins the batch when its PTS lies within
+  `pts-tolerance` of that anchor. The element waits up to `max-wait-time` only for pads that
+  have nothing queued yet; a pad whose next buffer is further from the anchor does not
+  contribute to that cycle and does not hold it up.
 - **Back-pressure on upstream** — each pad has its own bounded queue (`max-queue-size`).
   When a queue is full, the upstream chain function blocks until the output loop drains it.
   This prevents unbounded memory growth without dropping frames.
@@ -50,9 +51,14 @@ Key design points:
      `batch_anchor_pts`. Discarding first keeps the anchor monotonic: a buffer older than the
      last batch has missed it, and taking it as the next anchor would move batch time (and, in
      `container` mode, the output buffer's PTS) backwards.
-   - **Phase 2 (wait for contributors)** — wait up to `max-wait-time` for every *active*
-     non-EOS pad to have a head buffer with `|pts - anchor| ≤ pts-tolerance`. Exit early once
-     they all contribute. See [Slow and Failed Sources](#slow-and-failed-sources).
+   - **Phase 2 (wait for contributors)** — wait up to `max-wait-time` until every *active*
+     non-EOS pad has a buffer queued. Only an empty queue is waited for. Phase 3 collects
+     queue heads only, and waiting only adds buffers behind them. So a pad whose head is
+     further than `pts-tolerance` from the anchor cannot join this batch, and the batch does
+     not wait for it. A buffer that arrives during the wait from more than `pts-tolerance`
+     before the anchor, and not behind the last batch, becomes the anchor instead. That
+     way it is batched rather than discarded as stale in the next round. See
+     [Slow and Failed Sources](#slow-and-failed-sources).
    - **Phase 3 (collect & push)** — pop one matching buffer per pad, attach
      `GstAnalyticsBatchMeta`, push downstream in pad-index order.
 4. EOS on a sink pad is honored only once that pad's queue is drained: buffers already enqueued
@@ -75,7 +81,7 @@ judged on delivery, not on whether what was delivered could be used.
 
 | State | Entered when | Effect |
 |-------|--------------|--------|
-| `active` | buffers are arriving and being batched | batches wait for this pad |
+| `active` | buffers are arriving and being batched | batches wait for this pad while its queue is empty |
 | `stalled` | nothing has arrived for five batches | batches no longer wait for it |
 | `late` | its queue head has been discarded as stale for three batches running | batches no longer wait for it |
 
@@ -213,6 +219,11 @@ Each output buffer carries a `GstAnalyticsBatchMeta`. The way it is populated de
 > `batch_size - 1` zeroed entries on every buffer. How many sources were in the batch is a
 > different fact and is not carried here.
 
+`gvametaconvert` converts a passthrough buffer like any other video frame, so the JSON is the
+same as without the mux, plus a `stream_index` field holding `streams[0].index`. That field tells
+the sources apart when the messages are published before `gvastreamdemux`. A container buffer
+is converted to one message with a `streams` array, one entry per packed source.
+
 **CONTAINER (heterogeneous):** one container buffer per batch, `n_streams` entries.
 
 | Field                       | Type     | Description |
@@ -330,7 +341,13 @@ gst-launch-1.0 -e \
 ## Tuning Notes
 
 - `pts-tolerance` should comfortably accommodate the largest expected inter-source PTS drift
-  *after* normalization. For 30 fps sources a value of 16–33 ms is a reasonable starting point.
+  *after* normalization. Frames further apart than the tolerance go out in separate batches.
+  That costs no throughput, but the batches are smaller. Free-running live cameras have
+  arbitrary frame phases. With N of them at frame interval T, the frames of one instant can
+  spread over up to T × (1 − 1/N), so half a frame is enough only for two cameras. A
+  tolerance close to T keeps the batches complete, for example 0.9 × T: 30 ms at 30 fps or
+  36 ms at 25 fps. Keep it below T, so that a frame is never paired with the neighbouring
+  frame of another source.
 - `max-wait-time` bounds the worst-case batch latency when one pad stops delivering. Set it
   somewhat above one frame interval (e.g. 40–50 ms for 30 fps) so transient stalls do not
   immediately break the batch.

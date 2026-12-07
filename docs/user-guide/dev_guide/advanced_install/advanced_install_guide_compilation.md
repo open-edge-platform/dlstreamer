@@ -1,6 +1,7 @@
 # Advanced Installation - Compilation From Source
 
-> **NOTE:** Installation of Deep Learning Streamer Pipeline Framework
+> [!NOTE]
+> Installation of Deep Learning Streamer Pipeline Framework
 > [from pre-built Debian packages using one-click script](../../install/install_guide_ubuntu.md)
 > is the easiest approach.
 
@@ -8,13 +9,6 @@ The instructions below are intended for building Deep Learning Streamer Pipeline
 from the source code provided in
 
 [Open Edge Platform repository](https://github.com/open-edge-platform/edge-ai-libraries).
-
-> **NOTE:** The `main` branch currently targets a **nightly (pre-release) build
-> of OpenVINO™ GenAI**, not an official stable release. The exact nightly
-> version/date used below may become outdated over time; check the
-> `OPENVINO_GENAI_VERSION` build argument in
-> [docker/ubuntu/ubuntu24.Dockerfile](https://github.com/open-edge-platform/dlstreamer/blob/main/docker/ubuntu/ubuntu24.Dockerfile)
-> for the version currently used in CI, and substitute it below if it differs.
 
 ## Step 1: Install prerequisites (only for Ubuntu)
 
@@ -24,8 +18,26 @@ Follow the instructions in
 ## Step 2: Install build dependencies
 
 <!--hide_directive::::{tab-set}
+:::{tab-item}hide_directive--> Ubuntu 26
+<!--hide_directive:sync: ub26 hide_directive-->
+
+  ```bash
+  sudo apt-get update && \
+  sudo apt-get install -y wget vainfo xz-utils python3-pip python3-gi gcc-multilib libglib2.0-dev \
+      flex bison autoconf automake libtool libogg-dev make g++ libva-dev yasm libglx-dev libdrm-dev \
+      python-gi-dev python3-dev unzip libgflags-dev libcurl4-openssl-dev \
+      gobject-introspection libgirepository1.0-dev libx265-dev libx264-dev libde265-dev libgudev-1.0-dev libusb-1.0 nasm python3-venv \
+      libcairo2-dev libxt-dev libgirepository1.0-dev libgles2-mesa-dev wayland-protocols \
+      libssh2-1-dev cmake git valgrind numactl libvpx-dev libopus-dev libsrtp2-dev libxv-dev \
+      linux-libc-dev libpmix2t64 libhwloc15 libhwloc-plugins libxcb1-dev libx11-xcb-dev \
+      ffmpeg libpaho-mqtt-dev libopencv-dev libpostproc-dev libavfilter-dev libavdevice-dev \
+      libswscale-dev libswresample-dev libavutil-dev libavformat-dev libavcodec-dev libtbb12 libxml2-dev libsoup-3.0-0 \
+      ocl-icd-opencl-dev
+  ```
+
+<!--hide_directive:::
 :::{tab-item}hide_directive--> Ubuntu 24
-<!--hide_directive:sync: tab1hide_directive-->
+<!--hide_directive:sync: ub24 hide_directive-->
 
   ```bash
   sudo apt-get update && \
@@ -43,7 +55,7 @@ Follow the instructions in
 
 <!--hide_directive:::
 :::{tab-item}hide_directive--> Ubuntu 22
-<!--hide_directive:sync: tab2hide_directive-->
+<!--hide_directive:sync: ub22 hide_directive-->
 
   ```bash
   sudo apt-get update && \
@@ -61,7 +73,7 @@ Follow the instructions in
 
 <!--hide_directive:::
 :::{tab-item}hide_directive--> Fedora 41
-<!--hide_directive:sync: tab3hide_directive-->
+<!--hide_directive:sync: fedora hide_directive-->
 
   ```bash
   sudo dnf install -y \
@@ -78,7 +90,7 @@ Follow the instructions in
 
 <!--hide_directive:::
 :::{tab-item}hide_directive--> EMT 3.x
-<!--hide_directive:sync: tab3hide_directive-->
+<!--hide_directive:sync: emt hide_directive-->
 
   ```bash
   sudo dnf install -y uuid libuuid-devel openssl-devel gcc gcc-c++ make curl ca-certificates librdkafka-devel libva-devel alsa-lib-devel unzip glibc libstdc++ libgcc cmake sudo pkgconf pkgconf-pkg-config ocl-icd-devel libva-intel-media-driver python3-devel libXaw-devel ncurses-devel libva2 intel-compute-runtime intel-opencl intel-level-zero-gpu intel-ocloc-devel nasm
@@ -94,10 +106,12 @@ For crating wirtual enviroment `uv` tool is recomended, and needs to be instaled
    ```bash
   curl -LsSf https://astral.sh/uv/install.sh | sh
   ```
+
 Create a Python virtual environment and install required Python
 packages:
 
-> **NOTE:** Ubuntu 22.04's default Python (3.10) is not supported by the
+> [!NOTE]
+> Ubuntu 22.04's default Python (3.10) is not supported by the
 > OpenVINO™ GenAI Python bindings, so install Python 3.11 with `uv` and use it
 > for the virtual environment below. Ubuntu 24.04 and Ubuntu 26.04
 > can use their default system Python versions. Build native extensions such
@@ -108,7 +122,7 @@ packages:
 
 <!--hide_directive::::{tab-set}
 :::{tab-item}hide_directive--> Ubuntu 24, Ubuntu 26, Fedora 41, EMT
-<!--hide_directive:sync: tab1hide_directive-->
+<!--hide_directive:sync: non-ub22 hide_directive-->
 
   ```bash
   UV_PYTHON_PREFERENCE=only-system uv venv --python python3 ~/python3venv
@@ -119,7 +133,7 @@ packages:
 
 <!--hide_directive:::
 :::{tab-item}hide_directive--> Ubuntu 22
-<!--hide_directive:sync: tab2hide_directive-->
+<!--hide_directive:sync: ub22 hide_directive-->
 
   ```bash
   uv python install 3.11
@@ -151,45 +165,45 @@ packages:
 On Ubuntu and EMT, the OpenVINO™ GenAI archive bundles the full OpenVINO™ C++
 runtime alongside the GenAI libraries, so this step alone is enough to build
 DL Streamer - no separate "plain" OpenVINO™ Toolkit install is needed on those
-platforms. Fedora 41 instead installs the official OpenVINO™ Toolkit 2026.3.1
+platforms. Fedora 41 instead installs the official OpenVINO™ Toolkit 2026.5.0
 package from Intel's YUM repository, as in the Fedora 41 Dockerfile. The
 separate OpenVINO™ GenAI archive is required if you want to use the
 [gvagenai element](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/dlstreamer/elements/gvagenai.html),
 which needs the [OpenVINO GenAI archive](https://docs.openvino.ai/2026/get-started/install-openvino/install-openvino-genai.html) package.
 
 <!--hide_directive::::{tab-set}
-:::{tab-item}hide_directive--> Ubuntu 24
-<!--hide_directive:sync: tab1hide_directive-->
+:::{tab-item}hide_directive--> Ubuntu 26
+<!--hide_directive:sync: ub26 hide_directive-->
 
   ```bash
-  wget -O- https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/nightly/2026.5.0.0.dev20261030/openvino_genai_ubuntu24_2026.5.0.0.dev20261030_x86_64.tar.gz | tar -xz &&
-  sudo mv openvino_genai_ubuntu24_2026.5.0.0.dev20261030_x86_64 /opt/intel/openvino_genai
+  wget -O- https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/2026.5/linux/openvino_genai_ubuntu26_2026.5.0.0_x86_64.tar.gz | tar -xz &&
+  sudo mv openvino_genai_ubuntu26_2026.5.0.0_x86_64 /opt/intel/openvino_genai
+  source /opt/intel/openvino_genai/setupvars.sh
+  ```
+
+<!--hide_directive:::
+:::{tab-item}hide_directive--> Ubuntu 24
+<!--hide_directive:sync: ub24 hide_directive-->
+
+  ```bash
+  wget -O- https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/2026.5/linux/openvino_genai_ubuntu24_2026.5.0.0_x86_64.tar.gz | tar -xz &&
+  sudo mv openvino_genai_ubuntu24_2026.5.0.0_x86_64 /opt/intel/openvino_genai
   source /opt/intel/openvino_genai/setupvars.sh
   ```
 
 <!--hide_directive:::
 :::{tab-item}hide_directive--> Ubuntu 22
-<!--hide_directive:sync: tab2hide_directive-->
+<!--hide_directive:sync: ub22 hide_directive-->
 
   ```bash
-  wget -O- https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/nightly/2026.5.0.0.dev20261030/openvino_genai_ubuntu22_2026.5.0.0.dev20261030_x86_64.tar.gz | tar -xz &&
-  sudo mv openvino_genai_ubuntu22_2026.5.0.0.dev20261030_x86_64 /opt/intel/openvino_genai
-  source /opt/intel/openvino_genai/setupvars.sh
-  ```
-
-<!--hide_directive:::
-:::{tab-item}hide_directive--> Ubuntu 26
-<!--hide_directive:sync: tab5hide_directive-->
-
-  ```bash
-  wget -O- https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/nightly/2026.5.0.0.dev20261030/openvino_genai_ubuntu26_2026.5.0.0.dev20261030_x86_64.tar.gz | tar -xz &&
-  sudo mv openvino_genai_ubuntu26_2026.5.0.0.dev20261030_x86_64 /opt/intel/openvino_genai
+  wget -O- https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/2026.5/linux/openvino_genai_ubuntu22_2026.5.0.0_x86_64.tar.gz | tar -xz &&
+  sudo mv openvino_genai_ubuntu22_2026.5.0.0_x86_64 /opt/intel/openvino_genai
   source /opt/intel/openvino_genai/setupvars.sh
   ```
 
 <!--hide_directive:::
 :::{tab-item}hide_directive--> Fedora 41
-<!--hide_directive:sync: tab3hide_directive-->
+<!--hide_directive:sync: fedora hide_directive-->
 
   ```bash
 sudo tee /etc/yum.repos.d/openvino.repo >/dev/null <<'EOF'
@@ -201,24 +215,26 @@ gpgcheck=1
 repo_gpgcheck=1
 gpgkey=https://yum.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB
 EOF
-sudo dnf install -y openvino-2026.3.1
+sudo dnf install -y openvino-2026.5.0
 ```
 
-> **NOTE:** No Fedora-specific nightly OpenVINO™ GenAI archive is published.
-> These instructions install the official OpenVINO™ Toolkit 2026.3.1 package
+> [!NOTE]
+> No Fedora-specific OpenVINO™ GenAI archive is published.
+> These instructions install the official OpenVINO™ Toolkit 2026.5.0 package
 > from Intel's YUM repository, matching the Fedora 41 Dockerfile.
 
 <!--hide_directive:::
 :::{tab-item}hide_directive--> EMT
-<!--hide_directive:sync: tab4hide_directive-->
+<!--hide_directive:sync: emt hide_directive-->
 
   ```bash
-  wget -O- https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/nightly/2026.5.0.0.dev20261030/openvino_genai_ubuntu24_2026.5.0.0.dev20261030_x86_64.tar.gz | tar -xz &&
-  sudo mv openvino_genai_ubuntu24_2026.5.0.0.dev20261030_x86_64 /opt/intel/openvino_genai
+  wget -O- https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/2026.5/linux/openvino_genai_ubuntu24_2026.5.0.0_x86_64.tar.gz | tar -xz &&
+  sudo mv openvino_genai_ubuntu24_2026.5.0.0_x86_64 /opt/intel/openvino_genai
   source /opt/intel/openvino_genai/setupvars.sh
   ```
 
-  > **NOTE:** No EMT-specific OpenVINO™ GenAI archive is published; the
+  > [!NOTE]
+  > No EMT-specific OpenVINO™ GenAI archive is published; the
   > `ubuntu24` archive is used instead, matching the "plain" OpenVINO™
   > Toolkit archive flavor EMT has always relied on for ABI compatibility.
 
@@ -249,7 +265,7 @@ Set up the required environment variables:
 
 <!--hide_directive::::{tab-set}
 :::{tab-item}hide_directive--> Ubuntu
-<!--hide_directive:sync: tab1hide_directive-->
+<!--hide_directive:sync: ubuntu hide_directive-->
 
   ```bash
   export LIBVA_DRIVER_NAME=iHD
@@ -266,7 +282,7 @@ Set up the required environment variables:
 
 <!--hide_directive:::
 :::{tab-item}hide_directive--> Fedora
-<!--hide_directive:sync: tab2hide_directive-->
+<!--hide_directive:sync: fedora hide_directive-->
 
   ```bash
   export LIBVA_DRIVER_NAME=iHD
@@ -282,7 +298,7 @@ Set up the required environment variables:
 
 <!--hide_directive:::
 :::{tab-item}hide_directive--> EMT
-<!--hide_directive:sync: tab3hide_directive-->
+<!--hide_directive:sync: emt hide_directive-->
 
   Enable `i915` graphics driver in the system:
 
@@ -311,7 +327,8 @@ Set up the required environment variables:
 <!--hide_directive:::
 ::::hide_directive-->
 
-> **NOTE:**  For a permanent solution, open `\~/.bashrc` and add the variables above
+> [!NOTE]
+> For a permanent solution, open `\~/.bashrc` and add the variables above
 > to set up Linux to use them for every terminal session.
 
 ## Step 9: Install Python dependencies (optional)
@@ -319,18 +336,36 @@ Set up the required environment variables:
 If you intend to use Python elements or samples, you need to install the
 necessary dependencies using the following commands:
 
-> **NOTE:** This step requires the `~/python3venv` virtual environment and the
+> [!NOTE]
+> This step requires the `~/python3venv` virtual environment and the
 > `uv` tool set up in [Step 3](#step-3-set-up-a-python-environment). If you
 > skipped that step, install `uv` and create the virtual environment first.
-
-> **NOTE:** Install PyGObject into the activated `~/python3venv` from Step 3
+>
+> ---
+>
+> Install PyGObject into the activated `~/python3venv` from Step 3
 > so it is built for that environment's Python ABI. Ubuntu 22.04 uses
 > uv-managed Python, which includes its own development headers. Ubuntu 24.04
 > and 26.04 use the system Python, so install its matching `python3-dev`.
 
 <!--hide_directive::::{tab-set}
+:::{tab-item}hide_directive--> Ubuntu 26
+<!--hide_directive:sync: ub26 hide_directive-->
+
+  ```bash
+  sudo apt-get update
+  sudo apt-get install -y -q --no-install-recommends gcc cmake python-gi-dev python3-dev \
+      libglib2.0-dev libcairo2-dev libopencv-objdetect-dev libopencv-photo-dev libopencv-stitching-dev libopencv-video-dev \
+      libopencv-calib3d-dev libopencv-core-dev libopencv-dnn-dev libgirepository1.0-dev libgirepository-2.0-dev
+
+  source ~/python3venv/bin/activate
+  cd ~/dlstreamer
+  uv pip install -r requirements.txt
+  ```
+
+<!--hide_directive:::
 :::{tab-item}hide_directive--> Ubuntu 24
-<!--hide_directive:sync: tab1hide_directive-->
+<!--hide_directive:sync: ub24 hide_directive-->
 
   ```bash
   sudo apt-get update
@@ -345,7 +380,7 @@ necessary dependencies using the following commands:
 
 <!--hide_directive:::
 :::{tab-item}hide_directive--> Ubuntu 22
-<!--hide_directive:sync: tab2hide_directive-->
+<!--hide_directive:sync: ub22 hide_directive-->
 
   ```bash
   sudo apt-get update
@@ -359,24 +394,10 @@ necessary dependencies using the following commands:
   ```
 
 <!--hide_directive:::
-:::{tab-item}hide_directive--> Ubuntu 26
-<!--hide_directive:sync: tab4hide_directive-->
-
-  ```bash
-  sudo apt-get update
-  sudo apt-get install -y -q --no-install-recommends gcc cmake python-gi-dev python3-dev \
-      libglib2.0-dev libcairo2-dev libopencv-objdetect-dev libopencv-photo-dev libopencv-stitching-dev libopencv-video-dev \
-      libopencv-calib3d-dev libopencv-core-dev libopencv-dnn-dev libgirepository1.0-dev
-
-  source ~/python3venv/bin/activate
-  cd ~/dlstreamer
-  uv pip install -r requirements.txt
-  ```
-
-<!--hide_directive:::
 ::::hide_directive-->
 
-> **NOTE:** Fedora 41 / EMT users: install the dnf equivalents of the
+> [!NOTE]
+> Fedora 41 / EMT users: install the dnf equivalents of the
 > packages above (see [Step 2](#step-2-install-build-dependencies)) before
 > running `uv pip install`.
 
@@ -389,7 +410,7 @@ See [ONVIF sample](https://github.com/open-edge-platform/dlstreamer/tree/main/sa
 The easiest way is to download and install the wheel directly from the GitHub Release:
 
   ```bash
-  uv pip install https://github.com/open-edge-platform/dlstreamer/releases/download/v2026.2.0/intel_dlstreamer-2026.2.0-py3-none-any.whl
+  uv pip install https://github.com/open-edge-platform/dlstreamer/releases/download/v2026.3.0/intel_dlstreamer-2026.3.0-py3-none-any.whl
   ```
 
 Alternatively, build the wheel from the cloned sources:
@@ -410,7 +431,8 @@ After installation, no `PYTHONPATH` configuration is needed:
   from dlstreamer.onvif import DlsOnvifDiscoveryEngine, discover_onvif_cameras
   ```
 
-> **NOTE (advanced):** As an alternative to pip, `dlstreamer.onvif` is also
+> [!NOTE]
+> (Advanced) As an alternative to pip, `dlstreamer.onvif` is also
 > accessible via `PYTHONPATH` set in Step 8. This approach requires
 > manual installation of the dependencies declared in `python/pyproject.toml`.
 

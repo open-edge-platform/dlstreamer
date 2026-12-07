@@ -23,30 +23,32 @@ This sample builds a GStreamer pipeline of the following elements:
 
 ## Models
 
-The sample uses the [`yolov8_license_plate_detector`](https://github.com/open-edge-platform/edge-ai-resources/blob/main/models/license-plate-reader.zip) model for license plate detection and the [`ch_PP-OCRv4_rec_infer`](https://github.com/PaddlePaddle/PaddleOCR) model for optical character recognition (OCR). The required model preparation is handled by [`download_other_models.py`](../../../../scripts/download_models/download_other_models.py).
+The sample script requires these models; their names and paths are hard-coded:
 
-The accuracy of license plate detection depends on whether the applied model has been trained using data representing license plates from a specific region. In addition to the default model used in this example, the same pipeline can be used with other license plate detectors, such as the one available [`here`](https://github.com/Muhammad-Zeerak-Khan/Automatic-License-Plate-Recognition-using-YOLOv8).
+* `yolov8_license_plate_detector` for plate detection, loaded from `$MODELS_PATH/public/yolov8_license_plate_detector/FP32/yolov8_license_plate_detector.xml`
+* `ch_PP-OCRv4_rec_infer` for OCR, loaded from `$MODELS_PATH/public/ch_PP-OCRv4_rec_infer/FP32/ch_PP-OCRv4_rec_infer.xml`
+
+Prepare both with the `download_other_models.py` helper from [`scripts/download_models`](../../../../scripts/download_models/README.md). The models used to validate this sample are listed in [Validation](#validation).
+
+The accuracy of license plate detection depends on whether the applied model has been trained using data representing license plates from a specific region.
 
 ## Running
 
-Set up the `download_other_models.py` environment first as described in the [download_models README](../../../../scripts/download_models/README.md).
+Prepare the required models before running the sample (see [Models](#models)).
 
 ```sh
-    export MODELS_PATH="$HOME"/models
-    cd /opt/intel/dlstreamer/scripts/download_models/
-    python download_other_models.py yolov8_license_plate_detector,ch_PP-OCRv4_rec_infer
     cd /opt/intel/dlstreamer/samples/gstreamer/gst_launch/license_plate_recognition/
     ./license_plate_recognition.sh [INPUT] [DEVICE] [OUTPUT]
 ```
 
-The sample takes three command-line *optional* parameters:
+The sample requires an input source; device and output mode are optional:
 
 1. [INPUT] to specify the input source.  
 The input could be:
     * local video file
     * web camera device (e.g., `/dev/video0`)
     * RTSP camera (URL starting with `rtsp://`) or other streaming source (e.g., URL starting with `http://`)  
-If the parameter is not specified, the sample by default streams a video example from an HTTPS link (utilizing the `urisourcebin` element), so it requires an internet connection.
+Use any local video, supported stream URL, or camera source. A clip containing visible license plates is useful for checking the result.
 
 2. [DEVICE] to specify the device for inference.  
    You can choose either `CPU`, `GPU` or `AUTO`.
@@ -63,6 +65,13 @@ If the parameter is not specified, the sample by default streams a video example
 The sample:
 * prints gst-launch command line into console
 * starts the command and shows the video with bounding boxes around the detected license plates together with the recognized text, or prints out fps if you set OUTPUT to fps.
+
+## Validation
+
+This sample was validated with:
+
+- Models: `yolov8_license_plate_detector`, `ch_PP-OCRv4_rec_infer` (FP32)
+- Video: [`ParkingVideo.mp4`](https://github.com/open-edge-platform/edge-ai-resources/raw/main/videos/ParkingVideo.mp4)
 
 ## See also
 

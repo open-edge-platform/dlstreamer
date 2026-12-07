@@ -123,18 +123,7 @@ The property accepts a comma-separated list of object class names returned by th
 
 ### Setup
 
-The sample requires a video file and an object detection model. Download sample assets:
-
-```sh
-cd <python/gvaanalytics_tripwire directory>
-export MODELS_PATH=${PWD}
-wget https://videos.pexels.com/video-files/1192116/1192116-sd_640_360_30fps.mp4
-cd ../../../../scripts/download_models
-python3 download_ultralytics_models.py --model yolo11n.pt --outdir "${MODELS_PATH}/public/yolo11n/FP16" --half
-cd -
-```
-
-> **Note:** This may take several seconds depending on your network speed.
+The sample requires a video file and a compatible object detection model in OpenVINO™ IR format whose class labels include the counted vehicle types. Use any local video supported by GStreamer with the relevant object classes. Pass the model XML path as the second argument; by default the shell script looks for it under `$MODELS_PATH/public/<model_name>/<precision>/<model_name>.xml`. Prepare models with the general helpers in [scripts/download_models](../../../../scripts/download_models/README.md). The models used to validate this sample are listed in [Validation](#validation).
 
 ### Execution
 
@@ -142,10 +131,10 @@ You can run the sample using the provided shell script (easiest) or directly wit
 
 **Using the shell script**:
 ```sh
-./vehicle_counter.sh
+./vehicle_counter.sh file:///path/to/video.mp4
 ```
 
-This uses default settings: downloads the test video, uses YOLO11n model, and saves output to `/tmp/vehicle_counter_output.mp4`.
+This uses the example YOLO11n model and saves output to `/tmp/vehicle_counter_output.mp4`. The input is passed to `urisourcebin`, so local files must be given as `file://` URIs.
 
 You can also customize the input, model, and output:
 ```sh
@@ -221,6 +210,13 @@ Modify the `tracking-type` property in `vehicle_counter.py`
 ### Filter by Object Type
 
 Extend the probe callback to check object categories and count only specific vehicle types (cars, trucks, etc.)
+
+## Validation
+
+This sample was validated with:
+
+- Model: `yolo11n` (FP16)
+- Video: [`1192116-sd_640_360_30fps.mp4`](https://videos.pexels.com/video-files/1192116/1192116-sd_640_360_30fps.mp4)
 
 ## See Also
 

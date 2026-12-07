@@ -18,6 +18,9 @@ if(NOT WIN32)
     # dlopen-based loader; symlinks need elevated privileges on Windows
     add_subdirectory(so_loader)
     add_subdirectory(symlink)
+    add_subdirectory(calibration_symlink)
+    add_subdirectory(lidar_config_symlink)
+    add_subdirectory(json_reader_symlink)
 endif()
 add_subdirectory(preprocessing)
 add_subdirectory(utils)
@@ -29,4 +32,8 @@ endif()
 
 if(${ENABLE_VAAPI} AND NOT WIN32)
     add_subdirectory(va-api-pre-proc)
+endif()
+
+if(WIN32)
+    add_subdirectory(d3d-pre-proc)
 endif()

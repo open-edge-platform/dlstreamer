@@ -36,27 +36,12 @@ The pipeline uses the `gvaclassify` element with the `custom-postproc-lib` param
 
 ## Models
 
-The sample uses the following pre-trained models:
+The sample script requires these models (names and paths are hard-coded):
 
-* **centerface** - primary detection network for finding faces
-* **hsemotion** - emotion classification on detected faces with custom post-processing
+* **centerface** - face detection, loaded from `$MODELS_PATH/public/centerface/FP16/centerface.xml`
+* **hsemotion** - emotion classification, loaded from `$MODELS_PATH/public/hsemotion/FP16/hsemotion.xml`; the custom post-processing library parses its output
 
-Use [`download_other_models.py`](../../../../../scripts/download_models/download_other_models.py) to download required models. To do this, please follow [`README`](../../../../../scripts/download_models/README.md). You can download both models by executing:
-
-```sh
-cd ../../../../../scripts/download_models
-python download_other_models.py centerface
-python download_other_models.py hsemotion
-```
-
-Or download all available models:
-
-```sh
-cd ../../../../../scripts/download_models
-python download_other_models.py all
-```
-
-> **NOTE**: Remember to set the `MODELS_PATH` environment variable, which is needed by both the script that downloads the models and the script that runs the sample.
+Both models must be available under the same `MODELS_PATH` root. The models used to validate this sample are listed in [Validation](#validation).
 
 These instructions assume that the DLStreamer framework is installed on your local system, along with the OpenVINO™ model downloader and converter tools, as described in this [tutorial](../../../../../docs/user-guide/tutorial.md#setup).
 
@@ -66,7 +51,7 @@ These instructions assume that the DLStreamer framework is installed on your loc
 ./build_and_run.sh [DEVICE] [OUTPUT] [INPUT_VIDEO]
 ```
 
-The sample takes three command-line *optional* parameters:
+The sample takes three positional parameters; `INPUT_VIDEO` is required, so `DEVICE` and `OUTPUT` must be given before it:
 
 1. **[DEVICE]** to specify device for inference (default: `GPU`)
    * Supported values: `CPU`, `GPU`, `NPU`
@@ -78,7 +63,7 @@ The sample takes three command-line *optional* parameters:
    * `json` - writes metadata to JSON file
    * `display-and-json` - renders to screen and writes to JSON file
 
-3. **[INPUT_VIDEO]** to specify input video source (default: sample video from web)
+3. **[INPUT_VIDEO]** is required. Use any local video, supported stream URL, or camera device; a clip containing faces is useful for this example.
    * Local video file path
    * Web camera device (e.g., `/dev/video0`)
    * RTSP camera URL (starting with `rtsp://`)
@@ -87,11 +72,11 @@ The sample takes three command-line *optional* parameters:
 Examples:
 
 ```sh
-# Run with default parameters (GPU device, file output)
-./build_and_run.sh
+# Run on GPU with file output and a local video
+./build_and_run.sh GPU file /path/to/video.mp4
 
 # Run on CPU with display output
-./build_and_run.sh CPU display
+./build_and_run.sh CPU display /path/to/video.mp4
 
 # Run with webcam input
 ./build_and_run.sh GPU display /dev/video0
@@ -195,6 +180,13 @@ The library:
 * Tensors are always passed in **unbatched** format (batch dimension = 1) regardless of pipeline batch-size setting
 * The library supports **classification** tasks with `GstAnalyticsClsMtd` metadata for emotion recognition
 * Classification results are attached to detected face regions from the detection stage
+
+## Validation
+
+This sample was validated with:
+
+- Models: `centerface`, `hsemotion` (FP16)
+- Video: [`head-pose-face-detection-female-and-male.mp4`](https://github.com/intel-iot-devkit/sample-videos/raw/master/head-pose-face-detection-female-and-male.mp4)
 
 ## See also
 

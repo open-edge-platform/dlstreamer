@@ -21,17 +21,12 @@ This sample builds a GStreamer pipeline of the following elements:
 
 ## Model Preparation
 
-Refer to [OpenVINO™ GenAI Model Preparation](https://openvinotoolkit.github.io/openvino.genai/docs/category/model-preparation) for more details on downloading pre-converted OpenVINO models or converting models to OpenVINO format.
+The sample needs a compatible visual language model (VLM) in OpenVINO™ format that is supported by `gvagenai` and the installed OpenVINO™ GenAI runtime. Supported Hugging Face models can be prepared with the general `download_hf_models.py` helper (see [Model Conversion Scripts](../../../../../scripts/download_models/README.md)). The models used to validate this sample are listed in [Validation](#validation).
 
 > [!NOTE]
-> To install `optimum-cli` and other required dependencies for model export, refer to the respective OpenVINO™ notebook tutorials linked in the table below.
-> DL Streamer currently depends on OpenVINO™ GenAI 2026.3.1. For optimal compatibility, use the library versions specified in [export-requirements.txt](https://github.com/openvinotoolkit/openvino.genai/blob/releases/2026/3/samples/export-requirements.txt).
+> The helper only exports supported model architectures; check its supported-model notes and set up its dependencies as described in the linked guide. Gated Hugging Face models require access to the repository. DL Streamer currently depends on OpenVINO™ GenAI 2026.3.1.
 
-| Model | Export Command | Tutorial |
-|-------|----------------|----------|
-| **MiniCPM-V 2.6** | `optimum-cli export openvino --model openbmb/MiniCPM-V-2_6 --weight-format int4 MiniCPM-V-2_6` | [Visual-language assistant with MiniCPM-V2 and OpenVINO™](https://github.com/openvinotoolkit/openvino_notebooks/blob/latest/notebooks/minicpm-v-multimodal-chatbot/minicpm-v-multimodal-chatbot.ipynb) |
-| **Phi-4-multimodal-instruct** | `optimum-cli export openvino --model microsoft/Phi-4-multimodal-instruct Phi-4-multimodal` | [Visual-language assistant with Phi-4-multimodal-instruct and OpenVINO™](https://github.com/openvinotoolkit/openvino_notebooks/blob/latest/notebooks/phi-4-multimodal/phi-4-multimodal.ipynb) |
-| **Gemma 3** | `optimum-cli export openvino --model google/gemma-3-4b-it Gemma3` | [Visual-language assistant with Gemma 3 and OpenVINO™](https://github.com/openvinotoolkit/openvino_notebooks/blob/latest/notebooks/gemma3/gemma3.ipynb) |
+Use any video or camera source supported by the installed GStreamer plugins. Examples use `C:\videos\video.mp4`; the input is independent of the selected VLM.
 
 After exporting the model, set the model path (PowerShell):
 ```powershell
@@ -45,11 +40,11 @@ $env:GENAI_MODEL_PATH = "C:\path\to\your\model"
 .\sample_gvagenai.ps1 [OPTIONS]
 ```
 
-The sample takes the following *optional* parameters:
+The sample requires `-Source`; the other parameters are optional:
 
 | Parameter | Description | Default |
 | :--- | :--- | :--- |
-| `-Source FILE/URL/CAMERA` | Input source: a file path, an HTTP(S) URL, `camera` for the default webcam, or a webcam device index (e.g. `0`) | Pexels video URL |
+| `-Source FILE/URL/CAMERA` | Required input source: a file path, an HTTP(S) URL, `camera` for the default webcam, or a webcam device index (e.g. `0`) | required |
 | `-Device DEVICE` | Inference device (`CPU`, `GPU`, `NPU`, or indexed GPU like GPU.0) | `CPU` |
 | `-Prompt TEXT` | Text prompt for the model | `Describe what you see in this video.` |
 | `-FrameRate RATE` | Frame sampling rate (fps) | `1` |
@@ -65,9 +60,9 @@ The sample takes the following *optional* parameters:
 
 **Examples:**
 
-1. **Basic usage with default settings**
+1. **Basic usage with a local video**
    ```powershell
-   .\sample_gvagenai.ps1
+   .\sample_gvagenai.ps1 -Source C:\videos\video.mp4
    ```
 
 2. **Custom settings example**
@@ -77,27 +72,27 @@ The sample takes the following *optional* parameters:
 
 3. **With performance metrics enabled**
    ```powershell
-   .\sample_gvagenai.ps1 -Metrics -MaxTokens 200
+   .\sample_gvagenai.ps1 -Source C:\videos\video.mp4 -Metrics -MaxTokens 200
    ```
 
 4. **Downscale frames for faster inference**
    ```powershell
-   .\sample_gvagenai.ps1 -Resolution 320x240
+   .\sample_gvagenai.ps1 -Source C:\videos\video.mp4 -Resolution 320x240
    ```
 
 5. **Video mode (video-capable models only, e.g. Qwen2.5-VL)**
    ```powershell
-   .\sample_gvagenai.ps1 -VisionMode video -ChunkSize 16 -FrameRate 2
+   .\sample_gvagenai.ps1 -Source C:\videos\video.mp4 -VisionMode video -ChunkSize 16 -FrameRate 2
    ```
 
 6. **NPU with required prompt/response sizing**
    ```powershell
-   .\sample_gvagenai.ps1 -Device NPU -PipelineConfig NPU.MAX_PROMPT_LEN=2048,NPU.MIN_RESPONSE_LEN=512
+   .\sample_gvagenai.ps1 -Source C:\videos\video.mp4 -Device NPU -PipelineConfig NPU.MAX_PROMPT_LEN=2048,NPU.MIN_RESPONSE_LEN=512
    ```
 
 7. **Continuous batching with a custom output file**
    ```powershell
-   .\sample_gvagenai.ps1 -SchedulerConfig enable_prefix_caching=true -Output results.json
+   .\sample_gvagenai.ps1 -Source C:\videos\video.mp4 -SchedulerConfig enable_prefix_caching=true -Output results.json
    ```
 
 **Output:**
@@ -178,6 +173,13 @@ Video preprocessing isn't implemented for this model. Pass frames as independent
 ```
 - **Cause:** `-VisionMode video` was used with a model that does not support video input (e.g. MiniCPM-V, Phi-4-multimodal, Gemma 3 are image-only)
 - **Solution:** Use `-VisionMode image` (the default), or switch to a video-capable model such as Qwen2/2.5/3-VL or LLaVA-NeXT-Video
+
+## Validation
+
+This sample was validated with:
+
+- Model: `openbmb/MiniCPM-V-2_6`
+- Video: [`1192116-sd_640_360_30fps.mp4`](https://videos.pexels.com/video-files/1192116/1192116-sd_640_360_30fps.mp4)
 
 ## See also
 * [Windows Samples overview](../../../../README.md)

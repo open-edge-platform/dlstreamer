@@ -63,12 +63,7 @@ jobs:
         with:
           persist-credentials: false
           path: dlstreamer-repo
-
-      - name: Init submodules
-        if: needs.setup.outputs.should_run == 'true'
-        run: |
-          cd dlstreamer-repo
-          git submodule update --init thirdparty/spdlog
+          submodules: true
 
       # ======================================================== BUILDING PART ========================================================
       - name: Install prerequisites
@@ -100,7 +95,7 @@ jobs:
             sudo apt-get install -y wget vainfo xz-utils python3-pip python3-gi gcc-multilib libglib2.0-dev \
                 flex bison autoconf automake libtool libogg-dev make g++ libva-dev yasm libglx-dev libdrm-dev \
                 python-gi-dev python3-dev unzip libgflags-dev libcurl4-openssl-dev gobject-introspection \
-                libgirepository1.0-dev libx265-dev libx264-dev libde265-dev libgudev-1.0-dev libusb-1.0 nasm python3-venv \
+                libgirepository1.0-dev libgirepository-2.0-dev libx265-dev libx264-dev libde265-dev libgudev-1.0-dev libusb-1.0 nasm python3-venv \
                 libcairo2-dev libxt-dev libgirepository1.0-dev libgles2-mesa-dev wayland-protocols \
                 libssh2-1-dev cmake git valgrind numactl libvpx-dev libopus-dev libsrtp2-dev libxv-dev \
                 linux-libc-dev libpmix2t64 libhwloc15 libhwloc-plugins libxcb1-dev libx11-xcb-dev \
@@ -138,12 +133,12 @@ jobs:
           sudo rm -rf /opt/intel/openvino_genai
           if [[ ${{ matrix.os }} == "ubuntu-24.04" ]]; then
             echo "Executing Ubuntu 24.04 specific setup..."
-            wget -O- https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/nightly/2026.5.0.0.dev20261030/openvino_genai_ubuntu24_2026.5.0.0.dev20261030_x86_64.tar.gz | tar -xz
-            sudo mv openvino_genai_ubuntu24_2026.5.0.0.dev20261030_x86_64 /opt/intel/openvino_genai
+            wget -O- https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/2026.5/linux/openvino_genai_ubuntu24_2026.5.0.0_x86_64.tar.gz | tar -xz
+            sudo mv openvino_genai_ubuntu24_2026.5.0.0_x86_64 /opt/intel/openvino_genai
           elif [[ ${{ matrix.os }} == "ubuntu-26.04" ]]; then
             echo "Executing Ubuntu 26.04 specific setup..."
-            wget -O- https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/nightly/2026.5.0.0.dev20261030/openvino_genai_ubuntu26_2026.5.0.0.dev20261030_x86_64.tar.gz | tar -xz
-            sudo mv openvino_genai_ubuntu26_2026.5.0.0.dev20261030_x86_64 /opt/intel/openvino_genai
+            wget -O- https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/2026.5/linux/openvino_genai_ubuntu26_2026.5.0.0_x86_64.tar.gz | tar -xz
+            sudo mv openvino_genai_ubuntu26_2026.5.0.0_x86_64 /opt/intel/openvino_genai
           else
             echo "Unknown Ubuntu version: ${{ matrix.os }}"
             exit 1

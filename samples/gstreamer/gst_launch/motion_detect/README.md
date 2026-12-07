@@ -17,8 +17,7 @@ Key elements in the pipeline:
 
 ## Models
 
-The sample uses YOLOv8n (resolved via `MODELS_PATH`) or other supported object detection model. The necessary conversion to the OpenVINO™ format can be performed by `scripts/download_models/download_ultralytics_models.py`.
-
+The sample needs a compatible OpenVINO IR object-detection model, passed with `--model` (see [Usage](#usage) for the path used when it is omitted). Prepare it with the general helpers in [`scripts/download_models`](../../../../scripts/download_models/README.md). The models used to validate this sample are listed in [Validation](#validation).
 
 ## Usage
 
@@ -29,18 +28,18 @@ The sample uses YOLOv8n (resolved via `MODELS_PATH`) or other supported object d
 ```
 
 - `--device`: Choose `GPU` (VA memory path) or `CPU` (system memory). Default: `GPU`.
-- `--source` / `--src`: Local file path or URI (e.g., `rtsp://`, `http://`, `https://`). Default: sample HTTPS video.
+- `--source` / `--src`: Required local file path or URI (e.g., `rtsp://`, `http://`, `https://`).
 - `--model`: Path to OpenVINO XML model for `gvadetect`. If omitted, it uses `MODELS_PATH/public/yolov8n/<PRECISION>/yolov8n.xml`.
-- `--precision`: Model precision subfolder (`FP32`, `FP16`, `INT8`). Default: `FP32`.
+- `--precision`: Model precision subfolder (`FP32`, `FP16`, `INT8`). Default: `FP16`.
 - `--output`: `json` (default) writes `output.json` or `display` shows annotated video with watermark.
 - `--md-opts`: Extra properties for `gvamotiondetect`, space-separated (e.g., `"motion-threshold=0.07 min-persistence=2"`).
 
 ## Examples
 
-- GPU path with default source and model, JSON output:
+- GPU path with a local source and the example model, JSON output:
 ```sh
 export MODELS_PATH="$HOME/models"
-./gvamotiondetect_demo.sh --device GPU --output json
+./gvamotiondetect_demo.sh --device GPU --source /path/to/video.mp4 --output json
 ```
 - CPU path with local file, display output, and custom motion detector options:
 ```sh
@@ -72,3 +71,10 @@ Tip: Start with `motion-threshold=0.07` and `min-persistence=2`, then adjust bas
 
 - JSON mode: writes metadata to `output.json` (JSON Lines) and prints FPS via `gvafpscounter`.
 - Display mode: overlays bounding boxes and labels using `gvawatermark` and renders via `autovideosink`.
+
+## Validation
+
+This sample was validated with:
+
+- Model: `yolov8n` (FP16)
+- Video: [`1192116-sd_640_360_30fps.mp4`](https://videos.pexels.com/video-files/1192116/1192116-sd_640_360_30fps.mp4)

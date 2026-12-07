@@ -6,7 +6,7 @@
 
 set (TARGET_NAME "elements")
 
-find_package(OpenCV REQUIRED core imgproc calib3d)
+find_package(OpenCV REQUIRED COMPONENTS core imgproc)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GSTREAMER gstreamer-1.0>=1.16 REQUIRED)
 pkg_check_modules(GSTVIDEO gstreamer-video-1.0>=1.16 REQUIRED)
@@ -189,8 +189,5 @@ if(ENABLE_REALSENSE)
 endif()
 add_subdirectory(gvastreammux)
 add_subdirectory(gvastreamdemux)
-if(ENABLE_GENAI)
-    add_subdirectory(gvagenai)
-endif()
 add_subdirectory(gvafpscounter)
 add_subdirectory(gvatagger)

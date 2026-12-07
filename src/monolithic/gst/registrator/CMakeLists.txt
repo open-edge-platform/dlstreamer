@@ -27,7 +27,7 @@ target_include_directories(${TARGET_NAME}
 PRIVATE
     ${GSTREAMER_INCLUDE_DIRS}
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/../elements/gvagenai/
+    ${CMAKE_CURRENT_SOURCE_DIR}/../inference_elements/vlm/gvagenai/
     ${CMAKE_CURRENT_SOURCE_DIR}/../elements/gvametaaggregate/
     ${CMAKE_CURRENT_SOURCE_DIR}/../elements/gvametaconvert/
     ${CMAKE_CURRENT_SOURCE_DIR}/../elements/gvatrack/
@@ -67,5 +67,7 @@ PRIVATE
 if(ENABLE_GENAI)
     target_link_libraries(${TARGET_NAME} PRIVATE gvagenai)
 endif()
+
+dls_add_plugin(${TARGET_NAME})
 
 install(TARGETS ${TARGET_NAME} DESTINATION ${DLSTREAMER_PLUGINS_INSTALL_PATH})

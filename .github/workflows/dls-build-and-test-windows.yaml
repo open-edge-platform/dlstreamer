@@ -138,15 +138,8 @@ jobs:
         with:
           persist-credentials: false
           path: dlstreamer-repo
-          submodules: false
+          submodules: true
           fetch-depth: 1
-
-      - name: Init submodules
-        if: needs.setup.outputs.should_run == 'true'
-        run: |
-          cd dlstreamer-repo
-          git submodule update --init thirdparty/spdlog
-          git submodule update --init thirdparty/googletest
 
       - name: Copy DLStreamer repo
         if: needs.setup.outputs.should_run == 'true'
@@ -181,12 +174,35 @@ jobs:
           $source = "${{ env.DLS_BUILD_DIRECTORY }}\intel64\Release\bin"
           Write-Host "`nContents of source directory ($source):"
           Get-ChildItem -Path $source -Recurse
+          $opencvRuntime = Get-ChildItem -Path $source -Filter "opencv_world*.dll" -File
+          if (-not $opencvRuntime) {
+              throw "OpenCV runtime DLL was not copied into the build output. Check the OpenCV vcpkg install layout."
+          }
           if (Test-Path $target) {
               Remove-Item -Recurse -Force $target
           }
           # Copy DLLs (unit test binaries and data stay in the build tree, as in the installer)
           New-Item -ItemType Directory -Path $target | Out-Null
           Copy-Item -Path "$source\*" -Destination $target -Recurse -Force -Exclude "test_*", "*_test_files"
+          # Bundle the OpenVINO runtime and TBB next to the plugins, as the installer does
+          # (cmake/packaging/windows/install_targets.cmake), so the tests run against the shipped
+          # layout: the plugins find their dependencies in this directory, not through PATH.
+          $openvinoRuntimeDir = $ExecutionContext.InvokeCommand.ExpandString($env:OPENVINO_RUNTIME_DIRECTORY)
+          $openvinoBinDir = "$openvinoRuntimeDir\bin\intel64\Release"
+          $openvinoTbbDir = "$openvinoRuntimeDir\3rdparty\tbb\bin"
+          foreach ($dir in $openvinoBinDir, $openvinoTbbDir) {
+              if (-not (Test-Path $dir)) {
+                  throw "OpenVINO runtime directory not found: $dir"
+              }
+          }
+          # (Windows PowerShell's Get-ChildItem -Exclude matches nothing without a wildcard path)
+          Get-ChildItem -Path $openvinoBinDir -File |
+              Where-Object { $_.Extension -ne ".pdb" } | Copy-Item -Destination $target -Force
+          Get-ChildItem -Path $openvinoTbbDir -File -Filter "*.dll" |
+              Where-Object { $_.Name -notlike "*_debug.dll" } | Copy-Item -Destination $target -Force
+          if (-not (Test-Path (Join-Path $target "openvino.dll"))) {
+              throw "The OpenVINO runtime was not bundled into $target"
+          }
           # Copy script
           $scriptSource = "$PWD\dlstreamer-repo\scripts\setup_dls_env.ps1"
           $scriptDest = Join-Path $target "setup_dls_env.ps1"
@@ -199,7 +215,17 @@ jobs:
         shell: powershell
         run: |
           $dllDir = "${{ env.DLS_DLL_TARGET_DIRECTORY }}"
-          $files = Get-ChildItem -Path $dllDir -Recurse -Filter *.dll -File
+          # The bundled OpenVINO runtime and TBB DLLs (see "Copy DLLs") are not counted: their number
+          # depends on the OpenVINO release, not on this build.
+          $openvinoRuntimeDir = $ExecutionContext.InvokeCommand.ExpandString($env:OPENVINO_RUNTIME_DIRECTORY)
+          $bundledNames = @(
+              Get-ChildItem -Path "$openvinoRuntimeDir\bin\intel64\Release", "$openvinoRuntimeDir\3rdparty\tbb\bin" -Filter *.dll -File |
+                  ForEach-Object { $_.Name }
+          )
+          $allFiles = Get-ChildItem -Path $dllDir -Recurse -Filter *.dll -File
+          $files = @($allFiles | Where-Object { $_.DirectoryName -ne $dllDir -or $bundledNames -notcontains $_.Name })
+          $bundledCount = $allFiles.Count - $files.Count
+          Write-Host "Bundled OpenVINO runtime and TBB DLLs (not counted): $bundledCount"
 
           $expectedCount = [int]$env:DLL_EXPECTED_COUNT
           $actualCount = $files.Count
@@ -217,6 +243,8 @@ jobs:
               $summaryLines.Add($statusMsg)
               Write-Host "[OK] Total DLLs found: $actualCount (Expect: $expectedCount)" -ForegroundColor Green
           }
+          $summaryLines.Add("")
+          $summaryLines.Add("Not counted: $bundledCount bundled OpenVINO runtime and TBB DLLs.")
           $summaryLines.Add("")
 
           $summaryLines.Add("<details>")
@@ -301,11 +329,17 @@ jobs:
         if: needs.setup.outputs.should_run == 'true'
         shell: powershell
         run: |
-          $openvinoRuntimeDir = $ExecutionContext.InvokeCommand.ExpandString($env:OPENVINO_RUNTIME_DIRECTORY)
+          # The OpenVINO runtime is not added: it is bundled in the DLL directory, as in the installed
+          # layout, so a DLL missing from the bundle fails the tests instead of loading through PATH.
+          $openvinoRuntimeDir = $ExecutionContext.InvokeCommand.ExpandString($env:OPENVINO_RUNTIME_DIRECTORY).TrimEnd('\')
+          $openvinoOnPath = $env:PATH -split ';' | Where-Object {
+            $_ -and $_.TrimEnd('\').StartsWith($openvinoRuntimeDir, [System.StringComparison]::OrdinalIgnoreCase)
+          }
+          if ($openvinoOnPath) {
+            Write-Host "::warning title=OpenVINO on PATH::The runner's PATH contains the OpenVINO runtime ($($openvinoOnPath -join '; ')). The tests still use the bundled copy, but a DLL missing from the bundle would be loaded from there instead of failing."
+          }
 
           $customPaths = @(
-            "$openvinoRuntimeDir\bin\intel64\Release",
-            "$openvinoRuntimeDir\3rdparty\tbb\bin",
             "${env:DLS_DLL_TARGET_DIRECTORY}",
             "${env:GSTREAMER_DIRECTORY}\1.0\msvc_x86_64\bin",
             "C:\Windows\system32",
@@ -318,7 +352,8 @@ jobs:
             Write-Host "Adding to PATH: $p"
           }
 
-          $gstPluginPath = "${env:DLS_DLL_TARGET_DIRECTORY}"
+          # Plugin loader stubs only; the plugins themselves and their dependencies stay in the DLL directory
+          $gstPluginPath = "${env:DLS_DLL_TARGET_DIRECTORY}\gstreamer-1.0"
           echo "GST_PLUGIN_PATH=$gstPluginPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
           Write-Host "----------------------------------------------"

@@ -120,8 +120,7 @@ cd /opt/intel/dlstreamer/samples/gstreamer/gst_launch/python-elements/loitering_
 
 ### Prepare Model
 
-This sample expects `yolo11s` in FP16 precision from Ultralytics for object detection.
-Use the [Ultralytics model conversion](../../../../scripts/download_models/README.md#2-ultralytics-conversion) to prepare the model.
+A compatible object detection model in OpenVINO™ IR format is needed; pass its path as `MODEL` or place it at `$MODELS_PATH/public/<model_name>/<precision>/<model_name>.xml`. The loitering configuration file must match the classes produced by the detector. Prepare models with the general helpers in [scripts/download_models](../../../../../scripts/download_models/README.md). The models used to validate this sample are listed in [Validation](#validation).
 
 ### Execution
 
@@ -134,8 +133,7 @@ The script accepts positional parameters in this order:
 
 Parameter details:
 
-- `INPUT`: Input video file path or URL.
-  - Default: `https://github.com/open-edge-platform/edge-ai-resources/raw/refs/heads/main/videos/VIRAT_S_000101.mp4`
+- `INPUT`: Required input video file path or URL. Use a clip supported by GStreamer that contains people; the example path below is illustrative.
 - `CONFIG_FILE`: Zone configuration file for loitering detection.
   - Default: `<sample_dir>/virat_s_000101-config.json`
 - `MODEL`: Path to OpenVINO IR XML model used by `gvadetect`.
@@ -158,8 +156,8 @@ Environment variables:
 Example:
 
 ```sh
-# Use all defaults
-./loitering_detection.sh
+# Use the example config/model with a local video
+./loitering_detection.sh /path/to/video.mp4
 ```
 
 
@@ -176,6 +174,13 @@ Author: Sangmin Oh, Anthony Hoogs, Amitha Perera, Naresh Cuntoor, Chia-Chih Chen
 Source: https://viratdata.org/
 License: https://data.kitware.com/#collection/56f56db28d777f753209ba9f/folder/56f57e748d777f753209bed6
 ```
+
+## Validation
+
+This sample was validated with:
+
+- Model: `yolo11s` (FP16)
+- Video: [`VIRAT_S_000101.mp4`](https://github.com/open-edge-platform/edge-ai-resources/raw/refs/heads/main/videos/VIRAT_S_000101.mp4)
 
 ## See also
 * [Samples overview](../../../../README.md)

@@ -28,14 +28,7 @@ Key features:
 
 ## Models
 
-The sample supports YOLO detection models:
-- **yolox-tiny** - Very fast, lower accuracy
-- **yolox_s** - Balanced speed/accuracy
-- **yolov7** - Accurate, moderate speed
-- **yolov8s** (default) - Latest YOLO, excellent balance
-- **yolov9c** - Advanced architecture
-- **yolo11s** - Newest YOLO variant
-- **yolo26s** - Latest generation
+Use any video supported by the installed GStreamer plugins; the examples use `C:\videos\test.mp4`. The sample needs a compatible object-detection model in OpenVINO™ IR format; the script loads each model name passed with `-Model`, `-Model1` or `-Model2` from `%MODELS_PATH%\public\<model>\<precision>\<model>.xml`. A model-proc file is added automatically only for `yolox-tiny` (`yolo-x.json`); any other model must work with `gvadetect` without a model-proc file. Prepare models with the general helpers described in [Model Conversion Scripts](../../../../../scripts/download_models/README.md). The models used to validate this sample are listed in [Validation](#validation).
 
 ## Usage
 
@@ -57,7 +50,7 @@ The sample supports YOLO detection models:
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| -InputSource | DEFAULT | Input source (default: sample video URL) |
+| -InputSource | (required) | Input video file path or URI |
 | -DeviceStream12 | CPU | Device for stream 1 & 2: CPU, GPU, NPU |
 | -DeviceStream34 | GPU | Device for stream 3 & 4: CPU, GPU, NPU |
 | -Model1 | yolov8s | Model for stream 1 & 2 |
@@ -70,7 +63,7 @@ The sample supports YOLO detection models:
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| -InputSource | DEFAULT | Video file path or URI |
+| -InputSource | (required) | Video file path or URI |
 | -Device | CPU | Inference device: CPU, GPU, NPU |
 | -Model | yolov8s | YOLO model name |
 | -NumStreams | 4 | Number of parallel streams (1-8) |
@@ -87,7 +80,7 @@ The sample supports YOLO detection models:
 Process streams 1-2 on CPU with YOLOv8s, streams 3-4 on GPU with YOLOv9c:
 ```PowerShell
 $env:MODELS_PATH = "C:\models"
-.\multi_stream.ps1 -DeviceStream12 CPU -DeviceStream34 GPU -Model1 yolov8s -Model2 yolov9c
+.\multi_stream.ps1 -InputSource C:\videos\test.mp4 -DeviceStream12 CPU -DeviceStream34 GPU -Model1 yolov8s -Model2 yolov9c
 ```
 
 This creates 4 output MP4 files with detections overlaid.
@@ -96,7 +89,7 @@ This creates 4 output MP4 files with detections overlaid.
 
 Balance load between CPU and GPU for optimal throughput:
 ```PowerShell
-.\multi_stream.ps1 -DeviceStream12 CPU -DeviceStream34 GPU -Model1 yolov8s -Model2 yolov8s -OutputType json
+.\multi_stream.ps1 -InputSource C:\videos\test.mp4 -DeviceStream12 CPU -DeviceStream34 GPU -Model1 yolov8s -Model2 yolov8s -OutputType json
 ```
 
 All 4 streams use YOLOv8s, but streams 1-2 run on CPU and 3-4 on GPU. Detection results saved to JSON files.
@@ -105,10 +98,10 @@ All 4 streams use YOLOv8s, but streams 1-2 run on CPU and 3-4 on GPU. Detection 
 
 #### 1. Basic Multi-Stream (Default Settings)
 
-Process 4 streams with default settings:
+Process 4 streams with default settings and a local input video:
 ```PowerShell
 $env:MODELS_PATH = "C:\models"
-.\multi_stream.ps1 -Device CPU -Model yolov8s -NumStreams 4
+.\multi_stream.ps1 -InputSource C:\videos\test.mp4 -Device CPU -Model yolov8s -NumStreams 4
 ```
 
 Creates `multi_stream_1.mp4` through `multi_stream_4.mp4`.
@@ -117,7 +110,7 @@ Creates `multi_stream_1.mp4` through `multi_stream_4.mp4`.
 
 Test throughput with FPS counter only (no file output):
 ```PowerShell
-.\multi_stream.ps1 -Device GPU -NumStreams 4 -OutputType fps
+.\multi_stream.ps1 -InputSource C:\videos\test.mp4 -Device GPU -NumStreams 4 -OutputType fps
 ```
 
 Displays real-time FPS for each stream.
@@ -126,14 +119,14 @@ Displays real-time FPS for each stream.
 
 Run 2 streams on GPU:
 ```PowerShell
-.\multi_stream.ps1 -Device GPU -Model yolov8s -NumStreams 2 -OutputType file
+.\multi_stream.ps1 -InputSource C:\videos\test.mp4 -Device GPU -Model yolov8s -NumStreams 2 -OutputType file
 ```
 
 #### 4. JSON Metadata Output
 
 Process 4 streams and save detection results to JSON:
 ```PowerShell
-.\multi_stream.ps1 -Device CPU -NumStreams 4 -OutputType json
+.\multi_stream.ps1 -InputSource C:\videos\test.mp4 -Device CPU -NumStreams 4 -OutputType json
 ```
 
 This creates `multi_stream_1.json`, `multi_stream_2.json`, etc., and combines them into `output.json`.
@@ -169,6 +162,13 @@ Input Video → Stream 1: decode → gvadetect(Device, Model, shared_model) → 
 ```
 
 All N streams use the same device and model, sharing one model instance.
+
+## Validation
+
+This sample was validated with:
+
+- Model: `yolov8s` (FP16)
+- Video: [`1192116-sd_640_360_30fps.mp4`](https://videos.pexels.com/video-files/1192116/1192116-sd_640_360_30fps.mp4)
 
 ## See also
 

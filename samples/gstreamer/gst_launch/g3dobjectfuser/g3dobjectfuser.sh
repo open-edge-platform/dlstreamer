@@ -58,7 +58,7 @@ for el in gvastreammux gvadetect g3dlidarparse g3dinference g3dobjectfuser gvame
 done
 
 [[ -f "${LIDAR}" && -f "${IMAGE}" && -f "${CALIB_TXT}" ]] || fail \
-  "Sample data missing under ${DATA_DIR} (000002.bin/png/txt). Run ../g3dinference/g3dinference_prepare.sh first."
+  "Sample data missing under ${DATA_DIR} (000002.bin/png/txt). Run ../g3dinference/g3dinference_prepare.sh with POINTPILLARS_DATA_DIR set first."
 [[ -f "${PP_CONFIG}" ]] || fail "PointPillars config not found: ${PP_CONFIG}. Run ../g3dinference/g3dinference_prepare.sh first."
 
 # --- Expect the YOLO model to be prepared in advance --------------------------
@@ -101,7 +101,7 @@ cmd=(
   multifilesrc "location=${LIDAR_PATTERN}" "start-index=${FRAME_INDEX}" "stop-index=${FRAME_INDEX}"
   "caps=application/octet-stream" "!"
   g3dlidarparse "!" g3dinference "config=${PP_CONFIG}" "device=${DEVICE}" "!" mux.sink_1
-  gvastreammux name=mux output-mode=container sync-mode=first-pts "!"
+  gvastreammux name=mux output-mode=container sync-mode=first-pts max-wait-time=10000000000 "!"
   g3dobjectfuser "calibration=${CALIB_JSON}" "tracking-space=${TRACKING_SPACE}" "!"
   gvametaconvert format=json json-indent=2 "!"
   gvametapublish file-format=2 "file-path=${OUTPUT_JSON}" "!"
