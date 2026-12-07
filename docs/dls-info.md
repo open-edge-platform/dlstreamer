@@ -1,4 +1,4 @@
-# DL Streamer environment diagnostics (proposed utility)
+# DL Streamer environment diagnostics
 
 `tools/dls_info.py` is a read-only, Python-standard-library-only diagnostics tool.
 It checks executable versions, OpenVINO Python distribution metadata, and the
