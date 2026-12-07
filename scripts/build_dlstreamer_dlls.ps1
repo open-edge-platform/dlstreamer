@@ -763,8 +763,10 @@ if ($LASTEXITCODE -eq 0) {
 		}
 		[Environment]::SetEnvironmentVariable('Path', $userPath, [System.EnvironmentVariableTarget]::User)
 
-		[Environment]::SetEnvironmentVariable('GST_PLUGIN_PATH', $DLS_BIN, [System.EnvironmentVariableTarget]::User)
-		Write-Host "Set GST_PLUGIN_PATH = $DLS_BIN"
+		# Plugin loader stubs only, see cmake/windows_plugin_stub.cmake
+		$DLS_PLUGINS = Join-Path $DLS_BIN "gstreamer-1.0"
+		[Environment]::SetEnvironmentVariable('GST_PLUGIN_PATH', $DLS_PLUGINS, [System.EnvironmentVariableTarget]::User)
+		Write-Host "Set GST_PLUGIN_PATH = $DLS_PLUGINS"
 
 		Write-Section "Done"
 	}
