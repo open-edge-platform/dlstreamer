@@ -8,6 +8,7 @@
 #define CONFIG_H
 
 #cmakedefine ENABLE_VAAPI
+#cmakedefine ENABLE_VULKAN
 #cmakedefine ENABLE_ITT
 
 #endif

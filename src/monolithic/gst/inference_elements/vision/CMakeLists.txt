@@ -103,6 +103,10 @@ if(${ENABLE_VAAPI} AND NOT(WIN32))
     target_link_libraries(${TARGET_NAME} PRIVATE va_api_wrapper image_inference_async)
 endif()
 
+if(ENABLE_VULKAN)
+    target_link_libraries(${TARGET_NAME} PRIVATE image_inference_async_vulkan)
+endif()
+
 if(WIN32)
     find_package(dlfcn-win32 REQUIRED)
     target_include_directories(${TARGET_NAME} PRIVATE ${dlfcn-win32_INCLUDE_DIRS})

@@ -201,7 +201,8 @@ static GstCaps *gva_base_inference_transform_caps(GstBaseTransform *trans, GstPa
                 (gst_caps_features_contains(features, "memory:VAMemory")) ||
                 (gst_caps_features_contains(features, "memory:DMABuf")) ||
                 (gst_caps_features_contains(features, "memory:D3D11Memory")) ||
-                (gst_caps_features_contains(features, "memory:D3D12Memory"))) {
+                (gst_caps_features_contains(features, "memory:D3D12Memory")) ||
+                (gst_caps_features_contains(features, VULKANIMAGE_FEATURE_STR))) {
                 gst_caps_remove_structure(filtered, i);
                 GST_WARNING("Filtered out structure %d from caps, it contains unsupported memory type", i);
             }
@@ -209,6 +210,21 @@ static GstCaps *gva_base_inference_transform_caps(GstBaseTransform *trans, GstPa
         gst_caps_unref(result);
         result = filtered;
     }
+
+#ifdef ENABLE_VULKAN
+    // The vulkan backend reads only VulkanImage and no other backend reads it; auto-selection keeps all.
+    const gchar *backend = base_inference->pre_proc_type;
+    if (backend && *backend) {
+        const bool vulkan = g_strcmp0(backend, "vulkan") == 0;
+        GstCaps *filtered = gst_caps_copy(result);
+        for (gint i = gst_caps_get_size(filtered) - 1; i >= 0; --i) {
+            if (gst_caps_features_contains(gst_caps_get_features(filtered, i), VULKANIMAGE_FEATURE_STR) != vulkan)
+                gst_caps_remove_structure(filtered, i);
+        }
+        gst_caps_unref(result);
+        result = filtered;
+    }
+#endif
 
 #ifdef _WIN32
     // D3D12 decoders output D3D12Memory whenever downstream accepts it, and D3D11Memory
@@ -504,8 +520,16 @@ void gva_base_inference_class_init(GvaBaseInferenceClass *klass) {
             " 'd3d11-surface-sharing' for D3D11Memory on GPU ('d3d12'/'d3d11' on NPU, AUTO or MULTI devices),"
             " 'ie' for SYSTEM memory. A d3d11 backend accepts only D3D11Memory, a d3d12 backend only D3D12Memory.",
 #else
-            "one of 'ie', 'opencv', 'va', 'va-surface-sharing', 'vaapi', 'vaapi-surface-sharing'."
-            " If not set, it will be selected automatically: 'va' for VAMemory and DMABuf, 'ie' for SYSTEM memory.",
+            "one of 'ie', 'opencv', 'va', 'va-surface-sharing', 'vaapi', 'vaapi-surface-sharing'"
+#ifdef ENABLE_VULKAN
+            ", 'vulkan'"
+#endif
+            "."
+            " If not set, it will be selected automatically: 'va' for VAMemory and DMABuf, "
+#ifdef ENABLE_VULKAN
+            "'vulkan' for VulkanImage, "
+#endif
+            "'ie' for SYSTEM memory.",
 #endif
             DEFAULT_PRE_PROC, param_flags));
 
@@ -1436,7 +1460,8 @@ gboolean gva_base_inference_set_caps(GstBaseTransform *trans, GstCaps *incaps, G
           (gst_caps_features_contains(gst_caps_get_features(incaps, 0), "memory:VAMemory")) ||
           (gst_caps_features_contains(gst_caps_get_features(incaps, 0), "memory:DMABuf")) ||
           (gst_caps_features_contains(gst_caps_get_features(incaps, 0), "memory:D3D11Memory")) ||
-          (gst_caps_features_contains(gst_caps_get_features(incaps, 0), "memory:D3D12Memory"))))) {
+          (gst_caps_features_contains(gst_caps_get_features(incaps, 0), "memory:D3D12Memory")) ||
+          (gst_caps_features_contains(gst_caps_get_features(incaps, 0), VULKANIMAGE_FEATURE_STR))))) {
         GST_ELEMENT_WARNING(base_inference, RESOURCE, SETTINGS,
                             ("Refusing caps other than SYSTEM_MEMORY_CAPS because device is set to CPU"),
                             ("Set device property to a hardware accelerator (e.g., GPU) to enable VA memory types."));

@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: MIT
  ******************************************************************************/
 
+#include "config.h"
 #include "openvino_image_inference.h"
 #include "utils.h"
 #ifdef _WIN32
@@ -12,6 +13,9 @@
 #else
 #include "image_inference_async/image_inference_async.h"
 #include <unistd.h>
+#endif
+#ifdef ENABLE_VULKAN
+#include "image_inference_async_vulkan.h"
 #endif
 
 using namespace InferenceBackend;
@@ -137,6 +141,17 @@ ImageInference::Ptr ImageInference::createImageInferenceInstance(MemoryType inpu
 #ifndef _WIN32
     // Determine if the device is an NPU
     bool isNpu = (config.at(KEY_BASE).at(KEY_DEVICE).find("NPU") != std::string::npos);
+#endif
+
+#ifdef ENABLE_VULKAN
+    // The Vulkan device comes from the frames, not from the element context; OpenVINO gets host tensors.
+    if (input_image_memory_type == MemoryType::VULKAN) {
+        if (getPreProcType(config.at(KEY_BASE)) != ImagePreprocessorType::VULKAN)
+            throw std::runtime_error("Incorrect pre-process-backend, should be vulkan");
+        auto ov_inference = std::make_shared<OpenVinoImageInference>(config, allocator, nullptr, callback,
+                                                                     error_handler, MemoryType::SYSTEM);
+        return std::make_shared<ImageInferenceAsyncVulkan>(config, std::move(ov_inference), error_handler);
+    }
 #endif
 
     switch (input_image_memory_type) {

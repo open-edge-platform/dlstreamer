@@ -33,6 +33,9 @@ class BufferToImageMapper final {
     }
 
     InferenceBackend::ImagePtr map(GstBuffer *gst_buffer, GstMapFlags flags) {
+        if (_memory_type == MemoryType::VULKAN)
+            return mapVulkan(gst_buffer);
+
         auto gbuffer = std::make_shared<dlstreamer::GSTFrame>(gst_buffer, _video_info);
         int mode = 0;
         if (flags & GST_MAP_READ)
@@ -108,6 +111,22 @@ class BufferToImageMapper final {
     }
 
   private:
+    // The Vulkan backend reads the VkImage and the decoder's semaphore from the GstBuffer itself,
+    // so the Image only keeps the buffer alive until pre-processing is done.
+    InferenceBackend::ImagePtr mapVulkan(GstBuffer *gst_buffer) {
+        gst_buffer_ref(gst_buffer);
+        ImagePtr image(new Image(), [gst_buffer](Image *img) {
+            gst_buffer_unref(gst_buffer);
+            delete img;
+        });
+        image->type = MemoryType::VULKAN;
+        image->format = FourCC::FOURCC_NV12;
+        image->width = GST_VIDEO_INFO_WIDTH(_video_info);
+        image->height = GST_VIDEO_INFO_HEIGHT(_video_info);
+        image->gst_vulkan_buffer = gst_buffer;
+        return image;
+    }
+
     InferenceBackend::MemoryType _memory_type;
     const GstVideoInfo *_video_info;
     dlstreamer::MemoryMapperPtr _mapper;
@@ -137,6 +156,8 @@ class BufferMapperFactory {
         case InferenceBackend::MemoryType::D3D12:
             return std::make_shared<dlstreamer::MemoryMapperGSTToD3D12>(nullptr, output_context);
 #endif
+        case InferenceBackend::MemoryType::VULKAN:
+            return nullptr; // see BufferToImageMapper::mapVulkan
         case InferenceBackend::MemoryType::ANY:
         default:
             break;
