@@ -1855,40 +1855,66 @@ static void gst_gva_streammux_output_loop(gpointer user_data) {
         mux->batch_start_real_time = g_get_monotonic_time();
     }
 
-    /* Phase 2: Wait for other pads to contribute within timeout */
+    /* Phase 2: Wait, up to max-wait-time, for the pads that have nothing queued.
+     *
+     * An empty queue is the only thing worth waiting for. A pad that already
+     * has a head buffer either matches the anchor or cannot join this batch at
+     * all: the wait only adds buffers behind the head, and only the head is
+     * collected. Waiting for such a pad used to cost the full max-wait-time for
+     * nothing, on every batch once sources sit further apart in time than
+     * pts-tolerance. Free-running cameras do, since their frame phases are
+     * arbitrary, and every source was then held to about one frame per
+     * max-wait-time.
+     *
+     * What arrives during the wait can also move the anchor back. A pad that
+     * had nothing queued when the anchor was chosen may deliver a buffer from
+     * before it. That buffer cannot join a batch built around the later
+     * anchor, and once that batch is pushed it is behind the batch and is
+     * discarded as stale. So it becomes the anchor instead, as if it had
+     * arrived in time, provided it is not stale already. */
     gint64 deadline = mux->batch_start_real_time + (gint64)(mux->max_wait_time / 1000);
 
-    guint contributing_count = 0;
     guint eligible_pads = 0;
     gboolean timed_out = FALSE;
 
     while (!mux->flushing) {
-        contributing_count = 0;
         eligible_pads = 0;
+        guint empty_pads = 0;
+        GstClockTime earliest = GST_CLOCK_TIME_NONE;
 
         for (guint i = 0; i < mux->pad_data->len; i++) {
             GvaStreammuxPadData *pdata = (GvaStreammuxPadData *)g_ptr_array_index(mux->pad_data, i);
             /* A drained EOS pad is no longer eligible; an EOS pad that still has
-             * queued buffers must be waited on like any live pad. */
+             * queued buffers is, like any live pad. */
             if (!pdata || (pdata->eos && g_queue_is_empty(&pdata->buffer_queue)))
                 continue;
+            /* The earliest head is taken across every pad, as in Phase 1. */
+            GvaStreammuxQueueItem *head = (GvaStreammuxQueueItem *)g_queue_peek_head(&pdata->buffer_queue);
+            if (head) {
+                GstClockTime pts = GST_BUFFER_PTS(head->buffer);
+                if (GST_CLOCK_TIME_IS_VALID(pts) &&
+                    (!GST_CLOCK_TIME_IS_VALID(mux->last_pushed_batch_pts) || pts >= mux->last_pushed_batch_pts) &&
+                    (!GST_CLOCK_TIME_IS_VALID(earliest) || pts < earliest))
+                    earliest = pts;
+            }
             /* A pad that is not delivering, or is delivering only arrears, is
              * still collected below whenever it has something that matches --
              * it just stops the batch waiting on it. */
             if (pdata->state != GVA_STREAMMUX_PAD_ACTIVE)
                 continue;
             eligible_pads++;
-            GvaStreammuxQueueItem *head = (GvaStreammuxQueueItem *)g_queue_peek_head(&pdata->buffer_queue);
-            if (head) {
-                GstClockTime pts = GST_BUFFER_PTS(head->buffer);
-                if (!GST_CLOCK_TIME_IS_VALID(pts) || !GST_CLOCK_TIME_IS_VALID(mux->batch_anchor_pts) ||
-                    pts_abs_diff(pts, mux->batch_anchor_pts) <= mux->pts_tolerance) {
-                    contributing_count++;
-                }
-            }
+            if (!head)
+                empty_pads++;
         }
 
-        if (contributing_count >= eligible_pads) {
+        if (GST_CLOCK_TIME_IS_VALID(earliest) && GST_CLOCK_TIME_IS_VALID(mux->batch_anchor_pts) &&
+            earliest + mux->pts_tolerance < mux->batch_anchor_pts) {
+            GST_LOG_OBJECT(mux, "Re-anchoring from %" GST_TIME_FORMAT " to %" GST_TIME_FORMAT ", which arrived later",
+                           GST_TIME_ARGS(mux->batch_anchor_pts), GST_TIME_ARGS(earliest));
+            mux->batch_anchor_pts = earliest;
+        }
+
+        if (empty_pads == 0) {
             break;
         }
 
@@ -1946,9 +1972,10 @@ static void gst_gva_streammux_output_loop(gpointer user_data) {
      * way it does: the anchor the batch was built around, how many of the
      * eligible pads actually made it in, and how many sink pads exist at all.
      * A partial batch is the interesting case -- it means a pad was eligible
-     * but had nothing within pts-tolerance of the anchor before the wait ran
-     * out -- so say so explicitly rather than leaving it to be inferred from
-     * two numbers differing. */
+     * but had nothing within pts-tolerance of the anchor: either its head was
+     * too far from the anchor, or it had nothing queued when the wait ran out
+     * (TIMEOUT) -- so say so explicitly rather than leaving it to be inferred
+     * from two numbers differing. */
     GST_DEBUG_OBJECT(mux, "Batch anchor=%" GST_TIME_FORMAT " size=%u/%u eligible, %u pad(s) total%s%s",
                      GST_TIME_ARGS(batch_pts), batch_size, eligible_pads, mux->num_sink_pads,
                      batch_size < eligible_pads ? " [PARTIAL]" : "", timed_out ? " [TIMEOUT]" : "");

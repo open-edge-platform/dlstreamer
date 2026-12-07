@@ -60,7 +60,7 @@ DL Streamer 2026.3 broadens 3D perception, makes generative AI pipelines more ef
 - On Meteor Lake and Arrow Lake iGPUs with the i915 driver, `gvawatermark` uses the CPU renderer.
 - NPU zero-copy is disabled by default on platforms other than Intel® Core™ Ultra Series 3.
 
-## Highlights:
+## Highlights
 
 - Broader 3D perception: monocular 3D detection (`gvamono3d`) and camera + LiDAR BEVFusion (`g3dbevfusion`).
 - Event-driven GenAI: new elements record event clips and prepare frames and regions for Vision Language Models; VLM model sharing reduces memory use.
