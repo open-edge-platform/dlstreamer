@@ -211,6 +211,10 @@ void YOLOv8PoseConverter::parseOutputBlob(const float *data, const std::vector<s
 
     size_t object_size = dims[boxes_dims_size - 2];
     size_t max_proposal_count = dims[boxes_dims_size - 1];
+
+    if (object_size < static_cast<size_t>(YOLOV8_OFFSET_CS) + 1 + 3)
+        throw std::invalid_argument("Output blob object size " + std::to_string(object_size) + " is too small.");
+
     size_t keypoint_count = (object_size - YOLOV8_OFFSET_CS - 1) / 3;
 
     // blob layout is [object_size, max_proposal_count]: field f of proposal i is at data[f * max_proposal_count + i]
@@ -284,6 +288,10 @@ void YOLOv8SegConverter::parseOutputBlob(const float *boxes_data, const std::vec
         throw std::invalid_argument("Output blob dimensions size " + std::to_string(boxes_dims_size) +
                                     " is not supported (less than " +
                                     std::to_string(BlobToROIConverter::min_dims_size) + ").");
+
+    if (masks_dims_size < 3)
+        throw std::invalid_argument("Mask blob dimensions size " + std::to_string(masks_dims_size) +
+                                    " is not supported (less than 3).");
 
     size_t object_size = boxes_dims[boxes_dims_size - 2];
     size_t max_proposal_count = boxes_dims[boxes_dims_size - 1];
