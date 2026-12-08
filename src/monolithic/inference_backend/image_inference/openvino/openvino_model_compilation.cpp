@@ -134,11 +134,7 @@ ov::CompiledModel CompileModelForDevice(const PreparedModel &prepared, const Con
         if (remote_context) {
             compiled_model = OpenVinoCore().compile_model(prepared.model, remote_context->remote_context(), ov_params);
         } else {
-            std::string formatted_device = device;
-            if (prepared.batch_timeout > -1) {
-                formatted_device = fmt::format("BATCH:{}({})", device, prepared.auto_batch_num_requests);
-            }
-            compiled_model = OpenVinoCore().compile_model(prepared.model, formatted_device, ov_params);
+            compiled_model = OpenVinoCore().compile_model(prepared.model, device, ov_params);
         }
     } catch (const std::exception &e) {
         GVA_ERROR("Failed to compile model for device %s: %s", device.c_str(), e.what());

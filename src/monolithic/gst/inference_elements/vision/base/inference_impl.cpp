@@ -248,11 +248,10 @@ InferenceConfig CreateNestedInferenceConfig(GvaBaseInference *gva_base_inference
     base[KEY_IMAGE_FORMAT] =
         GstVideoFormatToString(static_cast<GstVideoFormat>(gva_base_inference->info->finfo->format));
 
-    const uint32_t batch = gva_base_inference->batch_size;
-    base[KEY_BATCH_SIZE] = std::to_string(batch);
+    base[KEY_BATCH_SIZE] = std::to_string(gva_base_inference->batch_size);
     base[KEY_RESHAPE] = std::to_string(gva_base_inference->reshape);
     if (gva_base_inference->reshape) {
-        if ((gva_base_inference->reshape_width) || (gva_base_inference->reshape_height) || (batch > 1)) {
+        if ((gva_base_inference->reshape_width) || (gva_base_inference->reshape_height)) {
             base[KEY_RESHAPE_WIDTH] = std::to_string(gva_base_inference->reshape_width);
             base[KEY_RESHAPE_HEIGHT] = std::to_string(gva_base_inference->reshape_height);
         } else {
@@ -262,10 +261,7 @@ InferenceConfig CreateNestedInferenceConfig(GvaBaseInference *gva_base_inference
     }
     base[KEY_CAPS_FEATURE] = std::to_string(static_cast<int>(gva_base_inference->caps_feature));
 
-    const int batch_timeout = gva_base_inference->batch_timeout;
-    if (batch_timeout > -1) {
-        inference[ov::auto_batch_timeout.name()] = std::to_string(batch_timeout);
-    }
+    base[KEY_BATCH_TIMEOUT] = std::to_string(gva_base_inference->batch_timeout);
 
     // add KEY_VAAPI_THREAD_POOL_SIZE, KEY_VAAPI_FAST_SCALE_LOAD_FACTOR elements to preprocessor config
     // other elements from pre_processor info are consumed by model proc info
@@ -1385,11 +1381,6 @@ InferenceImpl::Model InferenceImpl::CreateModel(GvaBaseInference *gva_base_infer
     model.inference = image_inference;
     model.name = image_inference->GetModelName();
 
-    // if auto batch size or OpenVINO Automatic Batching was requested, use the actual batch size determined by
-    // inference instance
-    if (gva_base_inference->batch_size == 0 || gva_base_inference->batch_timeout != DEFAULT_BATCH_TIMEOUT)
-        gva_base_inference->batch_size = model.inference->GetBatchSize();
-
     return model;
 }
 
@@ -1462,13 +1453,6 @@ void InferenceImpl::UpdateModelReshapeInfo(GvaBaseInference *gva_base_inference)
         if (gva_base_inference->reshape_width || gva_base_inference->reshape_height) {
             GVA_WARNING("reshape switched to TRUE because reshape-width (%u) or reshape-height (%u) is non-zero",
                         gva_base_inference->reshape_width, gva_base_inference->reshape_height);
-            gva_base_inference->reshape = true;
-            return;
-        }
-
-        if (gva_base_inference->batch_size > 1 && gva_base_inference->batch_timeout == -1) {
-            GVA_WARNING("reshape switched to TRUE because batch-size (%u) is greater than one",
-                        gva_base_inference->batch_size);
             gva_base_inference->reshape = true;
             return;
         }

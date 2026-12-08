@@ -16,13 +16,15 @@
 //
 // Run time:
 //   SubmitImage()        (openvino_image_inference_submit.cpp) takes the current slot, or waits for an empty one;
-//                        puts the frame into the slot's input tensors, by software pre-processing or with
+//                        puts the frame into the slot's input tensors, by CPU pre-processing or with
 //                        ImageToTensorConverter, which wraps the image memory without copying it; starts the request
 //                        when the batch is full.
 //   completion callback  (openvino_image_inference.cpp, on an OpenVINO thread) passes the outputs and the frames on to
 //                        the callback, then FreeSlot() returns the slot to the pool.
 //   Flush(), Close()     (openvino_image_inference.cpp) start the partly filled batch and wait until no frame is in
 //                        flight.
+//   batch timeout        with batch-timeout > 0 and batch-size > 1, a thread starts the partly filled batch when its
+//                        first frame has waited that long (BatchTimeoutLoop(), openvino_image_inference.cpp).
 //
 // Modules. An arrow means "uses"; none of them includes this header.
 //   openvino_config_helper.h              typed view of the string-keyed InferenceConfig
@@ -41,6 +43,7 @@
 #include <openvino/openvino.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <gst/gst.h>
 #include <map>
 #include <string>
@@ -133,19 +136,42 @@ class OpenVinoImageInference : public InferenceBackend::ImageInference {
     std::mutex requests_mutex_;
     std::atomic<unsigned int> frames_in_flight_;
     std::condition_variable frames_done_;
-    std::mutex flush_mutex_;
+
+    // Batch timeout: BatchTimeoutLoop() runs in batch_timeout_thread_ and waits on batch_timeout_cv_ with
+    // requests_mutex_. current_slot_started_ is when the first frame entered the current slot.
+    std::thread batch_timeout_thread_;
+    std::condition_variable batch_timeout_cv_;
+    bool stop_batch_timeout_ = false;
+    std::chrono::steady_clock::time_point current_slot_started_;
 
   private:
+    bool BatchTimeoutEnabled() const {
+        return batch_timeout_ > 0 && batch_size_ > 1;
+    }
+    // True if the backend has no pre-processor, so frames go to the request as they are.
+    bool IsZeroCopy() const {
+        return !pre_processor_;
+    }
+    void BatchTimeoutLoop();
+    void StopBatchTimeoutThread();
+    // Launches the current slot if it holds frames, otherwise returns it to the pool. Needs requests_mutex_.
+    void LaunchCurrentSlot();
     void FreeSlot(InferSlot *inference_slot);
-    bool DoNeedImagePreProcessing(const InferenceBackend::ImagePtr src_img);
-    void SubmitImageProcessing(const std::string &input_name, InferSlot *inference_slot,
-                               const InferenceBackend::Image &src_img,
-                               const InferenceBackend::InputImageLayerDesc::Ptr &pre_proc_info,
-                               const InferenceBackend::ImageTransformationParams::Ptr image_transform_info);
-    void BypassImageProcessing(const std::string &input_name, InferSlot *inference_slot,
-                               const InferenceBackend::Image &src_img, size_t batch_size);
+    // Adds the OpenCV pre-processor when a frame is not contiguous, which the plugins handle slowly.
+    void EnsureContiguousTensors(const InferenceBackend::ImagePtr image);
+    void PutImageCpuPreProcessed(const std::string &input_name, InferSlot *inference_slot,
+                                 const InferenceBackend::Image &src_img,
+                                 const InferenceBackend::InputImageLayerDesc::Ptr &pre_proc_info,
+                                 const InferenceBackend::ImageTransformationParams::Ptr out_transform_info);
+    void PutImageZeroCopy(const std::string &input_name, InferSlot *inference_slot,
+                          const InferenceBackend::Image &src_img, size_t batch_size);
     void SetCompletionCallback(InferSlot *inference_slot);
-    void
-    ApplyInputPreprocessors(InferSlot *inference_slot,
-                            const std::map<std::string, InferenceBackend::InputLayerDesc::Ptr> &input_preprocessors);
+    // Fills the model inputs other than the image for the frame being submitted. Used by the models with
+    // auxiliary inputs: faster-rcnn and mask-rcnn (image_info), license-plate-recognition-barrier-0001
+    // (sequence_index), MonoDETR (calib, img_sizes).
+    void FillAuxInputs(InferSlot *inference_slot,
+                       const std::map<std::string, InferenceBackend::InputLayerDesc::Ptr> &input_preprocessors);
+    // Changes the frame already in the request's image tensor, e.g. face alignment for a classifier.
+    void ModifyImageTensor(InferSlot *inference_slot,
+                           const std::map<std::string, InferenceBackend::InputLayerDesc::Ptr> &input_preprocessors);
 };

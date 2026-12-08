@@ -5,8 +5,8 @@
  ******************************************************************************/
 
 // OpenVinoImageInference::SubmitImage and what it needs: taking a free infer request, putting the frame into its input
-// tensor (software pre-processing, or bypass when the frame already fits the model), and starting the request once
-// the batch is full. See Flush() in openvino_image_inference.cpp for how a partly filled batch is started.
+// tensor (CPU pre-processing by the backend, or zero-copy when the frame needs none), and starting the request once
+// the batch is full. See LaunchCurrentSlot() in openvino_image_inference.cpp for how a partly filled batch is started.
 
 #include "openvino_image_inference.h"
 
@@ -84,9 +84,12 @@ Image MapOvTensorToImg(ov::Tensor &tensor, size_t batch_index) {
 
 } // namespace
 
-void OpenVinoImageInference::SubmitImageProcessing(const std::string &input_name, InferSlot *inference_slot,
-                                                   const Image &src_img, const InputImageLayerDesc::Ptr &pre_proc_info,
-                                                   const ImageTransformationParams::Ptr image_transform_info) {
+// Pre-processes the frame with the backend's CPU pre-processor into its batch index of the request's input tensor.
+// Used when IsZeroCopy() is false.
+void OpenVinoImageInference::PutImageCpuPreProcessed(const std::string &input_name, InferSlot *inference_slot,
+                                                     const Image &src_img,
+                                                     const InputImageLayerDesc::Ptr &pre_proc_info,
+                                                     const ImageTransformationParams::Ptr out_transform_info) {
     ITT_TASK(__FUNCTION__);
     assert(inference_slot);
 
@@ -98,22 +101,26 @@ void OpenVinoImageInference::SubmitImageProcessing(const std::string &input_name
     Image dst_img = MapOvTensorToImg(inference_slot->in_tensors.front().front(), batch_index);
     if (src_img.planes[0] != dst_img.planes[0]) { // only convert if different buffers
         try {
-            pre_processor_->Convert(src_img, dst_img, pre_proc_info, image_transform_info);
+            pre_processor_->Convert(src_img, dst_img, pre_proc_info, out_transform_info);
         } catch (const std::exception &e) {
             std::throw_with_nested(std::runtime_error("Failed while software frame preprocessing"));
         }
     }
 }
 
-void OpenVinoImageInference::BypassImageProcessing(const std::string &input_name, InferSlot *inference_slot,
-                                                   const Image &src_img, size_t batch_size) {
+// Passes the frame's memory to the request as an input tensor, without converting or copying it (IsZeroCopy()).
+// With batching, each frame adds its tensor to the slot's list, and the full list is given to the request with
+// set_input_tensors() when it reaches batch_size; LaunchCurrentSlot() pads and sets a batch that never fills.
+// The VA-API and D3D wrappers have already resized the frame and recorded that in its ImageTransformationParams.
+void OpenVinoImageInference::PutImageZeroCopy(const std::string &input_name, InferSlot *inference_slot,
+                                              const Image &src_img, size_t batch_size) {
     ITT_TASK(__FUNCTION__);
 
     auto ov_tensor = img_to_tensor_->ImageToTensors(src_img);
 
     if (batch_size > 1) {
         if (ov_tensor.size() != inference_slot->in_tensors.size())
-            throw std::runtime_error("BypassImageProcessing - unexpected number of tensors!");
+            throw std::runtime_error("PutImageZeroCopy - unexpected number of tensors!");
         size_t input_idx = 0;
         for (auto &t : ov_tensor) {
             inference_slot->in_tensors[input_idx].emplace_back(std::move(t));
@@ -139,16 +146,12 @@ void OpenVinoImageInference::BypassImageProcessing(const std::string &input_name
     }
 }
 
-bool OpenVinoImageInference::DoNeedImagePreProcessing(const InferenceBackend::ImagePtr image) {
-    if (pre_processor_.get() != nullptr)
-        return true;
+void OpenVinoImageInference::EnsureContiguousTensors(const InferenceBackend::ImagePtr image) {
+    if (!IsZeroCopy() || image == nullptr)
+        return;
 
-    if (image == nullptr)
-        return false;
-
-    // OV plugins exhibit low performance (serialization) when VA pre-processor generates non-contiguous tensors
-    // Add OpenCV pre-processor to compress non-contiguous tensors on top of VA pre-processor which does
-    // resize/crop/etc.
+    // VA pre-processing can leave strided frames, which the plugins handle slowly: add the OpenCV pre-processor to
+    // make them contiguous.
     if ((memory_type_ == MemoryType::SYSTEM) &&
         ((image->format == FourCC::FOURCC_RGBP) || (image->format == FourCC::FOURCC_BGRP))) {
 
@@ -156,44 +159,45 @@ bool OpenVinoImageInference::DoNeedImagePreProcessing(const InferenceBackend::Im
             GVA_WARNING("Force OPENCV preprocessor to convert non-contiguous tensors into contiguous memory location");
             pre_processor_.reset(
                 InferenceBackend::ImagePreprocessor::Create(InferenceBackend::ImagePreprocessorType::OPENCV, ""));
-            return true;
         }
     }
-
-    return false;
 }
 
-void OpenVinoImageInference::ApplyInputPreprocessors(
-    InferSlot *inference_slot, const std::map<std::string, InputLayerDesc::Ptr> &input_preprocessors) {
+// Fills the model inputs other than the image for the frame being submitted. Used by the models with auxiliary
+// inputs: faster-rcnn and mask-rcnn (image_info), license-plate-recognition-barrier-0001 (sequence_index), MonoDETR
+// (calib, img_sizes).
+void OpenVinoImageInference::FillAuxInputs(InferSlot *inference_slot,
+                                           const std::map<std::string, InputLayerDesc::Ptr> &input_preprocessors) {
     ITT_TASK(__FUNCTION__);
     assert(inference_slot && "Infer slot is null");
 
-    const size_t batch_index = inference_slot->buffers.size();
+    const bool single_input = prepared_model_.model->inputs().size() == 1;
 
     for (const auto &preprocessor : input_preprocessors) {
-        if (preprocessor.second == nullptr)
+        if (preprocessor.second == nullptr || preprocessor.first == KEY_image)
             continue;
 
-        if (preprocessor.first == KEY_image) {
-            if (!DoNeedImagePreProcessing(nullptr))
-                continue;
-        }
-
-        const auto &model_inputs = prepared_model_.model->inputs();
-        std::shared_ptr<OpenvinoInputTensor> input_tensor = nullptr;
-        if ((preprocessor.first == KEY_image) && (model_inputs.size() == 1) && !inference_slot->in_tensors.empty() &&
-            !inference_slot->in_tensors.front().empty()) {
-            input_tensor =
-                std::make_shared<OpenvinoInputTensor>(inference_slot->in_tensors.front().front(), batch_index);
-        } else if (model_inputs.size() == 1) {
-            input_tensor = std::make_shared<OpenvinoInputTensor>(inference_slot->infer_request.get_input_tensor());
-        } else {
-            input_tensor = std::make_shared<OpenvinoInputTensor>(
-                inference_slot->infer_request.get_tensor(preprocessor.second->name));
-        }
-
+        auto input_tensor = std::make_shared<OpenvinoInputTensor>(
+            single_input ? inference_slot->infer_request.get_input_tensor()
+                         : inference_slot->infer_request.get_tensor(preprocessor.second->name));
         preprocessor.second->preprocessor(input_tensor);
     }
+}
+
+// Changes the frame already in the request's image tensor, e.g. face alignment for a classifier. Only for CPU
+// pre-processed frames: zero-copy frames are not in the request's tensor, so there is nothing to change.
+void OpenVinoImageInference::ModifyImageTensor(InferSlot *inference_slot,
+                                               const std::map<std::string, InputLayerDesc::Ptr> &input_preprocessors) {
+    ITT_TASK(__FUNCTION__);
+    assert(inference_slot && "Infer slot is null");
+
+    const auto it = input_preprocessors.find(KEY_image);
+    if (it == input_preprocessors.cend() || it->second == nullptr)
+        return;
+
+    const size_t batch_index = inference_slot->buffers.size();
+    auto input_tensor = std::make_shared<OpenvinoInputTensor>(inference_slot->in_tensors.front().front(), batch_index);
+    it->second->preprocessor(input_tensor);
 }
 
 // Holds requests_mutex_ for the whole call, including the wait in Acquire() and the pre-processing. FreeSlot() and the
@@ -227,20 +231,25 @@ void OpenVinoImageInference::SubmitImage(
         prev_tensors.push_back(in_vec.size());
 
     try {
-        if (DoNeedImagePreProcessing(frame->GetImage())) {
-            SubmitImageProcessing(
-                image_layer_, inference_slot, *frame->GetImage(),
-                GetImagePreProcInfo(input_preprocessors), // contain operations order for Custom Image PreProcessing
-                frame->GetImageTransformationParams()     // during CIPP will be filling of crop and aspect-ratio
-                                                          // parameters
-            );
+        EnsureContiguousTensors(frame->GetImage());
+        if (!IsZeroCopy()) {
+            // The model-proc's resize, crop, padding and color space for the image input; null if it has none.
+            const auto pre_proc_info = GetImagePreProcInfo(input_preprocessors);
+            // Filled by the pre-processor with the resize, crop and padding it did, for mapping results to the frame.
+            const auto out_transform_info = frame->GetImageTransformationParams();
+            PutImageCpuPreProcessed(image_layer_, inference_slot, *frame->GetImage(), pre_proc_info, out_transform_info);
+            ModifyImageTensor(inference_slot, input_preprocessors);
         } else {
-            BypassImageProcessing(image_layer_, inference_slot, *frame->GetImage(), safe_convert<size_t>(batch_size_));
+            PutImageZeroCopy(image_layer_, inference_slot, *frame->GetImage(), safe_convert<size_t>(batch_size_));
         }
 
-        ApplyInputPreprocessors(inference_slot, input_preprocessors);
+        FillAuxInputs(inference_slot, input_preprocessors);
 
         inference_slot->buffers.push_back(frame);
+        if (inference_slot->buffers.size() == 1 && BatchTimeoutEnabled()) {
+            current_slot_started_ = std::chrono::steady_clock::now();
+            batch_timeout_cv_.notify_one();
+        }
     } catch (const std::exception &e) {
         GVA_ERROR("Pre-processing has failed: %s", e.what());
         // The slot stays the current one, holding only the frames that were there before this one. Drop this frame
