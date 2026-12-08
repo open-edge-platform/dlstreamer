@@ -33,8 +33,13 @@ OpenVinoImageInference::InferSlot *OpenVinoImageInference::AcquireSlotForNextFra
         return current;
 
     auto acquired = free_slots_.Acquire();
-    if (!acquired)
-        throw std::runtime_error("Inference is closed, cannot submit an image");
+    if (!acquired) {
+        if (free_slots_.IsClosed())
+            throw std::runtime_error("Inference is closed, cannot submit an image");
+        throw std::runtime_error("No inference request became free in " +
+                                 std::to_string(free_slots_.kAcquireTimeout.count()) +
+                                 " s: the inference requests of this model instance are not completing");
+    }
     current_slot_ = *acquired;
     return *acquired;
 }
@@ -170,9 +175,18 @@ void OpenVinoImageInference::Flush() {
     while (LaunchCurrentSlot(requests_lk)) {
     }
 
+    // Bounded: a request that never completes would otherwise hang the pipeline in its state change (and the process
+    // on exit) after the error it caused has already been reported.
+    constexpr std::chrono::seconds kFlushTimeout{30};
+    const auto deadline = std::chrono::steady_clock::now() + kFlushTimeout;
     while (frames_in_flight_ != 0) {
         // Nobody takes wait_mutex, so a notify can be missed: the timeout makes the loop check again.
         frames_done_.wait_for(wait_lk, std::chrono::seconds(1), [this] { return frames_in_flight_ == 0; });
+        if (frames_in_flight_ != 0 && std::chrono::steady_clock::now() >= deadline) {
+            GVA_ERROR("Flush: %u frame(s) still in flight after %ld s, giving up waiting for the inference requests",
+                      static_cast<unsigned>(frames_in_flight_), static_cast<long>(kFlushTimeout.count()));
+            break;
+        }
     }
 }
 

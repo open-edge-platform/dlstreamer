@@ -10,6 +10,7 @@
 #include <gst/gst.h>
 #include <map>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,22 @@ class Allocator;
 class InputLayerDesc;
 class InputImageLayerDesc;
 class ImageTransformationParams;
+
+// Synchronising the decoded source frame failed in a way that concerns this one frame only (VA-API: vaSyncSurface on
+// the decoder's surface returned VA_STATUS_ERROR_DECODING_ERROR, or VA_STATUS_ERROR_OPERATION_FAILED while the device
+// recovers from another client's crash). The frame is already decoded and the stream goes on normally, so the caller
+// can skip it instead of failing. `status` is the VA status code, for the log.
+class FrameSyncError : public std::runtime_error {
+  public:
+    FrameSyncError(const std::string &what, int status) : std::runtime_error(what), status_(status) {
+    }
+    int status() const {
+        return status_;
+    }
+
+  private:
+    int status_;
+};
 
 using InferenceConfig = std::map<std::string, std::map<std::string, std::string>>;
 
