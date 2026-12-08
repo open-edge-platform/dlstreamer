@@ -44,6 +44,7 @@ class ImageToTensorConverter {
 
     ov::Tensor ImageRgbpToTensor(const Image &image);
     ov::Tensor ImageRgbpDmabufToNpuTensor(const Image &image);
+    ov::Tensor ImageRgbpClBufferToTensor(const Image &image);
     ov::Tensor ImageBgrxToTensor(const Image &image);
     std::vector<ov::Tensor> ImageNv12ToTensor(const Image &image);
     std::vector<ov::Tensor> ImageNv12SurfaceToTensor(const Image &image);

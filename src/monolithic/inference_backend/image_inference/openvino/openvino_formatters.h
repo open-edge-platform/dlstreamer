@@ -57,6 +57,9 @@ struct fmt::formatter<InferenceBackend::ImagePreprocessorType> : formatter<strin
         case ImagePreprocessorType::VULKAN:
             name = "Vulkan System Memory";
             break;
+        case ImagePreprocessorType::VULKAN_SURFACE_SHARING:
+            name = "Vulkan Surface Sharing";
+            break;
         }
         return formatter<string_view>::format(name, ctx);
     }

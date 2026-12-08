@@ -17,16 +17,20 @@ class ThreadPool;
 namespace InferenceBackend {
 
 class VulkanPreproc;
+class VulkanSurfaceSharing;
 struct VulkanImage;
 
 // pre-process-backend=vulkan: memory:VulkanImage NV12 frames are converted to the model input (RGBP / BGRP) by a
 // compute shader on the decoder's Vulkan device and passed to OpenVINO as host tensors. Same model as the VA
 // backend: the streaming thread submits without waiting, a thread-pool task waits for the dispatch and starts
 // the inference.
+// pre-process-backend=vulkan-surface-sharing: same, but the outputs stay on the GPU and are passed to OpenVINO as
+// OpenCL buffers (VulkanSurfaceSharing). Falls back to the host output if the frames' device cannot share them.
 class ImageInferenceAsyncVulkan : public ImageInference {
   public:
+    // cl_context: OpenCL context of OpenVINO's remote context for vulkan-surface-sharing, nullptr for vulkan.
     ImageInferenceAsyncVulkan(const InferenceBackend::InferenceConfig &config, ImageInference::Ptr inference,
-                              ErrorHandlingFunc error_handler);
+                              ErrorHandlingFunc error_handler, void *cl_context = nullptr);
     ~ImageInferenceAsyncVulkan() override;
 
     void SubmitImage(IFrameBase::Ptr frame,
@@ -52,6 +56,9 @@ class ImageInferenceAsyncVulkan : public ImageInference {
     // which return their buffer to it when the inference releases them.
     std::shared_ptr<VulkanPreproc> _preproc;
     std::mutex _preproc_mutex;
+    void *_cl_context = nullptr;
+    // Set on the first frame if the outputs are shared with OpenVINO, see GetPreproc()
+    std::shared_ptr<VulkanSurfaceSharing> _sharing;
     std::unique_ptr<ThreadPool> _thread_pool;
 
     VulkanPreproc &GetPreproc(const Image &src);

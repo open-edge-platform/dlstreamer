@@ -221,6 +221,7 @@ ImageInputInfo DescribeImageInput(const Preparation &p) {
     switch (p.memory_type) {
     case MemoryType::SYSTEM:
     case MemoryType::DMA_BUFFER:
+    case MemoryType::VULKAN:
         if (p.model_format == "BGR")
             info.format = FourCC::FOURCC_BGRP;
         else
@@ -301,7 +302,7 @@ void ConfigureImageInput(Preparation &p, const ConfigHelper &config, ov::preproc
     // OPENCV, VAAPI, D3D and VULKAN pre-processors handle color conversion and scaling, input tensors in NCHW format
     if (pp_type == ImagePreprocessorType::OPENCV || pp_type == ImagePreprocessorType::VAAPI_SYSTEM ||
         pp_type == ImagePreprocessorType::D3D11 || pp_type == ImagePreprocessorType::D3D12 ||
-        pp_type == ImagePreprocessorType::VULKAN) {
+        pp_type == ImagePreprocessorType::VULKAN || pp_type == ImagePreprocessorType::VULKAN_SURFACE_SHARING) {
         input.tensor().set_layout("NCHW");
     }
 

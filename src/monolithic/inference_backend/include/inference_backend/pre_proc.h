@@ -21,7 +21,8 @@ enum class ImagePreprocessorType : int {
     D3D11_SURFACE_SHARING,
     D3D12,
     D3D12_SURFACE_SHARING,
-    VULKAN
+    VULKAN,
+    VULKAN_SURFACE_SHARING
 };
 class ImagePreprocessor {
   public:

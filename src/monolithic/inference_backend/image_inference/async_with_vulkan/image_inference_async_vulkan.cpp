@@ -10,6 +10,7 @@
 #include "inference_backend/logger.h"
 #include "thread_pool.h"
 #include "vulkan_preproc.h"
+#include "vulkan_surface_sharing.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -29,11 +30,32 @@ getImagePreProcInfo(const std::map<std::string, InferenceBackend::InputLayerDesc
     return nullptr;
 }
 
+// nullptr if the frames' device can't share its outputs with OpenVINO's OpenCL context
+std::shared_ptr<VulkanSurfaceSharing> CreateSurfaceSharing(GstVulkanDevice *device, void *cl_context) {
+    try {
+        std::string reason;
+        if (!VulkanPreproc::CanExportDmaBuf(device, reason))
+            throw std::runtime_error(reason);
+        auto sharing = std::make_shared<VulkanSurfaceSharing>(cl_context);
+        uint8_t uuid[VK_UUID_SIZE];
+        VulkanPreproc::GetDeviceUUID(device, uuid);
+        if (!sharing->IsSameDevice(uuid))
+            throw std::runtime_error("the frames and the OpenVINO device are not on the same GPU");
+        return sharing;
+    } catch (const std::exception &e) {
+        GVA_WARNING("'pre-process-backend=vulkan-surface-sharing' not available: %s. Falling back to the host "
+                    "output of 'pre-process-backend=vulkan'",
+                    e.what());
+        return nullptr;
+    }
+}
+
 } // namespace
 
 ImageInferenceAsyncVulkan::ImageInferenceAsyncVulkan(const InferenceBackend::InferenceConfig &config,
-                                                     ImageInference::Ptr inference, ErrorHandlingFunc error_handler)
-    : _inference(std::move(inference)), _error_handler(std::move(error_handler)) {
+                                                     ImageInference::Ptr inference, ErrorHandlingFunc error_handler,
+                                                     void *cl_context)
+    : _inference(std::move(inference)), _error_handler(std::move(error_handler)), _cl_context(cl_context) {
     if (!_inference)
         throw std::invalid_argument("Invalid inference object.");
 
@@ -68,8 +90,23 @@ VulkanPreproc &ImageInferenceAsyncVulkan::GetPreproc(const Image &src) {
         size_t width = 0, height = 0, batch_size = 0;
         int format = 0, memory_type = 0;
         _inference->GetModelImageInputInfo(width, height, batch_size, format, memory_type);
-        _preproc = std::make_shared<VulkanPreproc>(device, static_cast<uint32_t>(width),
-                                                   static_cast<uint32_t>(height), format, _pool_size);
+        if (_cl_context)
+            _sharing = CreateSurfaceSharing(device, _cl_context);
+        if (_sharing) {
+            try {
+                _preproc = std::make_shared<VulkanPreproc>(device, static_cast<uint32_t>(width),
+                                                           static_cast<uint32_t>(height), format, _pool_size, true);
+                GVA_INFO("Vulkan pre-processing: outputs shared with OpenVINO through OpenCL");
+            } catch (const std::exception &e) {
+                GVA_WARNING("'pre-process-backend=vulkan-surface-sharing' not available: %s. Falling back to the "
+                            "host output of 'pre-process-backend=vulkan'",
+                            e.what());
+                _sharing.reset();
+            }
+        }
+        if (!_preproc)
+            _preproc = std::make_shared<VulkanPreproc>(device, static_cast<uint32_t>(width),
+                                                       static_cast<uint32_t>(height), format, _pool_size);
     } else if (_preproc->Device() != device) {
         throw std::invalid_argument("Vulkan pre-processing: all frames must come from the same Vulkan device");
     }
@@ -79,10 +116,30 @@ VulkanPreproc &ImageInferenceAsyncVulkan::GetPreproc(const Image &src) {
 void ImageInferenceAsyncVulkan::SubmitInference(VulkanImage *dst, IFrameBase::Ptr frame,
                                                 const std::map<std::string, InputLayerDesc::Ptr> &input_preprocessors) {
     std::shared_ptr<VulkanPreproc> preproc = _preproc;
+    std::shared_ptr<VulkanSurfaceSharing> sharing = _sharing;
     try {
-        Image mapped = preproc->Map(*dst);
+        std::unique_ptr<Image> image;
+        if (sharing) {
+            preproc->Wait(*dst);
+            image = std::make_unique<Image>();
+            image->type = MemoryType::VULKAN;
+            image->gst_vulkan_buffer = nullptr;
+            image->format = preproc->Fourcc();
+            image->width = preproc->Width();
+            image->height = preproc->Height();
+            image->size = static_cast<uint32_t>(preproc->OutputSize());
+            // Called by OpenVINO with the OpenCL context of its remote context
+            image->create_cl_buffer = [preproc, sharing, dst](void *cl_context) -> void * {
+                if (cl_context != sharing->Context())
+                    throw std::runtime_error("Vulkan surface sharing: OpenVINO uses another OpenCL context");
+                return sharing->CopyOutput(
+                    dst, [&preproc, dst]() { return preproc->ExportDmaBuf(*dst); }, preproc->OutputSize());
+            };
+        } else {
+            image = std::make_unique<Image>(preproc->Map(*dst));
+        }
         // Replaces the source image, which releases the input frame
-        frame->SetImage(std::shared_ptr<Image>(new Image(mapped), [preproc, dst](Image *img) {
+        frame->SetImage(std::shared_ptr<Image>(image.release(), [preproc, dst](Image *img) {
             delete img;
             preproc->ReleaseBuffer(dst);
         }));

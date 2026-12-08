@@ -43,6 +43,8 @@ std::vector<ov::Tensor> ImageToTensorConverter::ImageToTensors(const Image &imag
     case FourCC::FOURCC_BGRP:
         if (image.type == MemoryType::DMA_BUFFER)
             return {ImageRgbpDmabufToNpuTensor(image)};
+        if (image.create_cl_buffer)
+            return {ImageRgbpClBufferToTensor(image)};
         return {ImageRgbpToTensor(image)};
 
     case FourCC::FOURCC_BGRA:
@@ -213,6 +215,17 @@ std::vector<ov::Tensor> ImageToTensorConverter::ImageD3dBgrxSurfaceToTensor(cons
     auto *cl_ctx = gpu_context_->handle(dlstreamer::OpenVINOContext::key::cl_context);
     auto *cl_buf = static_cast<cl_mem>(image.create_cl_buffer(cl_ctx));
     return {cl_rmt_ctx.create_tensor(ov::element::u8, {1, image.height, image.width, 4}, cl_buf)};
+}
+
+// Planar RGB / BGR in an OpenCL buffer of OpenVINO's context, provided by the producer (vulkan-surface-sharing).
+ov::Tensor ImageToTensorConverter::ImageRgbpClBufferToTensor(const Image &image) {
+    if (!gpu_context_)
+        throw std::runtime_error("OpenCL buffer input requires a GPU device with an OpenVINO™ remote context");
+    auto cl_rmt_ctx = gpu_context_->remote_context<ov::intel_gpu::ocl::ClContext>();
+    auto *cl_ctx = gpu_context_->handle(dlstreamer::OpenVINOContext::key::cl_context);
+    auto *cl_buf = static_cast<cl_mem>(image.create_cl_buffer(cl_ctx));
+    return cl_rmt_ctx.create_tensor(ov::element::u8, {1, GetChannelsNum(image.format), image.height, image.width},
+                                    cl_buf);
 }
 
 std::vector<ov::Tensor> ImageToTensorConverter::ImageI420ToTensor(const Image &image) const {

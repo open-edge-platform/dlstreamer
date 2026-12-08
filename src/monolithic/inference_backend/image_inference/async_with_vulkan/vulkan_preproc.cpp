@@ -9,6 +9,8 @@
 #include "inference_backend/logger.h"
 
 #include <algorithm>
+#include <cstring>
+#include <initializer_list>
 #include <stdexcept>
 #include <string>
 
@@ -21,6 +23,8 @@ const uint32_t kShaderCode[] =
     ;
 
 constexpr uint32_t kWorkgroupSize = 16; // local_size_x / local_size_y of the shader
+
+constexpr VkBufferUsageFlags kOutputUsage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
 
 // Layout of the shader push constants
 struct PushConstants {
@@ -171,27 +175,26 @@ Regions ComputeRegions(const Image &src, int dst_width, int dst_height, const In
     return r;
 }
 
-uint32_t FindMemoryType(VkPhysicalDevice gpu, uint32_t type_bits) {
+// First memory type with all the flags of the earliest entry of `wanted` that has one.
+uint32_t FindMemoryType(VkPhysicalDevice gpu, uint32_t type_bits, std::initializer_list<VkMemoryPropertyFlags> wanted) {
     VkPhysicalDeviceMemoryProperties props;
     vkGetPhysicalDeviceMemoryProperties(gpu, &props);
-    // Host-cached first: OpenVINO reads the output on the CPU.
-    const VkMemoryPropertyFlags wanted[] = {
-        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
-        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT};
     for (VkMemoryPropertyFlags flags : wanted) {
         for (uint32_t i = 0; i < props.memoryTypeCount; i++) {
             if ((type_bits & (1u << i)) && (props.memoryTypes[i].propertyFlags & flags) == flags)
                 return i;
         }
     }
-    throw std::runtime_error("Vulkan pre-processing: no host-visible coherent memory type");
+    throw std::runtime_error("Vulkan pre-processing: no suitable memory type for the output");
 }
 
 } // namespace
 
-VulkanPreproc::VulkanPreproc(GstVulkanDevice *device, uint32_t width, uint32_t height, int fourcc, size_t pool_size)
+VulkanPreproc::VulkanPreproc(GstVulkanDevice *device, uint32_t width, uint32_t height, int fourcc, size_t pool_size,
+                             bool export_dmabuf)
     : _device(static_cast<GstVulkanDevice *>(gst_object_ref(device))), _vk_device(device->device), _width(width),
-      _height(height), _fourcc(fourcc), _plane_stride(static_cast<VkDeviceSize>(width) * height) {
+      _height(height), _fourcc(fourcc), _plane_stride(static_cast<VkDeviceSize>(width) * height),
+      _export_dmabuf(export_dmabuf) {
     if (fourcc != FOURCC_RGBP && fourcc != FOURCC_BGRP)
         throw std::invalid_argument("Vulkan pre-processing: model input must be RGBP or BGRP");
     try {
@@ -200,15 +203,61 @@ VulkanPreproc::VulkanPreproc(GstVulkanDevice *device, uint32_t width, uint32_t h
         Cleanup();
         throw;
     }
-    GVA_INFO("Vulkan pre-processing: %ux%u %s, pool size %zu", _width, _height,
-             _fourcc == FOURCC_BGRP ? "BGRP" : "RGBP", pool_size);
+    GVA_INFO("Vulkan pre-processing: %ux%u %s, pool size %zu, output %s", _width, _height,
+             _fourcc == FOURCC_BGRP ? "BGRP" : "RGBP", pool_size,
+             _export_dmabuf ? "device-local DMA-BUF" : "host-visible");
 }
 
 VulkanPreproc::~VulkanPreproc() {
     Cleanup();
 }
 
+bool VulkanPreproc::CanExportDmaBuf(GstVulkanDevice *device, std::string &reason) {
+    // GStreamer does not enable these on the devices it creates itself.
+    for (const char *extension : {VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME}) {
+        if (!gst_vulkan_device_is_extension_enabled(device, extension)) {
+            reason = std::string("extension ") + extension + " is not enabled on the Vulkan device of the frames";
+            return false;
+        }
+    }
+
+    VkPhysicalDeviceExternalBufferInfo info = {};
+    info.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_BUFFER_INFO;
+    info.usage = kOutputUsage;
+    info.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+    VkExternalBufferProperties props = {};
+    props.sType = VK_STRUCTURE_TYPE_EXTERNAL_BUFFER_PROPERTIES;
+    vkGetPhysicalDeviceExternalBufferProperties(gst_vulkan_device_get_physical_device(device), &info, &props);
+    if (!(props.externalMemoryProperties.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT)) {
+        reason = "the Vulkan device cannot export storage buffers as DMA-BUF";
+        return false;
+    }
+    return true;
+}
+
+void VulkanPreproc::GetDeviceUUID(GstVulkanDevice *device, uint8_t uuid[VK_UUID_SIZE]) {
+    VkPhysicalDeviceIDProperties id = {};
+    id.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
+    VkPhysicalDeviceProperties2 props = {};
+    props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    props.pNext = &id;
+    vkGetPhysicalDeviceProperties2(gst_vulkan_device_get_physical_device(device), &props);
+    std::memcpy(uuid, id.deviceUUID, VK_UUID_SIZE);
+}
+
 void VulkanPreproc::Init(size_t pool_size) {
+    if (_export_dmabuf) {
+        std::string reason;
+        if (!CanExportDmaBuf(_device, reason))
+            throw std::runtime_error("Vulkan pre-processing: " + reason);
+        _get_memory_fd =
+            reinterpret_cast<PFN_vkGetMemoryFdKHR>(gst_vulkan_device_get_proc_address(_device, "vkGetMemoryFdKHR"));
+        if (!_get_memory_fd)
+            throw std::runtime_error("Vulkan pre-processing: vkGetMemoryFdKHR not available");
+        if (gst_vulkan_device_is_extension_enabled(_device, VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME))
+            _foreign_queue_family = VK_QUEUE_FAMILY_FOREIGN_EXT;
+    }
+
     VkPhysicalDevice gpu = gst_vulkan_device_get_physical_device(_device);
     VkPhysicalDeviceVulkan12Features features12 = {};
     features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
@@ -328,24 +377,49 @@ void VulkanPreproc::CreateImages(size_t pool_size) {
         // Cleanup() releases what is already in _images
         _images.push_back(std::move(image));
 
+        VkExternalMemoryBufferCreateInfo external_info = {};
+        external_info.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO;
+        external_info.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
         VkBufferCreateInfo buffer_info = {};
         buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        buffer_info.pNext = _export_dmabuf ? &external_info : nullptr;
         buffer_info.size = _plane_stride * 3;
-        buffer_info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        buffer_info.usage = kOutputUsage;
         buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
         check(vkCreateBuffer(_vk_device, &buffer_info, nullptr, &img->buffer), "vkCreateBuffer");
 
         VkMemoryRequirements requirements;
         vkGetBufferMemoryRequirements(_vk_device, img->buffer, &requirements);
+        VkMemoryDedicatedAllocateInfo dedicated_info = {};
+        dedicated_info.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO;
+        dedicated_info.buffer = img->buffer;
+        VkExportMemoryAllocateInfo export_info = {};
+        export_info.sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO;
+        export_info.pNext = &dedicated_info;
+        export_info.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
         VkMemoryAllocateInfo alloc_info = {};
         alloc_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        alloc_info.pNext = _export_dmabuf ? &export_info : nullptr;
         alloc_info.allocationSize = requirements.size;
-        alloc_info.memoryTypeIndex = FindMemoryType(gpu, requirements.memoryTypeBits);
+        if (_export_dmabuf) {
+            // Read by OpenVINO on the GPU only
+            alloc_info.memoryTypeIndex =
+                FindMemoryType(gpu, requirements.memoryTypeBits, {VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0});
+        } else {
+            // Host-cached first: OpenVINO reads the output on the CPU.
+            alloc_info.memoryTypeIndex = FindMemoryType(
+                gpu, requirements.memoryTypeBits,
+                {VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+                     VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
+                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT});
+        }
         check(vkAllocateMemory(_vk_device, &alloc_info, nullptr, &img->memory), "vkAllocateMemory");
         check(vkBindBufferMemory(_vk_device, img->buffer, img->memory, 0), "vkBindBufferMemory");
-        void *data = nullptr;
-        check(vkMapMemory(_vk_device, img->memory, 0, VK_WHOLE_SIZE, 0, &data), "vkMapMemory");
-        img->data = static_cast<uint8_t *>(data);
+        if (!_export_dmabuf) {
+            void *data = nullptr;
+            check(vkMapMemory(_vk_device, img->memory, 0, VK_WHOLE_SIZE, 0, &data), "vkMapMemory");
+            img->data = static_cast<uint8_t *>(data);
+        }
 
         VkDescriptorSetAllocateInfo set_info = {};
         set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
@@ -564,17 +638,28 @@ void VulkanPreproc::Convert(const Image &src, VulkanImage &dst, const InputImage
             vkCmdDispatch(cmd, (_width + kWorkgroupSize - 1) / kWorkgroupSize,
                           (_height + kWorkgroupSize - 1) / kWorkgroupSize, 1);
 
-            // Make the output visible to the host after the fence
-            VkBufferMemoryBarrier host_barrier = {};
-            host_barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
-            host_barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-            host_barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
-            host_barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            host_barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            host_barrier.buffer = dst.buffer;
-            host_barrier.size = VK_WHOLE_SIZE;
-            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 0, nullptr,
-                                 1, &host_barrier, 0, nullptr);
+            VkBufferMemoryBarrier out_barrier = {};
+            out_barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+            out_barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+            out_barrier.buffer = dst.buffer;
+            out_barrier.size = VK_WHOLE_SIZE;
+            VkPipelineStageFlags out_stage;
+            if (_export_dmabuf) {
+                // Release to OpenCL, which reads the output after the fence. No acquire before the next
+                // dispatch: the output is overwritten entirely, its previous content is not needed.
+                out_barrier.dstAccessMask = 0;
+                out_barrier.srcQueueFamilyIndex = _queue->family;
+                out_barrier.dstQueueFamilyIndex = _foreign_queue_family;
+                out_stage = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+            } else {
+                // Make the output visible to the host after the fence
+                out_barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+                out_barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                out_barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                out_stage = VK_PIPELINE_STAGE_HOST_BIT;
+            }
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, out_stage, 0, 0, nullptr, 1, &out_barrier,
+                                 0, nullptr);
             gst_vulkan_command_buffer_unlock(op->cmd_buf);
         } catch (...) {
             gst_vulkan_operation_reset(op);
@@ -590,11 +675,29 @@ void VulkanPreproc::Convert(const Image &src, VulkanImage &dst, const InputImage
     }
 }
 
-Image VulkanPreproc::Map(VulkanImage &dst) {
+void VulkanPreproc::Wait(VulkanImage &dst) {
     if (!gst_vulkan_operation_wait(dst.operation))
         throw std::runtime_error("Vulkan pre-processing: waiting for the dispatch failed");
     vkDestroyImageView(_vk_device, dst.src_view, nullptr);
     dst.src_view = VK_NULL_HANDLE;
+}
+
+int VulkanPreproc::ExportDmaBuf(VulkanImage &image) {
+    if (!_export_dmabuf)
+        throw std::logic_error("Vulkan pre-processing: the outputs are not exportable");
+    VkMemoryGetFdInfoKHR info = {};
+    info.sType = VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR;
+    info.memory = image.memory;
+    info.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+    int fd = -1;
+    check(_get_memory_fd(_vk_device, &info, &fd), "vkGetMemoryFdKHR");
+    return fd;
+}
+
+Image VulkanPreproc::Map(VulkanImage &dst) {
+    if (_export_dmabuf)
+        throw std::logic_error("Vulkan pre-processing: exported outputs are not mapped");
+    Wait(dst);
 
     Image image;
     image.type = MemoryType::SYSTEM;
