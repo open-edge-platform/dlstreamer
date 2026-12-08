@@ -4,8 +4,9 @@
  * SPDX-License-Identifier: MIT
  ******************************************************************************/
 
-// OpenVinoImageInference: the pool of infer requests and what surrounds running them: construction, the completion
-// callback, Flush/Close and the model queries. Submitting frames is in openvino_image_inference_submit.cpp.
+// OpenVinoImageInference: set-up, the completion callback and the model queries. Batching (submitting frames, starting
+// batches, Flush/Close) is in openvino_image_inference_batching.cpp, and preparing the request's input tensors for a
+// frame in openvino_image_inference_inputs.cpp.
 
 #include "gst/gststructure.h"
 #include "inference_backend/image_inference.h"
@@ -111,7 +112,7 @@ OpenVinoImageInference::OpenVinoImageInference(const InferenceBackend::Inference
         for (int i = 0; i < nireq_; i++) {
             auto &inference_slot = inference_slots_.emplace_back(std::make_unique<InferSlot>());
             inference_slot->infer_request = compiled_model_.create_infer_request();
-            inference_slot->in_tensors.resize(prepared_model_.model->inputs().size());
+            inference_slot->per_input_batches.resize(prepared_model_.model->inputs().size());
             SetCompletionCallback(inference_slot.get());
             free_slots_.Release(inference_slot.get());
         }
@@ -136,21 +137,6 @@ OpenVinoImageInference::OpenVinoImageInference(const InferenceBackend::Inference
 OpenVinoImageInference::~OpenVinoImageInference() {
     GVA_DEBUG("Image Inference destruct");
     Close();
-}
-
-void OpenVinoImageInference::FreeSlot(InferSlot *inference_slot) {
-    const size_t frame_count = inference_slot->buffers.size();
-    inference_slot->buffers.clear();
-    for (auto &in_vec : inference_slot->in_tensors) {
-        in_vec.clear();
-    }
-    free_slots_.Release(inference_slot);
-    frames_in_flight_ -= frame_count;
-    frames_done_.notify_all();
-}
-
-bool OpenVinoImageInference::IsQueueFull() {
-    return !current_slot_ && !free_slots_.HasFree();
 }
 
 const std::string &OpenVinoImageInference::GetModelName() const {
@@ -240,97 +226,6 @@ bool OpenVinoImageInference::IsNpuStridedInputSupported() {
     } catch (const std::exception &e) {
         GVA_WARNING("Could not query NPU supported properties: %s", e.what());
         return false;
-    }
-}
-
-void OpenVinoImageInference::LaunchCurrentSlot() {
-    InferSlot *inference_slot = current_slot_.exchange(nullptr);
-    if (!inference_slot)
-        return;
-    if (inference_slot->buffers.empty()) {
-        free_slots_.Release(inference_slot);
-        return;
-    }
-
-    try {
-        // Without a backend pre-processor each frame is passed as a tensor of its own, and set_input_tensors needs
-        // batch_size of them: pad a partial batch with its last frame, the results for the padding are dropped. With
-        // one, frames are written into the request's own batch tensor, so there is nothing to pad.
-        if (batch_size_ > 1 && IsZeroCopy()) {
-            size_t input_idx = 0;
-            for (auto &input_vec : inference_slot->in_tensors) {
-                for (int i = input_vec.size(); i < batch_size_; i++)
-                    input_vec.push_back(input_vec.back());
-                // FIXME: move?
-                inference_slot->infer_request.set_input_tensors(input_idx, input_vec);
-                input_idx++;
-            }
-        }
-
-        inference_slot->StartAsync();
-    } catch (const std::exception &e) {
-        GVA_ERROR("Couldn't start inference of a partial batch: %s", e.what());
-        this->handle_error_(inference_slot->buffers);
-        FreeSlot(inference_slot);
-    }
-}
-
-void OpenVinoImageInference::BatchTimeoutLoop() {
-    const auto timeout = std::chrono::milliseconds(batch_timeout_);
-    std::unique_lock<std::mutex> lk(requests_mutex_);
-    while (!stop_batch_timeout_) {
-        const InferSlot *inference_slot = current_slot_;
-        if (!inference_slot || inference_slot->buffers.empty()) {
-            batch_timeout_cv_.wait(lk);
-            continue;
-        }
-
-        const auto deadline = current_slot_started_ + timeout;
-        if (std::chrono::steady_clock::now() < deadline) {
-            batch_timeout_cv_.wait_until(lk, deadline);
-            continue;
-        }
-
-        GVA_DEBUG("batch-timeout: starting a batch of %zu of %d frames", inference_slot->buffers.size(), batch_size_);
-        LaunchCurrentSlot();
-    }
-}
-
-void OpenVinoImageInference::StopBatchTimeoutThread() {
-    {
-        std::lock_guard<std::mutex> lk(requests_mutex_);
-        stop_batch_timeout_ = true;
-    }
-    batch_timeout_cv_.notify_all();
-    if (batch_timeout_thread_.joinable())
-        batch_timeout_thread_.join();
-}
-
-void OpenVinoImageInference::Flush() {
-    ITT_TASK(__FUNCTION__);
-
-    // Flush can be executed by several threads for one InferenceImpl instance, so it must be synchronous.
-    std::unique_lock<std::mutex> requests_lk(requests_mutex_);
-
-    // Only for the wait below: requests_mutex_ stays held, so no frame is submitted while flushing.
-    std::mutex wait_mutex;
-    std::unique_lock<std::mutex> wait_lk(wait_mutex);
-
-    LaunchCurrentSlot();
-
-    while (frames_in_flight_ != 0) {
-        // Nobody takes wait_mutex, so a notify can be missed: the timeout makes the loop check again.
-        frames_done_.wait_for(wait_lk, std::chrono::seconds(1), [this] { return frames_in_flight_ == 0; });
-    }
-}
-
-void OpenVinoImageInference::Close() {
-    // Wake a thread that waits in SubmitImage for a free request, so it does not block the Flush below.
-    free_slots_.Close();
-    StopBatchTimeoutThread();
-    Flush();
-    for (auto &inference_slot : inference_slots_) {
-        inference_slot->infer_request.set_callback([](std::exception_ptr) {});
     }
 }
 
