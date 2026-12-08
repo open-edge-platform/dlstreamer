@@ -62,6 +62,9 @@ namespace {
 
 const int DEFAULT_GPU_DRM_ID = 128;          // -> /dev/dri/renderD128
 const int MAX_STREAMS_SHARING_VADISPLAY = 4; // Maximum number of streams sharing the same VADisplay context
+// How long the oldest frame of an element may wait for its inference request before the element fails. Model
+// compilation happens before the first frame; a single inference takes milliseconds to a few seconds.
+constexpr std::chrono::seconds kStuckInferenceTimeout{30};
 
 inline std::shared_ptr<Allocator> CreateAllocator(const char *const allocator_name) {
     std::shared_ptr<Allocator> allocator;
@@ -1461,8 +1464,26 @@ void InferenceImpl::DrainOutput(GvaBaseInference *element, bool wait_all) {
         if (frame == output_frames.end())
             return;
         if (frame->inference_count != 0 || frame->pushing) {
-            if (!wait_all)
+            if (!wait_all) {
+                // An inference request that never completes (issue #1240: seen on NPU, with no error anywhere) keeps
+                // this frame here and, in order, every later frame of the element, while the stream keeps submitting:
+                // each retained frame pins a decoded surface and the process grows until the host runs out of memory.
+                // Nothing else notices, because the other requests of the instance keep completing. Fail the element
+                // with a clear message instead.
+                const auto waited = std::chrono::steady_clock::now() - frame->queued_at;
+                if (frame->inference_count != 0 && waited > kStuckInferenceTimeout) {
+                    const auto waiting = std::count_if(frame, output_frames.end(),
+                                                       [element](const OutputFrame &f) { return f.filter == element; });
+                    throw std::runtime_error(
+                        "Inference request of element '" + std::string(GST_ELEMENT_NAME(element)) +
+                        "' has not completed for " +
+                        std::to_string(std::chrono::duration_cast<std::chrono::seconds>(waited).count()) + " s; " +
+                        std::to_string(waiting) + " frames of this element are waiting (model instance '" +
+                        std::string(element->model_instance_id ? element->model_instance_id : "") +
+                        "', stuck inference request)");
+                }
                 return;
+            }
             if (output_frames_cv.wait_until(lock, deadline) == std::cv_status::timeout) {
                 GVA_WARNING("<%s>: output frames still pending at EOS/flush", GST_ELEMENT_NAME(element));
                 return;
@@ -1669,28 +1690,38 @@ void InferenceImpl::PushOutput() {
 
 void InferenceImpl::RecordClassificationHistory(const OutputFrame &frame) {
     for (const std::shared_ptr<InferenceFrame> &inference_roi : frame.inference_rois) {
-        gint meta_id = 0;
-        if (inference_roi->roi.id >= 0) {
-            GMutexLockGuard guard(&inference_roi->gva_base_inference->meta_mutex);
-            GstAnalyticsRelationMeta *relation_meta = gst_buffer_get_analytics_relation_meta(inference_roi->buffer);
-            if (!relation_meta) {
-                throw std::runtime_error("Failed to find relation meta");
+        try {
+            gint meta_id = 0;
+            if (inference_roi->roi.id >= 0) {
+                GMutexLockGuard guard(&inference_roi->gva_base_inference->meta_mutex);
+                GstAnalyticsRelationMeta *relation_meta = gst_buffer_get_analytics_relation_meta(inference_roi->buffer);
+                if (!relation_meta) {
+                    throw std::runtime_error("Failed to find relation meta");
+                }
+
+                GstAnalyticsODMtd od_mtd;
+                if (!gst_analytics_relation_meta_get_od_mtd(relation_meta, inference_roi->roi.id, &od_mtd)) {
+                    throw std::runtime_error("Failed to find od metadata");
+                }
+
+                if (!post_processing::sameRegion(&od_mtd, &inference_roi->roi)) {
+                    throw std::runtime_error("Roi and od meta are not the same region");
+                }
+
+                get_od_id(od_mtd, &meta_id);
             }
 
-            GstAnalyticsODMtd od_mtd;
-            if (!gst_analytics_relation_meta_get_od_mtd(relation_meta, inference_roi->roi.id, &od_mtd)) {
-                throw std::runtime_error("Failed to find od metadata");
+            for (const GstStructure *roi_classification : inference_roi->roi_classifications) {
+                UpdateClassificationHistory(meta_id, frame.filter, roi_classification);
             }
-
-            if (!post_processing::sameRegion(&od_mtd, &inference_roi->roi)) {
-                throw std::runtime_error("Roi and od meta are not the same region");
-            }
-
-            get_od_id(od_mtd, &meta_id);
-        }
-
-        for (const GstStructure *roi_classification : inference_roi->roi_classifications) {
-            UpdateClassificationHistory(meta_id, frame.filter, roi_classification);
+        } catch (const std::exception &e) {
+            // Called from the inference completion callback too, where an exception is only logged: the frame would
+            // then never be delivered and hold back every later frame of its element (issue #1240). Deliver it
+            // without the classification history update for this region instead.
+            GVA_ERROR("Element '%s': region %d of frame %" GST_TIME_FORMAT
+                      " is delivered without classification history update: %s",
+                      GST_ELEMENT_NAME(frame.filter), inference_roi->roi.id,
+                      GST_TIME_ARGS(GST_BUFFER_PTS(frame.buffer)), e.what());
         }
     }
 }
