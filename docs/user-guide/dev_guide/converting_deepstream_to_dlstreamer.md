@@ -439,11 +439,11 @@ elements to Deep Learning Streamer elements or GStreamer.
 
 | DeepStream Element | DL Streamer Element |
 | --- | --- |
-| [nvinfer](https://docs.nvidia.com/metropolis/deepstream/dev-guide/text/DS_plugin_gst-nvinfer.html) | [gvadetect](../elements/gvadetect), [gvaclassify](../elements/gvaclassify.md), [gvainference](../elements/gvainference.md) |
-| [nvdsosd](https://docs.nvidia.com/metropolis/deepstream/dev-guide/text/DS_plugin_gst-nvdsosd.html) | [gvawatermark](../elements/gvawatermark.md) |
-| [nvtracker](https://docs.nvidia.com/metropolis/deepstream/dev-guide/text/DS_plugin_gst-nvtracker.html) | [gvatrack](../elements/gvatrack.md) |
-| [nvmsgconv](https://docs.nvidia.com/metropolis/deepstream/dev-guide/text/DS_plugin_gst-nvmsgconv.html) | [gvametaconvert](../elements/gvametaconvert.md) |
-| [nvmsgbroker](https://docs.nvidia.com/metropolis/deepstream/dev-guide/text/DS_plugin_gst-nvmsgbroker.html) | [gvametapublish](../elements/gvametapublish.md) |
+| [nvinfer](https://docs.nvidia.com/deepstream/text/DS_plugin_gst-nvinfer) | [gvadetect](../elements/gvadetect), [gvaclassify](../elements/gvaclassify.md), [gvainference](../elements/gvainference.md) |
+| [nvdsosd](https://docs.nvidia.com/deepstream/text/DS_plugin_gst-nvdsosd) | [gvawatermark](../elements/gvawatermark.md) |
+| [nvtracker](https://docs.nvidia.com/deepstream/text/DS_plugin_gst-nvtracker) | [gvatrack](../elements/gvatrack.md) |
+| [nvmsgconv](https://docs.nvidia.com/deepstream/text/DS_plugin_gst-nvmsgconv) | [gvametaconvert](../elements/gvametaconvert.md) |
+| [nvmsgbroker](https://docs.nvidia.com/deepstream/text/DS_plugin_gst-nvmsgbroker) | [gvametapublish](../elements/gvametapublish.md) |
 
 | DeepStream Element | GStreamer Element |
 | --- | --- |
@@ -495,8 +495,8 @@ To see examples of DeepStream applications automatically converted by the coding
 
 The coding agent supports conversion of DeepStream applications developed in the following programming languages:
 
-- **Python** - applications using Python bindings for DeepStream. The output code is based on the [python-app-template](https://github.com/open-edge-platform/dlstreamer/tree/main/.github/skills/dlstreamer-coding-agent/assets/python-app-template.py), which demonstrates the structure of a DL Streamer application in Python using Sample Pipeline Processing.
-- **C/C++** - native DeepStream applications written in C or C++. The output code is based on the [cpp-app-template](https://github.com/open-edge-platform/dlstreamer/tree/main/.github/skills/dlstreamer-coding-agent/assets/cpp-app-template.cpp), which demonstrates the structure of a DL Streamer application in C++ using Sample Pipeline Processing.
+- **Python** - applications using Python bindings for DeepStream. The output code is based on the [python-app-template](https://github.com/open-edge-platform/dlstreamer/blob/main/.github/skills/dlstreamer-coding-agent/assets/python-app-template.py), which demonstrates the structure of a DL Streamer application in Python using Sample Pipeline Processing.
+- **C/C++** - native DeepStream applications written in C or C++. The output code is based on the [cpp-app-template](https://github.com/open-edge-platform/dlstreamer/blob/main/.github/skills/dlstreamer-coding-agent/assets/cpp-app-template.cpp), which demonstrates the structure of a DL Streamer application in C++ using Sample Pipeline Processing.
 
 > [!NOTE]
 > By default, the coding agent generates the converted application in the same programming language as the source DeepStream application. However, this behavior can be changed by modifying the conversion prompt to explicitly request a different target language.
