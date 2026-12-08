@@ -3,13 +3,12 @@
 #
 # SPDX-License-Identifier: MIT
 # ==============================================================================
-
+import glob
 import json
 import math
 import os
 import shutil
 import struct
-import subprocess
 import sys
 import tempfile
 import time
@@ -26,12 +25,11 @@ Gst.init([])
 SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
 DLSTREAMER_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "..", ".."))
 SAMPLE_DIR = os.path.join(DLSTREAMER_ROOT, "samples", "gstreamer", "gst_launch", "g3dinference")
-PREPARE_SCRIPT = os.path.join(SAMPLE_DIR, "g3dinference_prepare.sh")
-# Keep the test offline-friendly by requiring pre-provisioned PointPillars assets by default.
-# Set G3DINFERENCE_ALLOW_DOWNLOAD=1 only for explicit local validation that permits fetching sources.
-ALLOW_POINTPILLARS_DOWNLOAD = os.environ.get("G3DINFERENCE_ALLOW_DOWNLOAD", "").lower() in ("1", "true", "yes")
-# Captured on CPU from the model exported by g3dinference_prepare.sh (openvino_contrib
-# 3484ce51, demo_data/test/000002.bin) with score-threshold=0; the model drops scores below 0.1.
+CONFIG = os.environ.get("G3DINFERENCE_CONFIG") or next(
+    reversed(sorted(glob.glob(os.path.join(SAMPLE_DIR, "pointpillars_ov_model_*", "pointpillars_ov_config.json")))),
+    os.path.join(SAMPLE_DIR, "pointpillars_ov_model_<openvino-version>", "pointpillars_ov_config.json"))
+DATA_DIR = os.environ.get("G3DINFERENCE_DATA_DIR", os.path.join(SAMPLE_DIR, "pointpillars_demo_data"))
+# CPU, score-threshold=0; the model itself drops scores below 0.1.
 EXPECTED_DETECTIONS = [
     {"label_id": 2, "confidence": 0.954, "bbox_3d": {"x": 10.408676147460938, "y": -4.836440563201904, "z": -0.7760546803474426, "w": 1.6968616247177124, "l": 4.5623459815979, "h": 1.5197525024414062, "yaw": 1.59620201587677}},
     {"label_id": 2, "confidence": 0.937, "bbox_3d": {"x": 18.699487686157227, "y": 5.630266189575195, "z": -1.3281103372573853, "w": 1.5272432565689087, "l": 3.481670618057251, "h": 1.4229124784469604, "yaw": 0.04126258194446564}},
@@ -63,32 +61,17 @@ EXPECTED_DETECTIONS = [
 ]
 
 
-def ensure_pointpillars_assets():
-    cache_dir = os.environ.get("POINTPILLARS_CACHE_DIR", os.path.join(SAMPLE_DIR, ".pointpillars"))
-    if os.path.exists(os.path.join(cache_dir, "config", "pointpillars_ov_config.json")):
-        return cache_dir
-
-    if not ALLOW_POINTPILLARS_DOWNLOAD:
-        raise unittest.SkipTest(
-            f"PointPillars assets are not prepared in {cache_dir}. Run {PREPARE_SCRIPT}, set POINTPILLARS_CACHE_DIR "
-            "to its cache directory, or set G3DINFERENCE_ALLOW_DOWNLOAD=1 to prepare them at test time."
-        )
-
-    if "POINTPILLARS_CACHE_DIR" not in os.environ:
-        cache_dir = os.path.join(tempfile.gettempdir(), "g3dinference_pointpillars_cache")
-    try:
-        subprocess.run(
-            ["bash", PREPARE_SCRIPT],
-            check=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            env=dict(os.environ, POINTPILLARS_CACHE_DIR=cache_dir),
-        )
-    except subprocess.CalledProcessError as error:
-        raise unittest.SkipTest(f"Failed to prepare PointPillars assets: {error.stdout.strip()}") from error
-
-    return cache_dir
+def require_pointpillars_assets():
+    if not os.path.isfile(CONFIG):
+        raise unittest.SkipTest(f"PointPillars config not found: {CONFIG}. Run g3dinference_prepare_model.sh.")
+    with open(CONFIG, "r", encoding="utf-8") as handle:
+        config = json.load(handle)
+    for key in ("model", "extension_lib"):
+        path = os.path.join(os.path.dirname(CONFIG), config[key])
+        if not os.path.isfile(path):
+            raise unittest.SkipTest(f"PointPillars {key} not found: {path}")
+    if not os.path.isfile(os.path.join(DATA_DIR, "000002.bin")):
+        raise unittest.SkipTest(f"PointPillars demo frame not found in {DATA_DIR}. Run g3dinference_prepare_data.sh.")
 
 
 def field_delta(actual, expected, field_name):
@@ -120,7 +103,7 @@ class TestG3DInference(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.cache_dir = ensure_pointpillars_assets()
+        require_pointpillars_assets()
         cls._lidar_meta_lib = ctypes.CDLL("libdlstreamer_gst_meta.so")
         cls._lidar_meta_lib.add_lidar_meta.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_uint64,
                                                        ctypes.c_uint]
@@ -129,11 +112,10 @@ class TestG3DInference(unittest.TestCase):
     def setUp(self):
         self.test_dir = tempfile.mkdtemp(prefix="g3dinference_test_")
         self.test_output = os.path.join(self.test_dir, "g3dinference_output.json")
-        self.pc_file = os.path.join(self.cache_dir, "data", "000002.bin")
+        self.pc_file = os.path.join(DATA_DIR, "000002.bin")
         self.pc_index = int(os.path.splitext(os.path.basename(self.pc_file))[0])
         self.pc_pattern = os.path.join(os.path.dirname(self.pc_file), "%06d.bin")
-        self.prepared_config = os.path.join(self.cache_dir, "config", "pointpillars_ov_config.json")
-        self.config_file = os.path.join(self.test_dir, "pointpillars_ov_config.json")
+        self.config_file = CONFIG
 
     def tearDown(self):
         shutil.rmtree(self.test_dir, ignore_errors=True)
@@ -144,9 +126,6 @@ class TestG3DInference(unittest.TestCase):
             if float_values:
                 handle.write(struct.pack(f"{len(float_values)}f", *float_values))
         return file_path
-
-    def _write_runtime_config(self):
-        shutil.copy(self.prepared_config, self.config_file)
 
     def _build_filesrc_pipeline(self, input_path, config_path=None, output_path=None):
         pipeline = (
@@ -322,13 +301,6 @@ class TestG3DInference(unittest.TestCase):
         joined = "\n".join(formatted_exceptions)
         self.assertIn(expected_message, joined, f"Expected '{expected_message}' in pipeline errors:\n{joined}")
 
-    def _assert_runtime_assets_exist(self):
-        with open(self.prepared_config, "r", encoding="utf-8") as handle:
-            config = json.load(handle)
-        for key in ("model", "extension_lib"):
-            if not os.path.exists(config[key]):
-                self.skipTest(f"PointPillars {key} not found: {config[key]}")
-
     def _extract_detected_objects(self, payload):
         objects = payload.get("objects")
         self.assertIsInstance(objects, list, "JSON output must contain an 'objects' array")
@@ -444,9 +416,7 @@ class TestG3DInference(unittest.TestCase):
 
         if not os.path.exists(self.pc_file):
             self.skipTest(f"Point cloud file not found: {self.pc_file}")
-        self._assert_runtime_assets_exist()
 
-        self._write_runtime_config()
 
         pipeline = (
             f'multifilesrc location="{self.pc_pattern}" start-index={self.pc_index} stop-index={self.pc_index} '
@@ -481,8 +451,6 @@ class TestG3DInference(unittest.TestCase):
         if element is None:
             self.skipTest("g3dinference element not available")
 
-        self._assert_runtime_assets_exist()
-        self._write_runtime_config()
         empty_pc_file = self._write_bin_file("empty.bin", [])
         output_path = os.path.join(self.test_dir, "empty_point_cloud_output.json")
 
@@ -506,8 +474,6 @@ class TestG3DInference(unittest.TestCase):
         if element is None:
             self.skipTest("g3dinference element not available")
 
-        self._assert_runtime_assets_exist()
-        self._write_runtime_config()
         payload_bytes = struct.pack("4f", 1.0, 2.0, 3.0, 4.0)
 
         exceptions = self._run_lidar_appsrc_pipeline(payload_bytes, lidar_point_count=2, config_path=self.config_file)
@@ -561,8 +527,6 @@ class TestG3DInference(unittest.TestCase):
         if element is None:
             self.skipTest("g3dinference element not available")
 
-        self._assert_runtime_assets_exist()
-        self._write_runtime_config()
         payload_bytes, point_count = self._read_point_cloud()
 
         gst_pipeline = Gst.parse_launch(
@@ -596,8 +560,6 @@ class TestG3DInference(unittest.TestCase):
         if element is None:
             self.skipTest("g3dinference element not available")
 
-        self._assert_runtime_assets_exist()
-        self._write_runtime_config()
         payload_bytes, point_count = self._read_point_cloud()
         frame_count = 4
 

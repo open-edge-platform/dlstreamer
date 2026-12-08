@@ -8,9 +8,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-POINTPILLARS_CACHE_DIR="${POINTPILLARS_CACHE_DIR:-${SCRIPT_DIR}/.pointpillars}"
-DATA_DIR="${POINTPILLARS_CACHE_DIR}/data"
-CONFIG_DIR="${POINTPILLARS_CACHE_DIR}/config"
+DATA_DIR="${POINTPILLARS_DATA_DIR:-${SCRIPT_DIR}/pointpillars_demo_data}"
+DEFAULT_CONFIG="$(printf '%s\n' "${SCRIPT_DIR}"/pointpillars_ov_model_*/pointpillars_ov_config.json | sort -V | tail -n 1)"
+POINTPILLARS_CONFIG="${POINTPILLARS_CONFIG:-${DEFAULT_CONFIG}}"
 START_INDEX_INPUT="${START_INDEX:-}"
 STOP_INDEX_INPUT="${STOP_INDEX:-}"
 STRIDE="${STRIDE:-1}"
@@ -23,13 +23,15 @@ Usage:
 
 Arguments:
 	SOURCE           Optional. Either a multifilesrc pattern or a numerically named single frame file.
-									 Default: .pointpillars/data/000002.bin
+									 Default: pointpillars_demo_data/000002.bin
 	DEVICE           Optional. OpenVINO device for g3dinference. Supported values: CPU, GPU, GPU.<id>. Default: CPU
-	OUTPUT_JSON      Optional. JSON output path. Default: .pointpillars/g3dinference_output.json
+	OUTPUT_JSON      Optional. JSON output path. Default: g3dinference_output.json
 	SCORE_THRESHOLD  Optional. Minimum score threshold. Default: 0.7
 
 Environment:
-	POINTPILLARS_CACHE_DIR    Cache directory containing prepared data/config
+	POINTPILLARS_CONFIG       g3dinference config. Default: the most recent
+	                          pointpillars_ov_model_<openvino-version>/pointpillars_ov_config.json
+	POINTPILLARS_DATA_DIR     Directory with the demo frame. Default: pointpillars_demo_data
 	START_INDEX               Optional multifilesrc start index. Defaults to the source frame index for single-file input,
 	                          otherwise 0.
 	STOP_INDEX                Optional multifilesrc stop index. Defaults to the source frame index for single-file input.
@@ -37,21 +39,18 @@ Environment:
 	FRAME_RATE                Passed to g3dlidarparse. Default: 5
 	GST_DEBUG                 Defaults to g3dlidarparse:4,g3dinference:5 if unset.
 
-Run ./g3dinference_prepare.sh first to prepare the sample data, model, extension,
-and pointpillars_ov_config.json.
+Run ./g3dinference_prepare_model.sh <openvino-version> and ./g3dinference_prepare_data.sh first.
 EOF
 	exit 0
 fi
 
 SOURCE_INPUT="${1:-${DATA_DIR}/000002.bin}"
 DEVICE="${2:-CPU}"
-OUTPUT_JSON="${3:-${POINTPILLARS_CACHE_DIR}/g3dinference_output.json}"
+OUTPUT_JSON="${3:-${SCRIPT_DIR}/g3dinference_output.json}"
 SCORE_THRESHOLD="${4:-0.7}"
 MULTIFILE_LOCATION=""
 MULTIFILE_START_INDEX=""
 MULTIFILE_STOP_INDEX=""
-
-POINTPILLARS_CONFIG="${CONFIG_DIR}/pointpillars_ov_config.json"
 
 if [[ -z "${GST_DEBUG:-}" ]]; then
 	export GST_DEBUG="g3dlidarparse:4,g3dinference:5"
@@ -98,7 +97,7 @@ resolve_multifilesrc_input() {
 		return
 	fi
 
-	[[ -f "${SOURCE_INPUT}" ]] || fail "Input source file not found: ${SOURCE_INPUT}"
+	[[ -f "${SOURCE_INPUT}" ]] || fail "Input source file not found: ${SOURCE_INPUT}. Run ./g3dinference_prepare_data.sh for the demo frame."
 
 	local file_name stem extension width derived_index
 	file_name="$(basename -- "${SOURCE_INPUT}")"
@@ -164,7 +163,7 @@ build_pipeline_command() {
 }
 
 if [[ ! -f "${POINTPILLARS_CONFIG}" ]]; then
-	fail "PointPillars config is missing: ${POINTPILLARS_CONFIG}. Run ./g3dinference_prepare.sh first."
+	fail "PointPillars config is missing: ${POINTPILLARS_CONFIG}. Run ./g3dinference_prepare_model.sh <openvino-version> first."
 fi
 
 validate_pipeline_prereqs

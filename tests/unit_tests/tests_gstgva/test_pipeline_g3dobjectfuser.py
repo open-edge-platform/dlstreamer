@@ -14,8 +14,8 @@ full fusion pipeline:
     000002.bin ! g3dlidarparse ! g3dinference               ! mux.sink_1
     gvastreammux output-mode=container ! g3dobjectfuser ! gvametaconvert ! gvametapublish (JSON)
 
-The PointPillars assets prepared by g3dinference_prepare.sh, the golden 3D
-detections and their matching are shared with test_pipeline_g3dinference.
+The PointPillars assets and the golden 3D detections are shared with
+test_pipeline_g3dinference.
 """
 
 import json
@@ -36,11 +36,13 @@ Gst.init([])
 
 # Shared provisioning + golden detections from the g3dinference test (same dir, on sys.path).
 from test_pipeline_g3dinference import (  # pylint: disable=wrong-import-position
+    CONFIG,
+    DATA_DIR,
     EXPECTED_DETECTIONS,
     SKIP_ON_WINDOWS,
-    ensure_pointpillars_assets,
     field_delta,
     match_detections,
+    require_pointpillars_assets,
 )
 
 
@@ -81,9 +83,9 @@ class TestG3DObjectFuser(unittest.TestCase):
     def setUpClass(cls):
         if Gst.ElementFactory.make("g3dobjectfuser", None) is None:
             raise unittest.SkipTest("g3dobjectfuser element not available")
-        cache_dir = ensure_pointpillars_assets()
-        cls.config_file = os.path.join(cache_dir, "config", "pointpillars_ov_config.json")
-        cls.data_dir = os.path.join(cache_dir, "data")
+        require_pointpillars_assets()
+        cls.config_file = CONFIG
+        cls.data_dir = DATA_DIR
         cls.yolo_model = get_model_path(YOLO_MODEL_NAME)
 
     def setUp(self):
