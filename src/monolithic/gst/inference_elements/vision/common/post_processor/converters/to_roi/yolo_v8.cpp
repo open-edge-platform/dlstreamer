@@ -37,6 +37,9 @@ void YOLOv8Converter::parseOutputBlob(const float *data, const std::vector<size_
     size_t object_size = dims[dims_size - 2];
     size_t max_proposal_count = dims[dims_size - 1];
 
+    if (object_size <= static_cast<size_t>(YOLOV8_OFFSET_CS) + (oob ? 1 : 0))
+        throw std::invalid_argument("Output blob object size " + std::to_string(object_size) + " is too small.");
+
     // transpose
     cv::Mat outputs(object_size, max_proposal_count, CV_32F, (float *)data);
     cv::transpose(outputs, outputs);
@@ -166,6 +169,10 @@ void YOLOv8PoseConverter::parseOutputBlob(const float *data, const std::vector<s
 
     size_t object_size = dims[boxes_dims_size - 2];
     size_t max_proposal_count = dims[boxes_dims_size - 1];
+
+    if (object_size < static_cast<size_t>(YOLOV8_OFFSET_CS) + 1 + 3)
+        throw std::invalid_argument("Output blob object size " + std::to_string(object_size) + " is too small.");
+
     size_t keypoint_count = (object_size - YOLOV8_OFFSET_CS - 1) / 3;
 
     // Transpose objects
@@ -244,9 +251,17 @@ void YOLOv8SegConverter::parseOutputBlob(const float *boxes_data, const std::vec
                                     " is not supported (less than " +
                                     std::to_string(BlobToROIConverter::min_dims_size) + ").");
 
+    if (masks_dims_size < 3)
+        throw std::invalid_argument("Mask blob dimensions size " + std::to_string(masks_dims_size) +
+                                    " is not supported (less than 3).");
+
     size_t object_size = boxes_dims[boxes_dims_size - 2];
     size_t max_proposal_count = boxes_dims[boxes_dims_size - 1];
     size_t mask_count = masks_dims[masks_dims_size - 3];
+
+    if (object_size <= mask_count + static_cast<size_t>(YOLOV8_OFFSET_CS))
+        throw std::invalid_argument("Output blob object size " + std::to_string(object_size) + " is too small.");
+
     size_t class_count = object_size - mask_count - YOLOV8_OFFSET_CS;
     size_t mask_height = masks_dims[masks_dims_size - 2];
     size_t mask_width = masks_dims[masks_dims_size - 1];

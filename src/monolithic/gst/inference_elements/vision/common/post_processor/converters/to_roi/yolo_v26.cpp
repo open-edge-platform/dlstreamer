@@ -85,8 +85,17 @@ void YOLOv26PoseConverter::parseOutputBlob(const float *data, const std::vector<
     size_t input_width = getModelInputImageInfo().width;
     size_t input_height = getModelInputImageInfo().height;
 
+    if (boxes_dims_size < BlobToROIConverter::min_dims_size)
+        throw std::invalid_argument("Output blob dimensions size " + std::to_string(boxes_dims_size) +
+                                    " is not supported (less than " +
+                                    std::to_string(BlobToROIConverter::min_dims_size) + ").");
+
     size_t object_size = dims[boxes_dims_size - 1];
     size_t max_proposal_count = dims[boxes_dims_size - 2];
+
+    if (object_size < static_cast<size_t>(YOLOV26_OFFSET_L) + 1 + 3)
+        throw std::invalid_argument("Output blob object size " + std::to_string(object_size) + " is too small.");
+
     size_t keypoint_count = (object_size - YOLOV26_OFFSET_L - 1) / 3;
 
     // iterate through all bounding-box predictions
@@ -157,11 +166,17 @@ void YOLOv26SegConverter::parseOutputBlob(const float *boxes_data, const std::ve
     size_t input_width = getModelInputImageInfo().width;
     size_t input_height = getModelInputImageInfo().height;
 
+    if (boxes_dims_size < BlobToROIConverter::min_dims_size || masks_dims_size < 3)
+        throw std::invalid_argument("Output blob dimensions size is not supported.");
+
     size_t object_size = boxes_dims[boxes_dims_size - 1];
     size_t max_proposal_count = boxes_dims[boxes_dims_size - 2];
     size_t mask_count = masks_dims[masks_dims_size - 3];
     size_t mask_height = masks_dims[masks_dims_size - 2];
     size_t mask_width = masks_dims[masks_dims_size - 1];
+
+    if (object_size < static_cast<size_t>(YOLOV26_OFFSET_L) + 1 + mask_count)
+        throw std::invalid_argument("Output blob object size " + std::to_string(object_size) + " is too small.");
 
     // There is a common mask for all predictions, map it to OpenCV Mat object
     cv::Mat masks(mask_count, mask_width * mask_height, CV_32F, (float *)masks_data);
