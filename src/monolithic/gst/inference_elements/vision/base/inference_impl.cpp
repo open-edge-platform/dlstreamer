@@ -30,7 +30,10 @@
 #include "utils.h"
 #include "video_frame.h"
 
+#include <algorithm>
 #include <assert.h>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -41,6 +44,7 @@
 #include <openvino/runtime/core.hpp>
 #include <openvino/runtime/properties.hpp>
 #include <regex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -60,6 +64,9 @@ namespace {
 
 const int DEFAULT_GPU_DRM_ID = 128;          // -> /dev/dri/renderD128
 const int MAX_STREAMS_SHARING_VADISPLAY = 4; // Maximum number of streams sharing the same VADisplay context
+// A frame whose decoded surface cannot be synchronised is skipped; this many in a row (~2 s at 15 fps) means the device
+// is not recovering and the element fails instead.
+constexpr unsigned kMaxConsecutiveFrameSyncFailures = 30;
 
 inline std::shared_ptr<Allocator> CreateAllocator(const char *const allocator_name) {
     std::shared_ptr<Allocator> allocator;
@@ -1445,9 +1452,36 @@ void InferenceImpl::FlushOutputs() {
     PushOutput();
 }
 
+// Deliver this element's frames in order from its own streaming thread. A blocked downstream queue parks this thread
+// inside gst_pad_push() (no locks held) and the queue wakes it the moment there is room, so there is no polling and
+// no other stream of the instance is affected. Stops at the first frame still in inference or being pushed by the
+// completion thread, unless wait_all: then it waits for them (EOS/FLUSH_STOP), bounded so a lost frame cannot hang
+// the event.
+void InferenceImpl::DrainOutput(GvaBaseInference *element, bool wait_all) {
+    std::unique_lock<std::mutex> lock(output_frames_mutex);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    for (;;) {
+        auto frame = std::find_if(output_frames.begin(), output_frames.end(),
+                                  [element](const OutputFrame &f) { return f.filter == element; });
+        if (frame == output_frames.end())
+            return;
+        if (frame->inference_count != 0 || frame->pushing) {
+            if (!wait_all)
+                return;
+            if (output_frames_cv.wait_until(lock, deadline) == std::cv_status::timeout) {
+                GVA_WARNING("<%s>: output frames still pending at EOS/flush", GST_ELEMENT_NAME(element));
+                return;
+            }
+            continue;
+        }
+        RecordClassificationHistory(*frame);
+        DeliverFrame(lock, frame);
+    }
+}
+
 void InferenceImpl::UpdateObjectClasses(const gchar *obj_classes_str) {
     // Lock mutex to avoid data race in case of shared inference instance in multichannel mode
-    std::unique_lock<std::mutex> lock(_mutex);
+    std::unique_lock<FairMutex> lock(_mutex);
 
     if (obj_classes_str && obj_classes_str[0])
         object_classes = Utils::splitString(obj_classes_str, ',');
@@ -1586,56 +1620,82 @@ void InferenceImpl::SetAffinityMask(const WinCorePinningMask &mask) {
 #endif
 
 /**
- * Acquires output_frames_mutex with std::lock_guard.
+ * Pushes every completed frame, in per-element order. Called on the completion thread. When the instance is shared,
+ * a frame whose downstream queue is (about to be) full is left for the element's streaming thread (DrainOutput)
+ * instead - a blocked push would pin an infer request of the shared pool to one slow stream - and
+ * output_frames_mutex is released around each push so other elements' completions never wait on a push.
+ * With a single element nothing else can use that request, so the push simply blocks here with the lock held, as
+ * before the shared-instance rework: releasing the lock only lets the streaming thread race the completion thread
+ * for output_frames_mutex, which measured 5-7% lower throughput on GPU detection + GPU classification.
+ * That lock-held push is only safe because IsShared() already counts every started element of the instance id
+ * (see countElementsWithIdUnlocked): a second element attaching while this thread blocks on a prerolling queue
+ * would wait for output_frames_mutex in DrainOutput() and the pipeline could never leave PAUSED.
  */
 void InferenceImpl::PushOutput() {
     ITT_TASK(__FUNCTION__);
-    std::lock_guard<std::mutex> guard(output_frames_mutex);
+    std::unique_lock<std::mutex> guard(output_frames_mutex);
+    const bool shared = IsShared();
 
     // track output queues that are full
     std::map<std::string, bool> output_full;
+    // elements with an earlier frame not yet completed or still being pushed: later frames wait to keep order
+    std::set<GvaBaseInference *> elements_pending;
 
     auto frame = output_frames.begin();
     while (frame != output_frames.end()) {
-        if ((*frame).inference_count != 0) {
-            break; // inference not completed yet
+        if ((*frame).inference_count != 0 || (*frame).pushing) {
+            elements_pending.insert((*frame).filter);
+            frame++;
+            continue;
         }
-
-        for (const std::shared_ptr<InferenceFrame> &inference_roi : (*frame).inference_rois) {
-            gint meta_id = 0;
-            if (inference_roi->roi.id >= 0) {
-                GMutexLockGuard guard(&inference_roi->gva_base_inference->meta_mutex);
-                GstAnalyticsRelationMeta *relation_meta = gst_buffer_get_analytics_relation_meta(inference_roi->buffer);
-                if (!relation_meta) {
-                    throw std::runtime_error("Failed to find relation meta");
-                }
-
-                GstAnalyticsODMtd od_mtd;
-                if (!gst_analytics_relation_meta_get_od_mtd(relation_meta, inference_roi->roi.id, &od_mtd)) {
-                    throw std::runtime_error("Failed to find od metadata");
-                }
-
-                if (!post_processing::sameRegion(&od_mtd, &inference_roi->roi)) {
-                    throw std::runtime_error("Roi and od meta are not the same region");
-                }
-
-                get_od_id(od_mtd, &meta_id);
-            }
-
-            for (const GstStructure *roi_classification : inference_roi->roi_classifications) {
-                UpdateClassificationHistory(meta_id, (*frame).filter, roi_classification);
-            }
+        if (elements_pending.count((*frame).filter)) {
+            frame++;
+            continue;
         }
 
         // 'output_frames' queue can be shared across streams and it is subject to HOL blocking
         // do not send frame to a blocked output, but check if there frames ready to non-blocked outputs
         GstObject *src = &(*frame).filter->base_transform.element.object;
-        if (CheckSrcPadBlocked(src) || output_full[src->name]) {
+        if (shared && (output_full[src->name] || CheckSrcPadBlocked(src))) {
             output_full[src->name] = true;
             frame++; // output blocked, try next frame
-        } else {
+            continue;
+        }
+        RecordClassificationHistory(*frame);
+        if (!shared) {
             PushBufferToSrcPad(*frame);
             frame = output_frames.erase(frame);
+            output_frames_cv.notify_all();
+            continue;
+        }
+        frame = DeliverFrame(guard, frame);
+    }
+}
+
+void InferenceImpl::RecordClassificationHistory(const OutputFrame &frame) {
+    for (const std::shared_ptr<InferenceFrame> &inference_roi : frame.inference_rois) {
+        gint meta_id = 0;
+        if (inference_roi->roi.id >= 0) {
+            GMutexLockGuard guard(&inference_roi->gva_base_inference->meta_mutex);
+            GstAnalyticsRelationMeta *relation_meta = gst_buffer_get_analytics_relation_meta(inference_roi->buffer);
+            if (!relation_meta) {
+                throw std::runtime_error("Failed to find relation meta");
+            }
+
+            GstAnalyticsODMtd od_mtd;
+            if (!gst_analytics_relation_meta_get_od_mtd(relation_meta, inference_roi->roi.id, &od_mtd)) {
+                throw std::runtime_error("Failed to find od metadata");
+            }
+
+            if (!post_processing::sameRegion(&od_mtd, &inference_roi->roi)) {
+                throw std::runtime_error("Roi and od meta are not the same region");
+            }
+
+            get_od_id(od_mtd, &meta_id);
+        }
+
+        for (const GstStructure *roi_classification : inference_roi->roi_classifications) {
+            UpdateClassificationHistory(meta_id, frame.filter, roi_classification);
         }
     }
 }
@@ -1681,6 +1741,20 @@ void InferenceImpl::StartPartialBatch() {
     partial_batch_age = 0;
 }
 
+// Pushes `frame` with output_frames_mutex released (gst_pad_push may block) and erases it afterwards. The `pushing`
+// flag keeps every other thread from touching or reordering around it; std::list iterators stay valid meanwhile.
+std::list<InferenceImpl::OutputFrame>::iterator InferenceImpl::DeliverFrame(std::unique_lock<std::mutex> &lock,
+                                                                            std::list<OutputFrame>::iterator frame) {
+    frame->pushing = true;
+    OutputFrame to_push = *frame;
+    lock.unlock();
+    PushBufferToSrcPad(to_push);
+    lock.lock();
+    auto next = output_frames.erase(frame);
+    output_frames_cv.notify_all();
+    return next;
+}
+
 bool InferenceImpl::CheckSrcPadBlocked(GstObject *src) {
     bool blocked = false;
 
@@ -1708,17 +1782,23 @@ bool InferenceImpl::CheckSrcPadBlocked(GstObject *src) {
     const gchar *factory_name = factory ? gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory)) : nullptr;
 
     if (factory_name && strcmp(factory_name, "queue") == 0) {
-        guint buf_cnt = 0;
-        GstState state, pending;
+        guint buf_cnt = 0, max_buf = 0, bytes = 0, max_bytes = 0;
+        guint64 time = 0, max_time = 0;
+        g_object_get(dst, "current-level-buffers", &buf_cnt, "max-size-buffers", &max_buf, "current-level-bytes",
+                     &bytes, "max-size-bytes", &max_bytes, "current-level-time", &time, "max-size-time", &max_time,
+                     NULL);
 
-        g_object_get(dst, "current-level-buffers", &buf_cnt, NULL);
-
-        // use timeout instead of GST_CLOCK_TIME_NONE to avoid blocking
-        // NOTE: buf_cnt and state not queried atomically - acceptable as heuristic
-        gst_element_get_state(GST_ELEMENT(dst), &state, &pending, 10 * GST_MSECOND);
-
-        if ((buf_cnt > 1) && (state == GST_STATE_PAUSED)) {
-            blocked = true;
+        // The queue blocks its sink pad when one more buffer would exceed any of its limits. A blocked
+        // gst_pad_push from the completion thread would delay every completion of this instance, so the
+        // completion thread skips such a frame and the stream's own thread delivers it (DrainOutput),
+        // blocking only itself. Per-buffer size/duration are estimated from the queue's current contents.
+        if (buf_cnt > 0) {
+            const guint avg_bytes = bytes / buf_cnt;
+            const guint64 avg_time = time / buf_cnt;
+            if ((max_buf > 0 && buf_cnt + 1 >= max_buf) || (max_bytes > 0 && bytes + avg_bytes > max_bytes) ||
+                (max_time > 0 && time + avg_time > max_time)) {
+                blocked = true;
+            }
         }
     }
 
@@ -1804,7 +1884,45 @@ GstFlowReturn InferenceImpl::SubmitImages(GvaBaseInference *gva_base_inference,
             if (!model.input_processor_info.empty() && gva_base_inference->input_prerocessors_factory)
                 input_preprocessors =
                     gva_base_inference->input_prerocessors_factory(model.inference, model.input_processor_info, &meta);
-            model.inference->SubmitImage(std::move(result), input_preprocessors);
+            try {
+                auto submitted = result;
+                model.inference->SubmitImage(std::move(submitted), input_preprocessors);
+                gva_base_inference->priv->consecutive_frame_sync_failures = 0;
+            } catch (const InferenceBackend::FrameSyncError &e) {
+                // Issue #1240: under multi-stream load the decoder flags a frame about once an hour (sts=23), and right
+                // after another GPU client died the sync can fail for a second or two (sts=1); the frames that follow
+                // (into the same surface too) are fine. Pass this frame on without inference results instead of
+                // stopping every stream of the process. A device that does not recover keeps failing on every frame:
+                // fail the element then, so that a wedged device is still reported quickly.
+                const unsigned in_a_row = ++gva_base_inference->priv->consecutive_frame_sync_failures;
+                if (in_a_row >= kMaxConsecutiveFrameSyncFailures) {
+                    throw std::runtime_error(std::to_string(in_a_row) +
+                                             " consecutive frames could not be synchronised, the device is not "
+                                             "recovering (last failure: " +
+                                             e.what() + ")");
+                }
+                // On the bus so that it is visible without GST_DEBUG; rate-limited in case a stream delivers nothing
+                // but such frames.
+                static std::atomic<unsigned> skipped_frames{0};
+                const unsigned count = ++skipped_frames;
+                if (count <= 10 || count % 1000 == 0) {
+                    GST_ELEMENT_WARNING(
+                        gva_base_inference, STREAM, DECODE,
+                        ("Skipping inference on a frame whose decoded surface could not be synchronised "
+                         "(VA status %d)",
+                         e.status()),
+                        ("occurrence %u, %u in a row on this element: %s", count, in_a_row, e.what()));
+                }
+                GVA_WARNING(
+                    "Skipping inference on a frame whose decoded surface could not be synchronised (VA status %d, "
+                    "occurrence %u, %u in a row on this element): %s",
+                    e.status(), count, in_a_row, e.what());
+                // Account the region like a failed inference. The frame is delivered without results, in order, by
+                // the completion thread or by DrainOutput() on this element's next frame: no push is made here, under
+                // the instance lock.
+                result->image.reset(); // the deleter must not unref the buffer, see above
+                UpdateOutputFrames(result->inference_frame);
+            }
         }
     } catch (const std::exception &e) {
         std::throw_with_nested(std::runtime_error("Failed to submit images to inference"));
@@ -1820,7 +1938,10 @@ const InferenceImpl::Model &InferenceImpl::GetModel() const {
 
 GstFlowReturn InferenceImpl::TransformFrameIp(GvaBaseInference *gva_base_inference, GstBuffer *buffer) {
     ITT_TASK(__FUNCTION__);
-    std::unique_lock<std::mutex> lock(_mutex);
+    // Completed frames of this element that the completion thread could not push (output blocked) are delivered
+    // by this thread, before it takes the instance mutex: a paced sink then throttles only its own stream.
+    DrainOutput(gva_base_inference);
+    std::unique_lock<FairMutex> lock(_mutex);
 
     assert(gva_base_inference != nullptr && "Expected a valid pointer to gva_base_inference");
     assert(gva_base_inference->info != nullptr && "Expected a valid pointer to GstVideoInfo");
@@ -1904,16 +2025,8 @@ GstFlowReturn InferenceImpl::TransformFrameIp(GvaBaseInference *gva_base_inferen
         ITT_TASK("InferenceImpl::TransformFrameIp pushIntoOutputFramesQueue");
         std::unique_lock output_lock(output_frames_mutex);
 
-        // pause on accepting a new frame if downstream already blocks
-        GstObject *src = &gva_base_inference->base_transform.element.object;
-        while (CheckSrcPadBlocked(src)) {
-            output_lock.unlock();
-            lock.unlock();
-            GVA_INFO("Wait on blocking output <%s>", src->name);
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            lock.lock();
-            output_lock.lock();
-        }
+        // Backpressure comes from DrainOutput() above: this thread blocks there until its completed frames fit
+        // downstream, so the frames of one element in output_frames are bounded by the requests in flight.
 
         // schedule frames according to their presentation time
         if (!strcmp(gva_base_inference->scheduling_policy, "latency")) {
@@ -1977,14 +2090,28 @@ GstFlowReturn InferenceImpl::TransformFrameIp(GvaBaseInference *gva_base_inferen
  */
 void InferenceImpl::PushFramesIfInferenceFailed(
     std::vector<std::shared_ptr<InferenceBackend::ImageInference::IFrameBase>> frames) {
+    std::vector<GvaBaseInference *> elements;
     for (auto &frame : frames) {
         auto inference_result = std::dynamic_pointer_cast<InferenceResult>(frame);
         /* InferenceResult is inherited from IFrameBase */
         assert(inference_result.get() != nullptr && "Expected a valid InferenceResult");
 
         std::shared_ptr<InferenceFrame> inference_roi = inference_result->inference_frame;
+        if (std::find(elements.begin(), elements.end(), inference_roi->gva_base_inference) == elements.end())
+            elements.push_back(inference_roi->gva_base_inference);
         inference_result->image.reset(); // deleter will to not make buffer_unref, see 'SubmitImages' method
         UpdateOutputFrames(inference_roi);
+    }
+    // On the bus, so that it is visible without GST_DEBUG; rate-limited in case a whole stream fails
+    const unsigned count = failed_frames += static_cast<unsigned>(frames.size());
+    if (count <= 10 || count % 1000 < frames.size()) {
+        for (GvaBaseInference *element : elements) {
+            GST_ELEMENT_WARNING(element, STREAM, FAILED,
+                                ("Inference of a frame failed; the frame is passed on without inference results"),
+                                ("%u frame(s) of model instance '%s' failed so far, see the GVA_common debug log for "
+                                 "the reason",
+                                 count, element->model_instance_id ? element->model_instance_id : ""));
+        }
     }
     PushOutput();
 }
@@ -2019,6 +2146,7 @@ void InferenceImpl::UpdateOutputFrames(std::shared_ptr<InferenceFrame> &inferenc
         --output_frame.inference_count;
         break;
     }
+    output_frames_cv.notify_all();
 }
 
 namespace {
