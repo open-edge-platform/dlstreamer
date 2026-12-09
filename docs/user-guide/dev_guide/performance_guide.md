@@ -208,6 +208,14 @@ command lines per each processing of a single stream. The reason is
 that multiple command lines cannot benefit from sharing one AI model instance
 and cross-stream batching.
 
+> **Note:** Memory use grows with the number of frames in flight, which is
+> roughly `nireq` × `batch-size`. Both properties accept values up to 1024, but
+> setting both to large values can exhaust the memory of the system and the pipeline
+> may be terminated by the operating system. Start with small values
+> (for example `nireq` of 2 to 8 and `batch-size` of 1 to 32) and increase them
+> while monitoring memory use. A large `batch-timeout` together with a large
+> `batch-size` can additionally delay results until the batch is filled.
+
 ## 4. Multi-Stream Pipelines with Multiple AI Stages
 
 The multi-stage and multi-stream scenarios can be combined to form
