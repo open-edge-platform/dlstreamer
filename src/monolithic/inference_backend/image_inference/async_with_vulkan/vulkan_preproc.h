@@ -35,6 +35,7 @@ struct VulkanImage {
     VkDescriptorSet descriptor_set = VK_NULL_HANDLE;
     GstVulkanOperation *operation = nullptr;
     VkImageView src_view = VK_NULL_HANDLE; // view of the input frame used by the submission in flight
+    int dma_fd = -1;                       // exported once, see DmaBufFd()
     std::future<void> sync;
     bool completed = true;
 };
@@ -74,6 +75,8 @@ class VulkanPreproc {
     }
     // New DMA-BUF fd of the output memory, owned by the caller. Only with export_dmabuf.
     int ExportDmaBuf(VulkanImage &image);
+    // DMA-BUF fd of the output memory, exported on the first call and owned by the pool. Only with export_dmabuf.
+    int DmaBufFd(VulkanImage &image);
 
     VulkanImage *AcquireBuffer();
     void ReleaseBuffer(VulkanImage *image);

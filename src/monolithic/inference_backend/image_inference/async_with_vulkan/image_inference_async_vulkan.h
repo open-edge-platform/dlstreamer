@@ -29,8 +29,9 @@ struct VulkanImage;
 class ImageInferenceAsyncVulkan : public ImageInference {
   public:
     // cl_context: OpenCL context of OpenVINO's remote context for vulkan-surface-sharing, nullptr for vulkan.
+    // npu_dmabuf: the outputs are passed to the NPU as DMA-BUFs (OpenVINO configured with MemoryType::DMA_BUFFER).
     ImageInferenceAsyncVulkan(const InferenceBackend::InferenceConfig &config, ImageInference::Ptr inference,
-                              ErrorHandlingFunc error_handler, void *cl_context = nullptr);
+                              ErrorHandlingFunc error_handler, void *cl_context = nullptr, bool npu_dmabuf = false);
     ~ImageInferenceAsyncVulkan() override;
 
     void SubmitImage(IFrameBase::Ptr frame,
@@ -59,6 +60,9 @@ class ImageInferenceAsyncVulkan : public ImageInference {
     void *_cl_context = nullptr;
     // Set on the first frame if the outputs are shared with OpenVINO, see GetPreproc()
     std::shared_ptr<VulkanSurfaceSharing> _sharing;
+    bool _npu_dmabuf = false;
+    // Set on the first frame if the outputs are exported as DMA-BUFs for the NPU, see GetPreproc()
+    bool _npu_export = false;
     std::unique_ptr<ThreadPool> _thread_pool;
 
     VulkanPreproc &GetPreproc(const Image &src);

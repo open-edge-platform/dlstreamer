@@ -54,8 +54,9 @@ std::shared_ptr<VulkanSurfaceSharing> CreateSurfaceSharing(GstVulkanDevice *devi
 
 ImageInferenceAsyncVulkan::ImageInferenceAsyncVulkan(const InferenceBackend::InferenceConfig &config,
                                                      ImageInference::Ptr inference, ErrorHandlingFunc error_handler,
-                                                     void *cl_context)
-    : _inference(std::move(inference)), _error_handler(std::move(error_handler)), _cl_context(cl_context) {
+                                                     void *cl_context, bool npu_dmabuf)
+    : _inference(std::move(inference)), _error_handler(std::move(error_handler)), _cl_context(cl_context),
+      _npu_dmabuf(npu_dmabuf) {
     if (!_inference)
         throw std::invalid_argument("Invalid inference object.");
 
@@ -104,6 +105,18 @@ VulkanPreproc &ImageInferenceAsyncVulkan::GetPreproc(const Image &src) {
                 _sharing.reset();
             }
         }
+        if (!_preproc && _npu_dmabuf) {
+            try {
+                _preproc = std::make_shared<VulkanPreproc>(device, static_cast<uint32_t>(width),
+                                                           static_cast<uint32_t>(height), format, _pool_size, true);
+                _npu_export = true;
+                GVA_INFO("Vulkan pre-processing: outputs passed to the NPU as DMA-BUFs");
+            } catch (const std::exception &e) {
+                GVA_WARNING("NPU zero-copy not available: %s. Falling back to the host output of "
+                            "'pre-process-backend=vulkan'",
+                            e.what());
+            }
+        }
         if (!_preproc)
             _preproc = std::make_shared<VulkanPreproc>(device, static_cast<uint32_t>(width),
                                                        static_cast<uint32_t>(height), format, _pool_size);
@@ -135,6 +148,20 @@ void ImageInferenceAsyncVulkan::SubmitInference(VulkanImage *dst, IFrameBase::Pt
                 return sharing->CopyOutput(
                     dst, [&preproc, dst]() { return preproc->ExportDmaBuf(*dst); }, preproc->OutputSize());
             };
+        } else if (_npu_export) {
+            preproc->Wait(*dst);
+            image = std::make_unique<Image>();
+            image->type = MemoryType::DMA_BUFFER;
+            image->dma_fd = preproc->DmaBufFd(*dst);
+            image->format = preproc->Fourcc();
+            image->width = preproc->Width();
+            image->height = preproc->Height();
+            image->size = static_cast<uint32_t>(preproc->OutputSize());
+            // Rows and planes are tightly packed: no padded pitch, unlike the VA DMA-BUF
+            for (uint32_t i = 0; i < 3; i++) {
+                image->stride[i] = preproc->Width();
+                image->offsets[i] = i * preproc->Width() * preproc->Height();
+            }
         } else {
             image = std::make_unique<Image>(preproc->Map(*dst));
         }

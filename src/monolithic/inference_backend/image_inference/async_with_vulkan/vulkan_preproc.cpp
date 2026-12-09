@@ -14,6 +14,8 @@
 #include <stdexcept>
 #include <string>
 
+#include <unistd.h>
+
 using namespace InferenceBackend;
 
 namespace {
@@ -441,6 +443,8 @@ void VulkanPreproc::Cleanup() {
             gst_object_unref(img->operation);
         }
         vkDestroyImageView(_vk_device, img->src_view, nullptr);
+        if (img->dma_fd >= 0)
+            close(img->dma_fd);
         if (img->data)
             vkUnmapMemory(_vk_device, img->memory);
         vkDestroyBuffer(_vk_device, img->buffer, nullptr);
@@ -692,6 +696,12 @@ int VulkanPreproc::ExportDmaBuf(VulkanImage &image) {
     int fd = -1;
     check(_get_memory_fd(_vk_device, &info, &fd), "vkGetMemoryFdKHR");
     return fd;
+}
+
+int VulkanPreproc::DmaBufFd(VulkanImage &image) {
+    if (image.dma_fd < 0)
+        image.dma_fd = ExportDmaBuf(image);
+    return image.dma_fd;
 }
 
 Image VulkanPreproc::Map(VulkanImage &dst) {

@@ -170,10 +170,20 @@ ImageInference::Ptr ImageInference::createImageInferenceInstance(MemoryType inpu
             else
                 ov_context.reset();
         }
+        bool npu_dmabuf = false;
+#ifndef _WIN32
+        // NPU zero-copy: the NPU imports the exported pre-processing output, under the same conditions as for va
+        // except the DMA-BUF heap, which is not used.
+        if (preproc_type == ImagePreprocessorType::VULKAN && isNpu && Utils::isCPUPTLHSeries(false) &&
+            isNpuZeroCopyInputSupported(config)) {
+            ov_memory_type = MemoryType::DMA_BUFFER;
+            npu_dmabuf = true;
+        }
+#endif
         auto ov_inference = std::make_shared<OpenVinoImageInference>(config, allocator, ov_context, callback,
                                                                      error_handler, ov_memory_type);
         return std::make_shared<ImageInferenceAsyncVulkan>(config, std::move(ov_inference), error_handler,
-                                                           cl_context);
+                                                           cl_context, npu_dmabuf);
     }
 #endif
 
