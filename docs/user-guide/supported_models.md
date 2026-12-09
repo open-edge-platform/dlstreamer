@@ -2,7 +2,10 @@
 
 This page lists models supported by DL Streamer.
 
-> **NOTE:** DL Streamer relies on inference provided by the [OpenVINO™](https://www.intel.com/content/www/us/en/developer/tools/openvino-toolkit/overview.html) toolkit. Whether a particular model can be used on a given platform depends on its compatibility with OpenVINO™. See the [OpenVINO™ documentation](https://docs.openvino.ai/2026/documentation/compatibility-and-support/supported-models.html) for details.
+> [!NOTE]
+> DL Streamer relies on inference provided by the [OpenVINO™](https://www.intel.com/content/www/us/en/developer/tools/openvino-toolkit/overview.html)
+> toolkit. Whether a particular model can be used on a given platform depends on its
+> compatibility with OpenVINO™. See the [OpenVINO™ documentation](https://docs.openvino.ai/2026/documentation/compatibility-and-support/supported-models.html) for details.
 
 ## Supported Architectures
 
@@ -81,7 +84,9 @@ The table provides links to model preparation instructions describing download a
 
 The table below lists supported models from [OpenVINO™ Open Model Zoo](https://github.com/openvinotoolkit/open_model_zoo/).
 
-> **NOTE:** The OMZ models listed below were last validated with DL Streamer release 2026.1. Compatibility with later releases has not been verified.
+> [!NOTE]
+> The OMZ models listed below were last validated with DL Streamer release 2026.1.
+> Compatibility with later releases has not been verified.
 
 | Model Name                                                                                                                                            | labels-file                                                                                                        | model-proc                                                                                                                                                                               | Demo App                                                                                                                                                              |
 |-------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -251,6 +256,8 @@ The following models are also supported and covered by DL Streamer validation, b
   No `model-proc` file is needed. Demo app: [Custom Post-Processing Library Sample - Classification](https://github.com/open-edge-platform/dlstreamer/tree/main/samples/gstreamer/gst_launch/custom_postproc/classify).
 - Mars-small128 (`mars-small128`), feature extraction model for Deep SORT tracking.
   No `model-proc` file is needed. Demo app: [Deep SORT Tracking](https://github.com/open-edge-platform/dlstreamer/blob/main/docs/user-guide/dev_guide/object_tracking.md#deep-sort-tracking).
+- PointPillars (`pointpillars`), LiDAR 3D object detection. Not provided by the model download scripts; supply the IR files (`pointpillars_ov_pillar_layer.xml`, `pointpillars_ov_nn.xml`, `pointpillars_ov_nn.bin`, `pointpillars_ov_postproc.xml`) and the matching extension library `libov_pointpillars_extensions.so` yourself, for example in `$MODELS_PATH/public/pointpillars/FP16/`.
+  No `model-proc` file is needed. Demo app: [PointPillars Inference with g3dinference](https://github.com/open-edge-platform/dlstreamer/tree/main/samples/gstreamer/gst_launch/g3dinference).
 
 ## Legal Information
 
