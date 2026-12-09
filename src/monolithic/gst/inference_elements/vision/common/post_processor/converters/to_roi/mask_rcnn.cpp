@@ -142,6 +142,10 @@ TensorsTable MaskRCNNConverter::convert(const OutputBlobs &output_blobs) {
                     continue;
                 }
 
+                if (!three_output_tensors && (main_class < 1 || static_cast<size_t>(main_class) > number_of_classes))
+                    throw std::invalid_argument("Class id " + std::to_string(main_class) +
+                                                " is out of the range of the masks output.");
+
                 auto detected_object = DetectedObject(x, y, w, h, 0, confidence, main_class,
                                                       BlobToMetaConverter::getLabelByLabelId(main_class),
                                                       1.0f / input_width, 1.0f / input_height, false);

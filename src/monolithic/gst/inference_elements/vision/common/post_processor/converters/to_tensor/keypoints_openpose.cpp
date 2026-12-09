@@ -47,14 +47,14 @@ TensorsTable KeypointsOpenPoseConverter::convert(const OutputBlobs &output_blobs
         if (batch_size != heat_map_dims[0] || batch_size != pafs_dims[0])
             throw std::runtime_error("Batch size of heat-map and pafs-map outputs should be equal.");
 
-        const float *heat_maps_data = reinterpret_cast<const float *>(heat_map_blob->GetData());
-        const float *pafs_data = reinterpret_cast<const float *>(pafs_blob->GetData());
-        if (!heat_maps_data || !pafs_data)
+        const float *heat_maps_base = reinterpret_cast<const float *>(heat_map_blob->GetData());
+        const float *pafs_base = reinterpret_cast<const float *>(pafs_blob->GetData());
+        if (!heat_maps_base || !pafs_base)
             throw std::runtime_error("Heat-map or pafs-map are empty.");
 
         for (size_t batch_index = 0; batch_index < batch_size; ++batch_index) {
-            heat_maps_data += heat_map_offset * n_heat_maps * batch_index;
-            pafs_data += paf_offset * n_pafs * batch_index;
+            const float *heat_maps_data = heat_maps_base + heat_map_offset * n_heat_maps * batch_index;
+            const float *pafs_data = pafs_base + paf_offset * n_pafs * batch_index;
 
             HumanPoseExtractor::HumanPoses poses =
                 extractor.postprocess(heat_maps_data, heat_map_offset, n_heat_maps, pafs_data, paf_offset, n_pafs,
