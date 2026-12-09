@@ -62,7 +62,7 @@ Develop a Python application that implements a license plate recognition pipelin
 Save source code in the license_plate_recognition directory.
 ```
 
-For the list of user prompts that can be tried with the DL Streamer coding agent, please check the ones available in the [example prompts directory](https://github.com/open-edge-platform/dlstreamer/tree/main/.github/skills/dlstreamer-coding-agent/example-prompts)
+For the list of user prompts that can be tried with the DL Streamer coding agent, please check the ones available in the [example prompts directory](https://github.com/open-edge-platform/dlstreamer/tree/v2026.3.0/.github/skills/dlstreamer-coding-agent/example-prompts)
 
 > [!NOTE]
 > If the installed `dlstreamer-coding-agent` skill at `~/.agents/skills` is not auto-discovered by the coding agent tools, you can manually invoke the same in the respective AI chat window with:
@@ -127,7 +127,7 @@ A good prompt should include:
 
 #### Example Prompts
 
-See the [example prompts in the DL Streamer Coding Agent repository](https://github.com/open-edge-platform/dlstreamer/tree/main/.github/skills/dlstreamer-coding-agent/example-prompts) for ready-to-use prompt templates, including:
+See the [example prompts in the DL Streamer Coding Agent repository](https://github.com/open-edge-platform/dlstreamer/tree/v2026.3.0/.github/skills/dlstreamer-coding-agent/example-prompt-prompts) for ready-to-use prompt templates, including:
 
 - **License Plate Recognition** — Detection + OCR pipeline with JSON and annotated video output
 - **Event-Based Smart NVR** — Person detection with triggered video recording

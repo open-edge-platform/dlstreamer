@@ -26,7 +26,7 @@ resources when additional configuration is required.
 ```bash
 mkdir -p ~/intel/dlstreamer_gst
 cd ~/intel/dlstreamer_gst/
-wget -O DLS_install_prerequisites.sh https://raw.githubusercontent.com/open-edge-platform/dlstreamer/main/scripts/DLS_install_prerequisites.sh && chmod +x DLS_install_prerequisites.sh
+wget -O DLS_install_prerequisites.sh https://raw.githubusercontent.com/open-edge-platform/dlstreamer/v2026.3.0/scripts/DLS_install_prerequisites.sh && chmod +x DLS_install_prerequisites.sh
 ```
 
 ### Step 2: Execute the script and follow its instructions
@@ -117,7 +117,7 @@ the OpenVINO™ C++ runtime and Python bindings provided by the
 [OpenVINO™ GenAI archive](https://docs.openvino.ai/2026/get-started/install-openvino/install-openvino-genai.html)
 (which bundles the full OpenVINO™ Runtime), so it must be installed first,
 regardless of whether you plan to use the
-[gvagenai element](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/dlstreamer/elements/gvagenai.html).
+[gvagenai element](https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/dlstreamer/elements/gvagenai.html).
 
 - **Ubuntu 22**
 
@@ -166,7 +166,7 @@ sudo apt-get install intel-dlstreamer
 use!**
 
 To see the full list of installed components check the
-[Dockerfile content for Ubuntu 24](https://github.com/open-edge-platform/dlstreamer/blob/main/docker/ubuntu/ubuntu24.Dockerfile)
+[Dockerfile content for Ubuntu 24](https://github.com/open-edge-platform/dlstreamer/blob/v2026.3.0/docker/ubuntu/ubuntu24.Dockerfile)
 
 ### (Optional) Step 5: Python dependencies
 

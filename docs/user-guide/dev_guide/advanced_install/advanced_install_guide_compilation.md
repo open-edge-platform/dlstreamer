@@ -15,7 +15,7 @@ from the source code provided in
 > not an official stable release. The exact nightly
 > version/date used below may become outdated over time; check the
 > `OPENVINO_GENAI_VERSION` build argument in
-> [docker/ubuntu/ubuntu24.Dockerfile](https://github.com/open-edge-platform/dlstreamer/blob/main/docker/ubuntu/ubuntu24.Dockerfile)
+> [docker/ubuntu/ubuntu24.Dockerfile](https://github.com/open-edge-platform/dlstreamer/blob/v2026.3.0/docker/ubuntu/ubuntu24.Dockerfile)
 > for the version currently used in CI, and substitute it below if it differs.
 
 ## Step 1: Install prerequisites (only for Ubuntu)
@@ -413,7 +413,7 @@ necessary dependencies using the following commands:
 
 If you want to use the `dlstreamer.onvif` in your own Python code,
 install the `intel-dlstreamer` wheel on top of the DL Streamer.
-See [ONVIF sample](https://github.com/open-edge-platform/dlstreamer/tree/main/samples/gstreamer/python/onvif_cameras_discovery) for more details of ONVIF support.
+See [ONVIF sample](https://github.com/open-edge-platform/dlstreamer/tree/v2026.3.0/samples/gstreamer/python/onvif_cameras_discovery) for more details of ONVIF support.
 
 The easiest way is to download and install the wheel directly from the GitHub Release:
 
