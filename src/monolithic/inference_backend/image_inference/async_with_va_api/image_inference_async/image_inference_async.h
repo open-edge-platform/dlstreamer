@@ -15,7 +15,9 @@
 #include "inference_backend/pre_proc.h"
 
 #include <atomic>
+#include <condition_variable>
 #include <map>
+#include <mutex>
 
 namespace InferenceBackend {
 
@@ -74,6 +76,12 @@ class ImageInferenceAsync : public ImageInference {
     std::atomic<bool> _destroying{false};
 
     std::unique_ptr<ThreadPool> _thread_pool;
+    // Pre-processing tasks that have started and not returned, their error handler included. The pool stops waiting
+    // for a task as soon as its image is back in the pool, which can be before the task has reported a failed frame
+    // to the element; Flush() waits for these, so that the element is not stopped under a report.
+    std::mutex _tasks_mutex;
+    std::condition_variable _tasks_done;
+    unsigned _tasks_in_progress = 0;
 
     void SubmitInference(VaApiImage *va_api_image, IFrameBase::Ptr frame,
                          const std::map<std::string, InputLayerDesc::Ptr> &input_preprocessors);

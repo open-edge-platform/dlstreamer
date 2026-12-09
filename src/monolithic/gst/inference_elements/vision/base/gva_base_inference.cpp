@@ -1719,6 +1719,9 @@ gboolean gva_base_inference_stop(GstBaseTransform *trans) {
     }
 
     try {
+        // The frames first: a completion that arrives from now on finds them abandoned and leaves the element alone,
+        // and one that checked earlier is a callback in progress, which the flush below does not give up on.
+        self->inference->ReleaseElementFrames(self);
         self->inference->FlushInference();
     } catch (const std::exception &e) {
         GST_ELEMENT_ERROR(self, CORE, STATE_CHANGE, ("base_inference failed on stop"),

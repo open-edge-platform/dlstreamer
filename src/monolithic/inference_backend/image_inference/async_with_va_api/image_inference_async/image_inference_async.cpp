@@ -18,6 +18,7 @@
 #include "vaapi_images.h"
 
 #include "safe_arithmetic.hpp"
+#include "scope_guard.h"
 
 #include <future>
 #include <string>
@@ -186,6 +187,15 @@ void ImageInferenceAsync::SubmitImage(IFrameBase::Ptr frame,
     }
 
     dst_image->sync = _thread_pool->schedule([this, dst_image, f = std::move(frame), input_preprocessors]() {
+        {
+            std::lock_guard<std::mutex> lock(_tasks_mutex);
+            ++_tasks_in_progress;
+        }
+        auto counted = makeScopeGuard([this] {
+            std::lock_guard<std::mutex> lock(_tasks_mutex);
+            --_tasks_in_progress;
+            _tasks_done.notify_all();
+        });
         // Keep a reference: SubmitInference takes the frame, and a failed frame must still be reported downstream.
         IFrameBase::Ptr failed = f;
         std::string error;
@@ -266,6 +276,12 @@ void ImageInferenceAsync::Flush() {
     if (_inference) {
         _inference->Flush();
     }
+    // Only tasks reporting a failed frame can still be running here (the pool waited for the others); bounded all the
+    // same, as a task stuck behind requests that never complete is one the pool has given up on.
+    std::unique_lock<std::mutex> lock(_tasks_mutex);
+    if (!_stall_monitor->Wait(_tasks_done, lock, [this] { return _tasks_in_progress == 0; }))
+        GVA_ERROR("Flush: %u VA-API pre-processing task(s) did not finish, giving up waiting for them",
+                  _tasks_in_progress);
 }
 
 void ImageInferenceAsync::Close() {

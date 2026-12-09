@@ -46,6 +46,7 @@ class InferenceImpl {
     // the element's streaming thread and blocks in gst_pad_push() with no instance lock held, so only this stream is
     // throttled. With wait_all (EOS/FLUSH_STOP) it also waits for in-flight frames so nothing is left behind the event.
     void DrainOutput(GvaBaseInference *element, bool wait_all = false);
+    void ReleaseElementFrames(GvaBaseInference *element);
     void SetElementCount(size_t count) {
         element_count = count;
     }
@@ -106,6 +107,9 @@ class InferenceImpl {
         std::vector<std::shared_ptr<InferenceFrame>> inference_rois;
         // being pushed downstream with output_frames_mutex released; owned by the pushing thread until erased
         bool pushing = false;
+        // the element stopped while the frame's inference request was still running: the frame stays until the
+        // request completes (it writes to the buffer), is kept out of the element's order and is dropped, not pushed
+        bool abandoned = false;
         // when the frame was accepted; DrainOutput() fails the element when its inference request never completes
         std::chrono::steady_clock::time_point queued_at = std::chrono::steady_clock::now();
     };
@@ -114,6 +118,8 @@ class InferenceImpl {
     std::mutex output_frames_mutex;
     // signalled when a frame completes inference or leaves output_frames
     std::condition_variable output_frames_cv;
+    // abandoned frames in output_frames; lets the completion path skip the lock when there are none (nearly always)
+    std::atomic<size_t> abandoned_frames{0};
 
     // The model's partly filled batch as last seen by TransformFrameIp, and how many frames that run inference have
     // arrived since. Under _mutex.
@@ -137,6 +143,7 @@ class InferenceImpl {
     void InferenceCompletionCallback(std::map<std::string, InferenceBackend::OutputBlob::Ptr> blobs,
                                      std::vector<std::shared_ptr<InferenceBackend::ImageInference::IFrameBase>> frames);
     void UpdateOutputFrames(std::shared_ptr<InferenceFrame> &inference_roi);
+    bool AccountAbandonedRegion(GstBuffer *buffer);
     void DiscardRegions(GvaBaseInference *element, GstBuffer *buffer, uint64_t count);
     Model CreateModel(GvaBaseInference *gva_base_inference, const std::string &model_file,
                       const std::string &model_proc_path, const std::string &labels_str,

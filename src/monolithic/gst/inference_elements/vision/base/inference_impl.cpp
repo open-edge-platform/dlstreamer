@@ -1478,7 +1478,7 @@ void InferenceImpl::DrainOutput(GvaBaseInference *element, bool wait_all) {
     std::chrono::steady_clock::time_point confirm_until;
     for (;;) {
         auto frame = std::find_if(output_frames.begin(), output_frames.end(),
-                                  [element](const OutputFrame &f) { return f.filter == element; });
+                                  [element](const OutputFrame &f) { return f.filter == element && !f.abandoned; });
         if (frame == output_frames.end())
             return;
         if (frame->inference_count != 0 || frame->pushing) {
@@ -1523,6 +1523,43 @@ void InferenceImpl::DrainOutput(GvaBaseInference *element, bool wait_all) {
         RecordClassificationHistory(*frame);
         DeliverFrame(lock, frame);
     }
+}
+
+// Called when the element stops. Its frames that are complete are dropped (nothing may push to a stopped element);
+// those whose inference request has not completed stay queued, marked abandoned, so that the request's completion
+// can still write to their buffer: they are dropped once it completes, and until then they are kept out of the
+// element's order, so that the element can start again on the same (shared) instance. A request that never completes
+// leaves its frame behind for the lifetime of the instance.
+void InferenceImpl::ReleaseElementFrames(GvaBaseInference *element) {
+    std::unique_lock<std::mutex> lock(output_frames_mutex);
+    size_t dropped = 0, abandoned = 0;
+    for (auto frame = output_frames.begin(); frame != output_frames.end();) {
+        if (frame->filter != element) {
+            ++frame;
+            continue;
+        }
+        if (frame->pushing) { // the completion thread erases it when its push returns (FLUSHING, pad deactivated)
+            output_frames_cv.wait(lock);
+            frame = output_frames.begin();
+            continue;
+        }
+        if (frame->inference_count != 0) {
+            if (!frame->abandoned) { // already abandoned at an earlier stop of the same element
+                frame->abandoned = true;
+                ++abandoned_frames;
+                ++abandoned;
+            }
+            ++frame;
+            continue;
+        }
+        gst_buffer_unref(frame->buffer);
+        frame = output_frames.erase(frame);
+        ++dropped;
+    }
+    if (dropped || abandoned)
+        GVA_INFO("<%s>: stopped with %zu complete frame(s) dropped and %zu frame(s) still in inference left behind",
+                 GST_ELEMENT_NAME(element), dropped, abandoned);
+    output_frames_cv.notify_all();
 }
 
 void InferenceImpl::UpdateObjectClasses(const gchar *obj_classes_str) {
@@ -1586,6 +1623,12 @@ bool InferenceImpl::FilterObjectClass(const std::string &object_class) const {
 }
 
 InferenceImpl::~InferenceImpl() {
+    // The backend goes first: closing it waits for its requests (bounded) and detaches their callbacks, so nothing can
+    // reach output_frames afterwards. Then the buffers of the frames left behind (abandoned, or never delivered).
+    model.inference.reset();
+    for (auto &frame : output_frames)
+        gst_buffer_unref(frame.buffer);
+    output_frames.clear();
     for (auto proc : model.output_processor_info)
         gst_structure_free(proc.second);
 }
@@ -1689,6 +1732,17 @@ void InferenceImpl::PushOutput() {
 
     auto frame = output_frames.begin();
     while (frame != output_frames.end()) {
+        if ((*frame).abandoned) { // its element stopped: dropped once its request has completed, never pushed
+            if ((*frame).inference_count == 0) {
+                gst_buffer_unref((*frame).buffer);
+                frame = output_frames.erase(frame);
+                --abandoned_frames;
+                output_frames_cv.notify_all();
+            } else {
+                frame++;
+            }
+            continue;
+        }
         if ((*frame).inference_count != 0 || (*frame).pushing) {
             elements_pending.insert((*frame).filter);
             frame++;
@@ -1872,17 +1926,19 @@ bool InferenceImpl::CheckSrcPadBlocked(GstObject *src) {
 void InferenceImpl::PushBufferToSrcPad(OutputFrame &output_frame) {
     GstBuffer *buffer = output_frame.buffer;
 
-    if (!check_gva_base_inference_stopped(output_frame.filter)) {
-        // A push may block for as long as downstream wants (a sink in PAUSED, an appsink nobody reads); the backend
-        // must not take the requests held meanwhile for a hang.
-        auto monitor = model.inference ? model.inference->GetStallMonitor() : nullptr;
-        const auto began = monitor ? monitor->PushBegin() : InferenceBackend::StallMonitor::TimePoint{};
-        GstFlowReturn ret = gst_pad_push(GST_BASE_TRANSFORM_SRC_PAD(output_frame.filter), buffer);
-        if (monitor)
-            monitor->PushEnd(began);
-        if (ret != GST_FLOW_OK) {
-            GVA_WARNING("Inference gst_pad_push returned status: %d", ret);
-        }
+    if (check_gva_base_inference_stopped(output_frame.filter)) {
+        gst_buffer_unref(buffer); // nothing may be pushed to a stopped element: the frame is dropped
+        return;
+    }
+    // A push may block for as long as downstream wants (a sink in PAUSED, an appsink nobody reads); the backend
+    // must not take the requests held meanwhile for a hang.
+    auto monitor = model.inference ? model.inference->GetStallMonitor() : nullptr;
+    const auto began = monitor ? monitor->PushBegin() : InferenceBackend::StallMonitor::TimePoint{};
+    GstFlowReturn ret = gst_pad_push(GST_BASE_TRANSFORM_SRC_PAD(output_frame.filter), buffer);
+    if (monitor)
+        monitor->PushEnd(began);
+    if (ret != GST_FLOW_OK) {
+        GVA_WARNING("Inference gst_pad_push returned status: %d", ret);
     }
 }
 
@@ -2177,20 +2233,24 @@ GstFlowReturn InferenceImpl::TransformFrameIp(GvaBaseInference *gva_base_inferen
 void InferenceImpl::PushFramesIfInferenceFailed(
     std::vector<std::shared_ptr<InferenceBackend::ImageInference::IFrameBase>> frames) {
     std::vector<GvaBaseInference *> elements;
+    unsigned reported = 0;
     for (auto &frame : frames) {
         auto inference_result = std::dynamic_pointer_cast<InferenceResult>(frame);
         /* InferenceResult is inherited from IFrameBase */
         assert(inference_result.get() != nullptr && "Expected a valid InferenceResult");
 
         std::shared_ptr<InferenceFrame> inference_roi = inference_result->inference_frame;
+        inference_result->image.reset(); // deleter will to not make buffer_unref, see 'SubmitImages' method
+        if (AccountAbandonedRegion(inference_roi->buffer))
+            continue; // the element may be gone: nothing of it may be touched, nothing is reported for it
         if (std::find(elements.begin(), elements.end(), inference_roi->gva_base_inference) == elements.end())
             elements.push_back(inference_roi->gva_base_inference);
-        inference_result->image.reset(); // deleter will to not make buffer_unref, see 'SubmitImages' method
         UpdateOutputFrames(inference_roi);
+        ++reported;
     }
     // On the bus, so that it is visible without GST_DEBUG; rate-limited in case a whole stream fails
-    const unsigned count = failed_frames += static_cast<unsigned>(frames.size());
-    if (count <= 10 || count % 1000 < frames.size()) {
+    const unsigned count = failed_frames += reported;
+    if (count <= 10 || count % 1000 < reported) {
         for (GvaBaseInference *element : elements) {
             GST_ELEMENT_WARNING(element, STREAM, FAILED,
                                 ("Inference of a frame failed; the frame is passed on without inference results"),
@@ -2229,6 +2289,26 @@ void InferenceImpl::UpdateOutputFrames(std::shared_ptr<InferenceFrame> &inferenc
         break;
     }
     output_frames_cv.notify_all();
+}
+
+// A region of a frame its element abandoned when it stopped (see ReleaseElementFrames): the element may have been
+// destroyed since, so only the buffer identifies the frame and nothing of the element is used. Takes the region off
+// the frame's count; PushOutput() drops the frame once the count reaches zero. Returns false for a live frame.
+// Called before the element is touched, so it must not miss a frame abandoned by a stop() that is under way: stop()
+// abandons the frames before it waits for the requests in flight, and a completion that read the counter before that
+// is one of the callbacks the wait does not give up on.
+bool InferenceImpl::AccountAbandonedRegion(GstBuffer *buffer) {
+    if (abandoned_frames == 0) // no lock on the common path: with a non-shared instance the pushes hold it
+        return false;
+    std::lock_guard<std::mutex> guard(output_frames_mutex);
+    auto frame = std::find_if(output_frames.begin(), output_frames.end(),
+                              [buffer](const OutputFrame &f) { return f.buffer == buffer && f.abandoned; });
+    if (frame == output_frames.end())
+        return false;
+    if (frame->inference_count != 0)
+        --frame->inference_count;
+    output_frames_cv.notify_all();
+    return true;
 }
 
 // Takes `count` regions that never reached the backend off the frame's count, so that the frame is delivered (without
@@ -2314,11 +2394,13 @@ void InferenceImpl::InferenceCompletionCallback(
         inference_roi->image_transform_info = inference_result->GetImageTransformationParams();
         inference_result->image.reset(); // deleter will to not make buffer_unref, see 'SubmitImages' method
 
+        if (AccountAbandonedRegion(inference_roi->buffer))
+            continue; // the element may be gone: no post-processing, nothing of it may be touched
         inference_frames.push_back(inference_roi);
     }
 
     try {
-        if (PostProcessFrames(blobs, inference_frames) == PostProcessorExitStatus::FAIL)
+        if (!inference_frames.empty() && PostProcessFrames(blobs, inference_frames) == PostProcessorExitStatus::FAIL)
             throw std::runtime_error("Post-processing has been exited with FAIL code.");
     } catch (const std::exception &e) {
         GST_ERROR("%s", Utils::createNestedErrorMsg(e).c_str());
