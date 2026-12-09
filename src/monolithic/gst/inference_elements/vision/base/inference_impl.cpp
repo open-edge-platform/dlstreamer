@@ -1453,9 +1453,13 @@ void InferenceImpl::FlushOutputs() {
 
 // Deliver this element's frames in order from its own streaming thread. A blocked downstream queue parks this thread
 // inside gst_pad_push() (no locks held) and the queue wakes it the moment there is room, so there is no polling and
-// no other stream of the instance is affected. Stops at the first frame still in inference or being pushed by the
-// completion thread, unless wait_all: then it waits for them (EOS/FLUSH_STOP), bounded so a lost frame cannot hang
-// the event.
+// no other stream of the instance is affected. Stops at the first frame still in inference, unless wait_all: then it
+// waits for them (EOS/FLUSH_STOP), bounded so a lost frame cannot hang the event. A frame the completion thread is
+// pushing right now is waited for in both cases: downstream of this element is blocked, and continuing would let the
+// element's frames pile up behind that push without bound (the completion thread only avoids a push into a `queue`
+// it can see is full; any other sink blocks it). Waiting here means that downstream of the element must be able to
+// make progress without this streaming thread, as it already had to with a single element (which pushes under the
+// lock): a `tee` without queues between this element and a sink that also waits for the other branch would deadlock.
 void InferenceImpl::DrainOutput(GvaBaseInference *element, bool wait_all) {
     std::unique_lock<std::mutex> lock(output_frames_mutex);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -1465,8 +1469,12 @@ void InferenceImpl::DrainOutput(GvaBaseInference *element, bool wait_all) {
         if (frame == output_frames.end())
             return;
         if (frame->inference_count != 0 || frame->pushing) {
-            if (!wait_all)
-                return;
+            if (!wait_all) {
+                if (!frame->pushing)
+                    return;
+                output_frames_cv.wait(lock); // DeliverFrame() notifies once the push is done
+                continue;
+            }
             if (output_frames_cv.wait_until(lock, deadline) == std::cv_status::timeout) {
                 GVA_WARNING("<%s>: output frames still pending at EOS/flush", GST_ELEMENT_NAME(element));
                 return;
