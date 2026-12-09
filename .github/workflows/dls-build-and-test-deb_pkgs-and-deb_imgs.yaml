@@ -444,7 +444,7 @@ jobs:
         env:
           runner_print_label: ${{ matrix.runner_print_label }}
         run: |
-          if [[ "${runner_print_label}" == "ARL" ]]; then
+          if [[ "${runner_print_label}" == "ARL" ]] || [[ "${runner_print_label}" == "PTL" ]]; then
             echo "HOST_TEST_CONFIGS=samples_config.json watermark_config.json" >> $GITHUB_ENV
           else
             echo "HOST_TEST_CONFIGS=samples_config.json" >> $GITHUB_ENV
