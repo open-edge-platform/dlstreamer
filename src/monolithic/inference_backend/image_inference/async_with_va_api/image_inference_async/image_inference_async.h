@@ -14,9 +14,8 @@
 #include "inference_backend/logger.h"
 #include "inference_backend/pre_proc.h"
 
-#include <exception>
+#include <atomic>
 #include <map>
-#include <mutex>
 
 namespace InferenceBackend {
 
@@ -30,7 +29,7 @@ class ImageInferenceAsync : public ImageInference {
     constexpr static size_t DEFAULT_THREAD_POOL_SIZE = 5;
 
     ImageInferenceAsync(const InferenceBackend::InferenceConfig &config, dlstreamer::ContextPtr vadpy_context,
-                        ImageInference::Ptr inference);
+                        ImageInference::Ptr inference, ErrorHandlingFunc error_handler);
 
     ~ImageInferenceAsync() override;
 
@@ -62,17 +61,13 @@ class ImageInferenceAsync : public ImageInference {
     std::shared_ptr<VaApiImagePool> _va_image_pool;
 
     ImageInference::Ptr _inference;
-
-    // The first error of a SubmitInference task, which runs on a worker thread, kept for RethrowSubmitError. Declared
-    // before _thread_pool so that they outlive it: its destructor waits for the running tasks, which may set them.
-    std::exception_ptr _submit_error;
-    std::mutex _submit_error_mutex;
+    ErrorHandlingFunc _error_handler;
+    std::atomic<bool> _destroying{false};
 
     std::unique_ptr<ThreadPool> _thread_pool;
 
     void SubmitInference(VaApiImage *va_api_image, IFrameBase::Ptr frame,
                          const std::map<std::string, InputLayerDesc::Ptr> &input_preprocessors);
-    void RethrowSubmitError();
 };
 
 } // namespace InferenceBackend

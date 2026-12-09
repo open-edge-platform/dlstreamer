@@ -48,10 +48,14 @@ The pipeline uses the following elements:
 * Intel Core Ultra 3 processor (or any Intel system with integrated GPU); the script falls back to CPU automatically if `/dev/dri` is not present
 ### Models
 
-The sample script requires these OpenVINO IR models; the model names and the `${HOME}/models` root are hard-coded:
+The sample script requires these OpenVINO IR models; the model names are hard-coded, but the models root directory can be configured via the `MODELS_PATH` environment variable (defaults to `${HOME}/models` if not set):
 
-* **YOLO26m** (detection) — first `.xml` found under `${HOME}/models/public/yolo26m/FP16/`, prepared with `download_ultralytics_models.py`
-* **Mars-Small-128** (re-identification) — `${HOME}/models/public/mars-small128/FP32/mars_small128_fp32.xml` (+ matching `.bin`), prepared with `download_other_models.py`
+```bash
+export MODELS_PATH=/path/to/models
+```
+
+* **YOLO26m** (detection) — first `.xml` found under `${MODELS_PATH}/public/yolo26m/FP16/`, prepared with `download_ultralytics_models.py`
+* **Mars-Small-128** (re-identification) — `${MODELS_PATH}/public/mars-small128/FP32/mars_small128_fp32.xml` (+ matching `.bin`)
 
 Both helpers are described in [`scripts/download_models/README.md`](../../../../scripts/download_models/README.md). The models used to validate this sample are listed in [Validation](#validation).
 

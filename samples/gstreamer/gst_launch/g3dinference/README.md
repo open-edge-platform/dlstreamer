@@ -4,15 +4,8 @@ This sample demonstrates a complete LiDAR-only 3D detection pipeline based on `g
 
 The sample is split into two scripts:
 
-- locate or fetch the PointPillars source tree from [`openvino_contrib`](https://github.com/openvinotoolkit/openvino_contrib.git)
-- copy the sample point cloud (`000002.bin`) from that source tree
-- copy the PointPillars OpenVINO IR files into `MODELS_PATH/public/pointpillars/FP16`
-- build the required OpenVINO extension library `libov_pointpillars_extensions.so`
-- generate a runtime JSON config with absolute paths to the extension and IR files
-
-`g3dinference_prepare.sh` handles the preparation steps above.
-
-`g3dinference.sh` only runs the pipeline and expects the prepared config to already exist.
+- `g3dinference_prepare.sh` checks the PointPillars assets you provide (OpenVINO IR files and the extension library `libov_pointpillars_extensions.so`), optionally copies a sample frame, and generates a runtime JSON config with absolute paths. It does not download or build anything.
+- `g3dinference.sh` only runs the pipeline and expects the prepared config to already exist.
 
 ## Pipeline
 
@@ -37,73 +30,61 @@ The `score-threshold` setting defaults to `0.7`; set it to `0` to keep all post-
 
 You need:
 
+- the PointPillars OpenVINO IR files `pointpillars_ov_pillar_layer.xml`, `pointpillars_ov_nn.xml`, `pointpillars_ov_nn.bin` and `pointpillars_ov_postproc.xml`, together with the OpenVINO extension library `libov_pointpillars_extensions.so` that registers their custom operations. They are not provided by the [model download scripts](../../../../scripts/download_models/README.md); you must supply a matching set yourself. The files have to match the config format described in the [g3dinference element documentation](../../../../docs/user-guide/elements/g3dinference.md) (`extension_lib`, `voxel_model`, `nn_model`, `postproc_model`). The newer PointPillars export in `openvino_contrib` (`ov_export.py`, `pp_extension.so`, `libpp_runtime.so`) produces a different layout and is not supported by this sample
+- a point cloud to run on: a `.bin` file with `[x, y, z, intensity]` float32 points, named with digits (for example `000002.bin`)
 - a DL Streamer build where `g3dlidarparse`, `g3dinference`, `gvametaconvert`, and `gvametapublish` are available
 - `gst-launch-1.0` and `gst-inspect-1.0`
-- `git`, `cmake`, `make`, and a C++ compiler
-- a Python interpreter with the `openvino` package installed, because the PointPillars extension build script resolves OpenVINO through Python
 
 Quick checks:
 
 ```bash
 gst-inspect-1.0 g3dlidarparse
 gst-inspect-1.0 g3dinference
-python3 -c "import openvino"
 ```
 
 ## Usage
 
-Prepare everything:
+Point the preparation script at your assets:
 
 ```bash
+export POINTPILLARS_MODEL_DIR=/path/to/pointpillars/FP16
+export POINTPILLARS_EXTENSION_LIB=/path/to/libov_pointpillars_extensions.so
+export POINTPILLARS_DATA_DIR=/path/to/frames   # optional, contains 000002.bin
 ./g3dinference_prepare.sh
 ```
 
-Run the default single-frame sample after preparation:
+`POINTPILLARS_MODEL_DIR` defaults to `$MODELS_PATH/public/pointpillars/FP16`.
+
+Run the sample after preparation. Without arguments it uses `.pointpillars/data/000002.bin` (copied from `POINTPILLARS_DATA_DIR`); pass the point cloud explicitly otherwise:
 
 ```bash
 ./g3dinference.sh
+./g3dinference.sh /path/to/000002.bin
 ```
 
 The optional `DEVICE` argument currently supports `CPU`, `GPU`, and `GPU.<id>`.
 
+## Generated Files
 
-## Asset Locations
+By default the scripts use:
 
-The preparation script takes the required PointPillars components from the PointPillars subtree in the `openvino_contrib` repository (`https://github.com/openvinotoolkit/openvino_contrib.git`):
-
-- sample point cloud `000002.bin`: `POINTPILLARS_ROOT/pointpillars/dataset/demo_data/test/000002.bin`
-- OpenVINO IR files `pointpillars_ov_pillar_layer.xml`, `pointpillars_ov_nn.xml`, `pointpillars_ov_postproc.xml`, and `pointpillars_ov_nn.bin`: `POINTPILLARS_ROOT/pretrained/`
-- OpenVINO extension build script: `POINTPILLARS_ROOT/ov_extensions/build.sh`
-- built extension library `libov_pointpillars_extensions.so`: `POINTPILLARS_ROOT/ov_extensions/build/`
-
-By default the script uses:
-
-- models: `MODELS_PATH` if set, otherwise `../models` next to the `dlstreamer` repo
-- sample data: `samples/gstreamer/gst_launch/g3dinference/.pointpillars/data/000002.bin`
 - generated config: `samples/gstreamer/gst_launch/g3dinference/.pointpillars/config/pointpillars_ov_config.json`
+- copied sample data: `samples/gstreamer/gst_launch/g3dinference/.pointpillars/data/`
 - JSON output: `samples/gstreamer/gst_launch/g3dinference/.pointpillars/g3dinference_output.json`
 
-The generated config points to:
-
-- `libov_pointpillars_extensions.so` built from `openvino_contrib/modules/3d/pointPillars/ov_extensions`
-- `pointpillars_ov_pillar_layer.xml`
-- `pointpillars_ov_nn.xml`
-- `pointpillars_ov_postproc.xml`
-
-If `POINTPILLARS_ROOT` is not set, `g3dinference_prepare.sh` first looks for a sibling checkout at `../openvino_contrib/modules/3d/pointPillars`. If that is missing, it performs a sparse clone of `openvino_contrib` into the sample cache and builds the extension from there.
+The generated config points to the extension library and to `pointpillars_ov_pillar_layer.xml`, `pointpillars_ov_nn.xml` and `pointpillars_ov_postproc.xml` in `POINTPILLARS_MODEL_DIR`. The cache directory can be changed with `POINTPILLARS_CACHE_DIR`.
 
 ## Notes
 
-- `g3dinference_prepare.sh` uses the PointPillars source tree as the single source of truth for sample data, pretrained IR files, and the extension build script.
-- `g3dinference_prepare.sh` writes a fresh runtime JSON config with absolute paths, so it does not depend on the upstream `pointpillars_ov_config.json` having usable paths on your machine.
-- If you already downloaded the IR files with `download_other_models.py pointpillars`, the preparation script reuses them from `MODELS_PATH/public/pointpillars/FP16`.
+- `g3dinference_prepare.sh` writes a fresh runtime JSON config with absolute paths, so it does not depend on any upstream `pointpillars_ov_config.json` having usable paths on your machine.
+- The preparation script fails with the name of the missing file if any of the IR files or the extension library is missing.
 
 ## Validation
 
 This sample was validated with:
 
 - Model: PointPillars (FP16)
-- Input: PointPillars demo point cloud `000002.bin`
+- Input: a PointPillars demo point cloud `000002.bin`
 
 ## See Also
 
