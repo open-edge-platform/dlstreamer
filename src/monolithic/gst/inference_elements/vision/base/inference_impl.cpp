@@ -1488,8 +1488,17 @@ void InferenceImpl::UpdateObjectClasses(const gchar *obj_classes_str) {
         object_classes.clear();
 }
 
+// Larger sizes only exhaust memory or time while the model is reshaped and compiled
+static constexpr guint MAX_RESHAPE_DIMENSION = 16384;
+
 void InferenceImpl::UpdateModelReshapeInfo(GvaBaseInference *gva_base_inference) {
     try {
+        if (gva_base_inference->reshape_width > MAX_RESHAPE_DIMENSION ||
+            gva_base_inference->reshape_height > MAX_RESHAPE_DIMENSION)
+            throw std::invalid_argument("reshape-width (" + std::to_string(gva_base_inference->reshape_width) +
+                                        ") and reshape-height (" + std::to_string(gva_base_inference->reshape_height) +
+                                        ") must not exceed " + std::to_string(MAX_RESHAPE_DIMENSION));
+
         if (gva_base_inference->reshape)
             return;
 
