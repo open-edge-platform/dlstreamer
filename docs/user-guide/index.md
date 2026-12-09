@@ -16,7 +16,7 @@ hide_directive-->
 **Deep Learning Streamer (DL Streamer)** is an open-source media analytics framework built on [GStreamer\*](https://gstreamer.freedesktop.org). It lets you build video and audio intelligence pipelines — from a simple object detection command line to a multi-stream production deployment — with minimal code, running on Intel® CPU, GPU, and NPU. DL Streamer consists of:
 
 - [Deep Learning Streamer Pipeline
-  Framework](https://github.com/open-edge-platform/dlstreamer/tree/main)
+  Framework](https://github.com/open-edge-platform/dlstreamer/tree/v2026.3.0/)
   for designing, creating, building, and running media analytics
   pipelines. It includes C++ and Python APIs.
 - [Deep Learning Streamer Pipeline
@@ -63,7 +63,7 @@ and in [the documentation](./dev_guide/metadata.md).
 **DL Streamer** provides over 30 samples, demos and
 reference apps for the most common media analytics use cases. They are
 included in
-[Deep Learning Streamer Pipeline Framework](https://github.com/open-edge-platform/dlstreamer/tree/main),
+[Deep Learning Streamer Pipeline Framework](https://github.com/open-edge-platform/dlstreamer/tree/v2026.3.0),
 [Deep Learning Streamer Pipeline Server](https://github.com/open-edge-platform/edge-ai-libraries/tree/release-2026.3.0/microservices/dlstreamer-pipeline-server),
 [Open Visual Cloud](https://github.com/OpenVisualCloud), and
 [Intel® Edge Software Hub](https://www.intel.com/content/www/us/en/edge-computing/edge-software-hub.html)

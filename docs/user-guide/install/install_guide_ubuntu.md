@@ -117,7 +117,7 @@ the OpenVINO™ C++ runtime and Python bindings provided by the
 [OpenVINO™ GenAI archive](https://docs.openvino.ai/2026/get-started/install-openvino/install-openvino-genai.html)
 (which bundles the full OpenVINO™ Runtime), so it must be installed first,
 regardless of whether you plan to use the
-[gvagenai element](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/dlstreamer/elements/gvagenai.html).
+[gvagenai element](https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/dlstreamer/elements/gvagenai.html).
 
 - **Ubuntu 22**
 
