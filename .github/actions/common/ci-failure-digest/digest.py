@@ -36,8 +36,9 @@ MAX_TABLE_ROWS = 30
 MAX_COMMENT_CHARS = 60000
 
 # GT verdict thresholds
-COSMETIC_MIN_IOU = 0.90
-COSMETIC_MAX_CONF_DELTA = 0.05
+# The comparator already fails a test at IoU <= 0.9 or confidence delta >= 0.08, so these sit above that.
+COSMETIC_MIN_IOU = 0.80
+COSMETIC_MAX_CONF_DELTA = 0.15
 BORDERLINE_MIN_IOU = 0.70
 BORDERLINE_MAX_BAD_FRAME_RATIO = 0.02
 BORDERLINE_MAX_UNMATCHED = 5
@@ -448,13 +449,14 @@ def classify_gt(frames):
     elif (unmatched == 0 and (min_iou is None or min_iou >= COSMETIC_MIN_IOU)
           and (max_delta is None or max_delta <= COSMETIC_MAX_CONF_DELTA)):
         verdict = "cosmetic"
-        text = ("Same objects in every frame, only small box/confidence drift - typical numeric noise "
-                "(driver/OpenVINO/decoder change). Refreshing the GT is likely safe if the PR can explain it.")
+        text = ("Same objects in every frame, only small box/confidence drift above the comparator thresholds - "
+                "typical numeric noise (driver/OpenVINO/decoder change). Refreshing the GT is likely safe if the PR "
+                "can explain it.")
     elif (total and bad_frames / total <= BORDERLINE_MAX_BAD_FRAME_RATIO and unmatched <= BORDERLINE_MAX_UNMATCHED
           and (min_iou is None or min_iou >= BORDERLINE_MIN_IOU)):
         verdict = "borderline"
-        text = ("Very few boxes appear/disappear or shift more than noise - often low-confidence detections "
-                "around the threshold. Review the top frames in the diff report before refreshing the GT.")
+        text = ("Boxes are visibly displaced or a few detections appear/disappear (often low-confidence ones "
+                "around the threshold). Review the top frames in the diff report before refreshing the GT.")
     else:
         verdict = "significant"
         direction = ""
