@@ -37,8 +37,8 @@ Environment:
 	FRAME_RATE                Passed to g3dlidarparse. Default: 5
 	GST_DEBUG                 Defaults to g3dlidarparse:4,g3dinference:5 if unset.
 
-Run ./g3dinference_prepare.sh first to prepare the sample data, models, extension,
-and pointpillars_ov_config.json.
+Run ./g3dinference_prepare.sh first to generate pointpillars_ov_config.json (see its --help for the
+assets it expects) and, optionally, copy the sample data.
 EOF
 	exit 0
 fi

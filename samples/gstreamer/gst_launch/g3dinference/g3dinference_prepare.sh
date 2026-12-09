@@ -14,8 +14,9 @@ DATA_DIR="${POINTPILLARS_CACHE_DIR}/data"
 CONFIG_DIR="${POINTPILLARS_CACHE_DIR}/config"
 DEFAULT_MODELS_PATH="${DLSTREAMER_ROOT}/../models"
 MODELS_PATH="${MODELS_PATH:-${DEFAULT_MODELS_PATH}}"
-POINTPILLARS_MODEL_DIR="${MODELS_PATH}/public/pointpillars/FP16"
-OPENVINO_CONTRIB_URL="https://github.com/openvinotoolkit/openvino_contrib.git"
+POINTPILLARS_MODEL_DIR="${POINTPILLARS_MODEL_DIR:-${MODELS_PATH}/public/pointpillars/FP16}"
+POINTPILLARS_EXTENSION_LIB="${POINTPILLARS_EXTENSION_LIB:-}"
+POINTPILLARS_DATA_DIR="${POINTPILLARS_DATA_DIR:-}"
 POINTPILLARS_MODEL_FILES=(
   "pointpillars_ov_nn.bin"
   "pointpillars_ov_nn.xml"
@@ -26,19 +27,20 @@ POINTPILLARS_MODEL_FILES=(
 if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
   cat <<'EOF'
 Usage:
-  ./g3dinference_prepare.sh
+  POINTPILLARS_EXTENSION_LIB=/path/to/libov_pointpillars_extensions.so ./g3dinference_prepare.sh
 
-This script prepares assets required by g3dinference:
-  - sample point cloud data
-  - PointPillars IR files under MODELS_PATH/public/pointpillars/FP16
-  - libov_pointpillars_extensions.so
-  - pointpillars_ov_config.json with absolute paths
+This script writes the pointpillars_ov_config.json used by g3dinference from PointPillars
+assets you provide. It does not download or build anything.
 
 Environment:
-  MODELS_PATH               Model root. Default: ../models next to the dlstreamer repo
-  POINTPILLARS_ROOT         Existing modules/3d/pointPillars directory
-  POINTPILLARS_CACHE_DIR    Cache directory for data/config/source checkout
-  PYTHON                    Preferred Python interpreter with openvino installed
+  POINTPILLARS_EXTENSION_LIB  Required. Path to libov_pointpillars_extensions.so
+  POINTPILLARS_MODEL_DIR      Directory with pointpillars_ov_pillar_layer.xml, pointpillars_ov_nn.xml,
+                              pointpillars_ov_nn.bin and pointpillars_ov_postproc.xml.
+                              Default: MODELS_PATH/public/pointpillars/FP16
+  POINTPILLARS_DATA_DIR       Optional. Directory with the sample frame (000002.bin, and 000002.png and
+                              000002.txt for the g3dobjectfuser sample); its files are copied to the cache
+  MODELS_PATH                 Model root. Default: ../models next to the dlstreamer repo
+  POINTPILLARS_CACHE_DIR      Output directory for the config and the copied sample data
 EOF
   exit 0
 fi
@@ -52,116 +54,35 @@ fail() {
   exit 1
 }
 
-require_command() {
-  command -v "$1" >/dev/null 2>&1 || fail "Required command not found: $1"
-}
-
-select_python_with_openvino() {
-  local candidates=()
-
-  if [[ -n "${PYTHON:-}" ]]; then
-    candidates+=("${PYTHON}")
-  fi
-
-  candidates+=(
-    "${DLSTREAMER_ROOT}/../.venv/bin/python"
-    "${HOME}/.virtualenvs/dlstreamer/bin/python"
-    "python3"
-    "python"
-  )
-
-  local candidate
-  for candidate in "${candidates[@]}"; do
-    if command -v "$candidate" >/dev/null 2>&1; then
-      if "$candidate" -c 'import openvino' >/dev/null 2>&1; then
-        printf '%s\n' "$candidate"
-        return 0
-      fi
-    elif [[ -x "$candidate" ]]; then
-      if "$candidate" -c 'import openvino' >/dev/null 2>&1; then
-        printf '%s\n' "$candidate"
-        return 0
-      fi
-    fi
-  done
-
-  fail "Unable to find a Python interpreter with the openvino package installed"
-}
-
-resolve_pointpillars_root() {
-  if [[ -n "${POINTPILLARS_ROOT:-}" ]]; then
-    [[ -d "${POINTPILLARS_ROOT}" ]] || fail "POINTPILLARS_ROOT does not exist: ${POINTPILLARS_ROOT}"
-    return 0
-  fi
-
-  local sibling_root="${DLSTREAMER_ROOT}/../openvino_contrib/modules/3d/pointPillars"
-  if [[ -d "${sibling_root}" ]]; then
-    POINTPILLARS_ROOT="${sibling_root}"
-    return 0
-  fi
-
-  local sparse_root="${POINTPILLARS_CACHE_DIR}/openvino_contrib"
-  if [[ ! -d "${sparse_root}/.git" ]]; then
-    log "Cloning openvino_contrib PointPillars sources into ${sparse_root}"
-    rm -rf "${sparse_root}"
-    git clone --depth 1 --filter=blob:none --sparse "${OPENVINO_CONTRIB_URL}" "${sparse_root}"
-    git -C "${sparse_root}" sparse-checkout set modules/3d/pointPillars
-  fi
-
-  POINTPILLARS_ROOT="${sparse_root}/modules/3d/pointPillars"
-}
-
-ensure_sample_data() {
-  mkdir -p "${DATA_DIR}"
-
-  local sample_path="${POINTPILLARS_ROOT}/pointpillars/dataset/demo_data/test/000002.bin"
-  [[ -f "${sample_path}" ]] || fail "PointPillars sample point cloud not found: ${sample_path}"
-
-  local demo_dir="${POINTPILLARS_ROOT}/pointpillars/dataset/demo_data/test"
-  log "Copying sample data from ${demo_dir}"
-  cp -f "${demo_dir}"/* "${DATA_DIR}/"
-}
-
-ensure_model_files() {
-  mkdir -p "${POINTPILLARS_MODEL_DIR}"
-
+check_model_files() {
   local file_name
-  local pretrained_dir="${POINTPILLARS_ROOT}/pretrained"
-  [[ -d "${pretrained_dir}" ]] || fail "PointPillars pretrained directory not found: ${pretrained_dir}"
-
   for file_name in "${POINTPILLARS_MODEL_FILES[@]}"; do
-    local source_file="${pretrained_dir}/${file_name}"
-    [[ -f "${source_file}" ]] || fail "PointPillars model file not found: ${source_file}"
-
-    if [[ ! -f "${POINTPILLARS_MODEL_DIR}/${file_name}" ]]; then
-      log "Copying ${file_name} from ${pretrained_dir}"
-      cp -f "${source_file}" "${POINTPILLARS_MODEL_DIR}/${file_name}"
-    fi
+    [[ -f "${POINTPILLARS_MODEL_DIR}/${file_name}" ]] ||
+      fail "PointPillars model file not found: ${POINTPILLARS_MODEL_DIR}/${file_name}. Set POINTPILLARS_MODEL_DIR to the directory with the PointPillars IR files."
   done
+  POINTPILLARS_MODEL_DIR="$(realpath "${POINTPILLARS_MODEL_DIR}")"
 }
 
-build_extension() {
-  local python_with_openvino
-  python_with_openvino="$(select_python_with_openvino)"
-  export PATH="$(dirname "${python_with_openvino}"):${PATH}"
+check_extension_lib() {
+  [[ -n "${POINTPILLARS_EXTENSION_LIB}" ]] ||
+    fail "POINTPILLARS_EXTENSION_LIB is not set. Set it to the path of libov_pointpillars_extensions.so."
+  [[ -f "${POINTPILLARS_EXTENSION_LIB}" ]] ||
+    fail "PointPillars extension library not found: ${POINTPILLARS_EXTENSION_LIB}"
+  POINTPILLARS_EXTENSION_LIB="$(realpath "${POINTPILLARS_EXTENSION_LIB}")"
+}
 
-  local ext_build_script="${POINTPILLARS_ROOT}/ov_extensions/build.sh"
-  local ext_library="${POINTPILLARS_ROOT}/ov_extensions/build/libov_pointpillars_extensions.so"
+copy_sample_data() {
+  [[ -n "${POINTPILLARS_DATA_DIR}" ]] || return 0
+  [[ -d "${POINTPILLARS_DATA_DIR}" ]] || fail "PointPillars sample data directory not found: ${POINTPILLARS_DATA_DIR}"
 
-  [[ -f "${ext_build_script}" ]] || fail "PointPillars extension build script not found: ${ext_build_script}"
-
-  if [[ ! -f "${ext_library}" ]]; then
-    log "Building PointPillars OpenVINO extension via ${ext_build_script}"
-    bash "${ext_build_script}" 
-  fi
-
-  [[ -f "${ext_library}" ]] || fail "Expected extension library was not produced: ${ext_library}"
+  mkdir -p "${DATA_DIR}"
+  log "Copying sample data from ${POINTPILLARS_DATA_DIR}"
+  cp -f "${POINTPILLARS_DATA_DIR}"/* "${DATA_DIR}/"
 }
 
 write_config() {
   mkdir -p "${CONFIG_DIR}"
   local pointpillars_config="${CONFIG_DIR}/pointpillars_ov_config.json"
-  local pointpillars_extension_lib="${POINTPILLARS_ROOT}/ov_extensions/build/libov_pointpillars_extensions.so"
 
   cat > "${pointpillars_config}" <<EOF
 {
@@ -171,27 +92,23 @@ write_config() {
     "max_num_points": 32,
     "max_voxels": 16000
   },
-  "extension_lib": "${pointpillars_extension_lib}",
+  "extension_lib": "${POINTPILLARS_EXTENSION_LIB}",
   "voxel_model": "${POINTPILLARS_MODEL_DIR}/pointpillars_ov_pillar_layer.xml",
   "nn_model": "${POINTPILLARS_MODEL_DIR}/pointpillars_ov_nn.xml",
   "postproc_model": "${POINTPILLARS_MODEL_DIR}/pointpillars_ov_postproc.xml"
 }
 EOF
 
-  log "Prepared PointPillars assets"
-  log "  data: ${DATA_DIR}/000002.bin"
+  log "Prepared PointPillars config"
   log "  models: ${POINTPILLARS_MODEL_DIR}"
-  log "  extension: ${pointpillars_extension_lib}"
+  log "  extension: ${POINTPILLARS_EXTENSION_LIB}"
   log "  config: ${pointpillars_config}"
+  if [[ -n "${POINTPILLARS_DATA_DIR}" ]]; then
+    log "  data: ${DATA_DIR}"
+  fi
 }
 
-require_command git
-require_command cmake
-require_command make
-require_command c++
-
-resolve_pointpillars_root
-ensure_sample_data
-ensure_model_files
-build_extension
+check_model_files
+check_extension_lib
+copy_sample_data
 write_config
