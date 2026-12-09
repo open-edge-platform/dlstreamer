@@ -106,6 +106,8 @@ class InferenceImpl {
         std::vector<std::shared_ptr<InferenceFrame>> inference_rois;
         // being pushed downstream with output_frames_mutex released; owned by the pushing thread until erased
         bool pushing = false;
+        // when the frame was accepted; DrainOutput() fails the element when its inference request never completes
+        std::chrono::steady_clock::time_point queued_at = std::chrono::steady_clock::now();
     };
 
     std::list<OutputFrame> output_frames;
@@ -149,4 +151,5 @@ class InferenceImpl {
                                                          GstBuffer *buffer);
 
     std::atomic<unsigned> failed_frames{0};
+    std::atomic<unsigned> history_failures{0}; // regions delivered without a classification history update
 };
