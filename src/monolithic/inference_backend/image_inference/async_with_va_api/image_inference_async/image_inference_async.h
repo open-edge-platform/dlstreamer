@@ -14,6 +14,7 @@
 #include "inference_backend/logger.h"
 #include "inference_backend/pre_proc.h"
 
+#include <atomic>
 #include <condition_variable>
 #include <map>
 #include <mutex>
@@ -30,7 +31,7 @@ class ImageInferenceAsync : public ImageInference {
     constexpr static size_t DEFAULT_THREAD_POOL_SIZE = 5;
 
     ImageInferenceAsync(const InferenceBackend::InferenceConfig &config, dlstreamer::ContextPtr vadpy_context,
-                        ImageInference::Ptr inference);
+                        ImageInference::Ptr inference, ErrorHandlingFunc error_handler);
 
     ~ImageInferenceAsync() override;
 
@@ -62,6 +63,8 @@ class ImageInferenceAsync : public ImageInference {
     std::shared_ptr<VaApiImagePool> _va_image_pool;
 
     ImageInference::Ptr _inference;
+    ErrorHandlingFunc _error_handler;
+    std::atomic<bool> _destroying{false};
 
     // Submit tasks scheduled on _thread_pool that have not finished yet. Flush waits until there are none. Declared
     // before _thread_pool so that they outlive it: its destructor waits for the running tasks, which update them.
