@@ -82,9 +82,9 @@ RUN \
 # Intel NPU drivers and prerequisites installation
 WORKDIR /tmp/npu_deps
 
-RUN curl -LO https://github.com/intel/linux-npu-driver/releases/download/v1.38.0/linux-npu-driver-v1.38.0.20260910-34487311128-ubuntu2404.tar.gz && \
-    tar -xf linux-npu-driver-v1.38.0.20260910-34487311128-ubuntu2404.tar.gz && \
-    curl -LO https://snapshot.ppa.launchpadcontent.net/kobuk-team/intel-graphics/ubuntu/20260830T100000Z/pool/main/l/level-zero-loader/libze1_1.32.0-1~24.04~ppa1_amd64.deb && \
+RUN curl -LO https://github.com/intel/linux-npu-driver/releases/download/v1.39.1/linux-npu-driver-v1.39.1.20261119-44517102376-ubuntu2404.tar.gz && \
+    tar -xf linux-npu-driver-v1.39.1.20261119-44517102376-ubuntu2404.tar.gz && \
+    curl -LO https://snapshot.ppa.launchpadcontent.net/kobuk-team/intel-graphics/ubuntu/20261110T100000Z/pool/main/l/level-zero-loader/libze1_1.34.0-1~24.04~ppa1_amd64.deb && \
     apt-get update && \
     apt-get install -y --no-install-recommends ./intel-*.deb && \
     apt-get clean && \
@@ -335,7 +335,7 @@ RUN cp -a /usr/local/lib/librdkafka* ./
 # ==============================================================================
 FROM builder AS realsense-builder
 
-ARG REALSENSE_VERSION=v2.58.4
+ARG REALSENSE_VERSION=v2.59.2
 
 SHELL ["/bin/bash", "-xo", "pipefail", "-c"]
 
@@ -394,9 +394,9 @@ WORKDIR /home/dlstreamer
 # no separate OpenVINO Runtime archive download is needed.
 # The archive also contains Python bindings in python/openvino/ which are
 # made available via PYTHONPATH - no pip wheel installation needed.
-ARG OPENVINO_GENAI_VERSION=2026.5.0.0rc2
+ARG OPENVINO_GENAI_VERSION=2026.5.0.0
 ARG OPENVINO_GENAI_VER=openvino_genai_ubuntu24_${OPENVINO_GENAI_VERSION}_x86_64
-ARG OPENVINO_GENAI_PKG=https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/pre-release/${OPENVINO_GENAI_VERSION}/${OPENVINO_GENAI_VER}.tar.gz
+ARG OPENVINO_GENAI_PKG=https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/2026.5/linux/${OPENVINO_GENAI_VER}.tar.gz
 
 # Register with ldconfig here too (not just in the final "dlstreamer" stage):
 # this dlstreamer-dev image is also run directly (e.g. in CI unit tests), and
@@ -560,9 +560,9 @@ RUN \
 # Intel NPU drivers and prerequisites installation
 WORKDIR /tmp/npu_deps
 
-RUN curl -LO https://github.com/intel/linux-npu-driver/releases/download/v1.38.0/linux-npu-driver-v1.38.0.20260910-34487311128-ubuntu2404.tar.gz && \
-    tar -xf linux-npu-driver-v1.38.0.20260910-34487311128-ubuntu2404.tar.gz && \
-    curl -LO https://snapshot.ppa.launchpadcontent.net/kobuk-team/intel-graphics/ubuntu/20260830T100000Z/pool/main/l/level-zero-loader/libze1_1.32.0-1~24.04~ppa1_amd64.deb && \
+RUN curl -LO https://github.com/intel/linux-npu-driver/releases/download/v1.39.1/linux-npu-driver-v1.39.1.20261119-44517102376-ubuntu2404.tar.gz && \
+    tar -xf linux-npu-driver-v1.39.1.20261119-44517102376-ubuntu2404.tar.gz && \
+    curl -LO https://snapshot.ppa.launchpadcontent.net/kobuk-team/intel-graphics/ubuntu/20261110T100000Z/pool/main/l/level-zero-loader/libze1_1.34.0-1~24.04~ppa1_amd64.deb && \
     apt-get update && \
     apt-get install -y --no-install-recommends ./intel-*.deb && \
     apt-get clean && \
