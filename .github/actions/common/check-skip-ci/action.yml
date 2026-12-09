@@ -12,6 +12,18 @@ inputs:
     description: 'Base branch to compare against'
     required: false
     default: 'main'
+  extra-excluded-paths:
+    description: 'Newline-separated path globs to exclude in addition to the built-in docs/license excludes (e.g. samples/** to skip unit tests on samples-only changes)'
+    required: false
+    default: ''
+  relevant-paths:
+    description: 'Newline-separated path globs this job actually depends on (allowlist mode). When set, should_run is true only if a changed file matches one of these globs, and extra-excluded-paths/the built-in docs excludes are ignored. Use for jobs with a narrow, sparse dependency set (e.g. a single workflow file + the scripts it calls) where excluding everything else would be unmaintainable.'
+    required: false
+    default: ''
+  manual-override:
+    description: "Set to 'false' to force should_run=false regardless of detected changes or trigger type (e.g. to respect a caller's own disable flag). Leave empty or 'true' for normal behavior."
+    required: false
+    default: ''
 outputs:
   should_run:
     description: 'Whether the job should continue running'
@@ -25,6 +37,9 @@ outputs:
   run_docs_ci:
     description: 'Whether documentation CI should run'
     value: ${{ steps.check.outputs.run_docs_ci }}
+  ci_only_change:
+    description: 'True if every changed file is under .github/** (pure CI/workflow change). should_run stays based on the normal logic above - use this to additionally skip expensive test-execution steps (Docker tests, on-host tests, unit tests) while still letting the build itself validate the workflow edit.'
+    value: ${{ steps.check.outputs.ci_only_change }}
 runs:
   using: 'composite'
   steps:
@@ -68,6 +83,7 @@ runs:
         echo "run_docs_ci=true" >> "$GITHUB_OUTPUT"
         echo "skip_ci=false" >> "$GITHUB_OUTPUT"
         echo "skip_reason=workflow dispatch run" >> "$GITHUB_OUTPUT"
+        echo "ci_only_change=false" >> "$GITHUB_OUTPUT"
         echo "🔄 Running $JOB_NAME - manual dispatch"
 
     - name: Handle main branch push
@@ -83,6 +99,7 @@ runs:
         echo "run_docs_ci=true" >> "$GITHUB_OUTPUT"
         echo "skip_ci=false" >> "$GITHUB_OUTPUT"
         echo "skip_reason=push to $BASE_BRANCH" >> "$GITHUB_OUTPUT"
+        echo "ci_only_change=false" >> "$GITHUB_OUTPUT"
         echo "🔄 Running $JOB_NAME - push to $BASE_BRANCH"
 
     - name: Fetch base branch for comparison
@@ -102,21 +119,51 @@ runs:
       env:
         BASE_BRANCH: ${{ inputs.base_branch }}
         JOB_NAME: ${{ inputs.job_name }}
+        EXTRA_EXCLUDED_PATHS: ${{ inputs.extra-excluded-paths }}
+        RELEVANT_PATHS: ${{ inputs.relevant-paths }}
       run: |
         echo "🔍 Checking for changes outside documentation and configuration files"
 
-        CHANGED_FILES_CODE=$(git diff --name-only origin/$BASE_BRANCH...HEAD -- \
-          . \
-          ':(exclude)*.md' \
-          ':(exclude)**/*.md' \
-          ':(exclude)docs/' \
-          ':(exclude).github/ISSUE_TEMPLATE/' \
-          ':(exclude).github/skills/' \
-          ':(exclude).github/CODEOWNERS' \
-          ':(exclude)LICENSE')
+        RELEVANT=()
+        while IFS= read -r pattern; do
+          [ -n "$pattern" ] && RELEVANT+=("$pattern")
+        done <<< "${RELEVANT_PATHS}"
+
+        if [ "${#RELEVANT[@]}" -gt 0 ]; then
+          echo "📎 Allowlist mode - relevant paths for this job: ${RELEVANT_PATHS}"
+          CHANGED_FILES_CODE=$(git diff --name-only origin/$BASE_BRANCH...HEAD -- "${RELEVANT[@]}")
+        else
+          EXTRA_EXCLUDES=()
+          while IFS= read -r pattern; do
+            [ -n "$pattern" ] && EXTRA_EXCLUDES+=(":(exclude)$pattern")
+          done <<< "${EXTRA_EXCLUDED_PATHS}"
+          if [ "${#EXTRA_EXCLUDES[@]}" -gt 0 ]; then
+            echo "📎 Extra excluded paths for this job: ${EXTRA_EXCLUDED_PATHS}"
+          fi
+
+          CHANGED_FILES_CODE=$(git diff --name-only origin/$BASE_BRANCH...HEAD -- \
+            . \
+            ':(exclude)*.md' \
+            ':(exclude)**/*.md' \
+            ':(exclude)docs/' \
+            ':(exclude).github/ISSUE_TEMPLATE/' \
+            ':(exclude).github/skills/' \
+            ':(exclude).github/CODEOWNERS' \
+            ':(exclude)LICENSE' \
+            "${EXTRA_EXCLUDES[@]}")
+        fi
 
         CHANGED_FILES_DOCS=$(git diff --name-only origin/$BASE_BRANCH...HEAD -- \
           'docs/')
+
+        ALL_CHANGED_FILES=$(git diff --name-only origin/$BASE_BRANCH...HEAD)
+        CHANGED_FILES_NON_CI=$(git diff --name-only origin/$BASE_BRANCH...HEAD -- . ':(exclude).github/**')
+        if [ -n "${ALL_CHANGED_FILES}" ] && [ -z "${CHANGED_FILES_NON_CI}" ]; then
+          echo "🔧 All changes are under .github/** - this is a CI/workflow-only change"
+          CI_ONLY_CHANGE=true
+        else
+          CI_ONLY_CHANGE=false
+        fi
 
         SKIP_CI=true
         JOB_NAME="$JOB_NAME"
@@ -144,6 +191,7 @@ runs:
 
         echo "skip_ci=${SKIP_CI}" >> "$GITHUB_OUTPUT"
         echo "run_docs_ci=${RUN_DOCS_CI}" >> "$GITHUB_OUTPUT"
+        echo "ci_only_change=${CI_ONLY_CHANGE}" >> "$GITHUB_OUTPUT"
 
         if [ "$SKIP_CI" = "true" ]; then
           echo "✅ Skipping $JOB_NAME - changes only in excluded files"
@@ -165,31 +213,51 @@ runs:
         DISPATCH_SKIP_CI: ${{ steps.dispatch-handler.outputs.skip_ci }}
         DISPATCH_SKIP_REASON: ${{ steps.dispatch-handler.outputs.skip_reason }}
         DISPATCH_RUN_DOCS_CI: ${{ steps.dispatch-handler.outputs.run_docs_ci }}
+        DISPATCH_CI_ONLY_CHANGE: ${{ steps.dispatch-handler.outputs.ci_only_change }}
         MAIN_PUSH_SHOULD_RUN: ${{ steps.main-push-handler.outputs.should_run }}
         MAIN_PUSH_SKIP_CI: ${{ steps.main-push-handler.outputs.skip_ci }}
         MAIN_PUSH_SKIP_REASON: ${{ steps.main-push-handler.outputs.skip_reason }}
         MAIN_PUSH_RUN_DOCS_CI: ${{ steps.main-push-handler.outputs.run_docs_ci }}
+        MAIN_PUSH_CI_ONLY_CHANGE: ${{ steps.main-push-handler.outputs.ci_only_change }}
         FILE_SHOULD_RUN: ${{ steps.file-check.outputs.should_run }}
         FILE_SKIP_CI: ${{ steps.file-check.outputs.skip_ci }}
         FILE_SKIP_REASON: ${{ steps.file-check.outputs.skip_reason }}
         FILE_RUN_DOCS_CI: ${{ steps.file-check.outputs.run_docs_ci }}
+        FILE_CI_ONLY_CHANGE: ${{ steps.file-check.outputs.ci_only_change }}
+        MANUAL_OVERRIDE: ${{ inputs.manual-override }}
       run: |
         if [ "${IS_DISPATCH}" = "true" ]; then
-          echo "should_run=${DISPATCH_SHOULD_RUN}" >> "$GITHUB_OUTPUT"
-          echo "skip_ci=${DISPATCH_SKIP_CI}" >> "$GITHUB_OUTPUT"
-          echo "skip_reason=${DISPATCH_SKIP_REASON}" >> "$GITHUB_OUTPUT"
-          echo "run_docs_ci=${DISPATCH_RUN_DOCS_CI}" >> "$GITHUB_OUTPUT"
+          SHOULD_RUN="${DISPATCH_SHOULD_RUN}"
+          SKIP_CI="${DISPATCH_SKIP_CI}"
+          SKIP_REASON="${DISPATCH_SKIP_REASON}"
+          RUN_DOCS_CI="${DISPATCH_RUN_DOCS_CI}"
+          CI_ONLY_CHANGE="${DISPATCH_CI_ONLY_CHANGE}"
         elif [ "${IS_MAIN_PUSH}" = "true" ]; then
-          echo "should_run=${MAIN_PUSH_SHOULD_RUN}" >> "$GITHUB_OUTPUT"
-          echo "skip_ci=${MAIN_PUSH_SKIP_CI}" >> "$GITHUB_OUTPUT"
-          echo "skip_reason=${MAIN_PUSH_SKIP_REASON}" >> "$GITHUB_OUTPUT"
-          echo "run_docs_ci=${MAIN_PUSH_RUN_DOCS_CI}" >> "$GITHUB_OUTPUT"
+          SHOULD_RUN="${MAIN_PUSH_SHOULD_RUN}"
+          SKIP_CI="${MAIN_PUSH_SKIP_CI}"
+          SKIP_REASON="${MAIN_PUSH_SKIP_REASON}"
+          RUN_DOCS_CI="${MAIN_PUSH_RUN_DOCS_CI}"
+          CI_ONLY_CHANGE="${MAIN_PUSH_CI_ONLY_CHANGE}"
         else
-          echo "should_run=${FILE_SHOULD_RUN}" >> "$GITHUB_OUTPUT"
-          echo "skip_ci=${FILE_SKIP_CI}" >> "$GITHUB_OUTPUT"
-          echo "skip_reason=${FILE_SKIP_REASON}" >> "$GITHUB_OUTPUT"
-          echo "run_docs_ci=${FILE_RUN_DOCS_CI}" >> "$GITHUB_OUTPUT"
+          SHOULD_RUN="${FILE_SHOULD_RUN}"
+          SKIP_CI="${FILE_SKIP_CI}"
+          SKIP_REASON="${FILE_SKIP_REASON}"
+          RUN_DOCS_CI="${FILE_RUN_DOCS_CI}"
+          CI_ONLY_CHANGE="${FILE_CI_ONLY_CHANGE}"
         fi
+
+        if [ "${MANUAL_OVERRIDE}" = "false" ]; then
+          echo "🛑 manual-override=false - forcing should_run=false regardless of trigger type or detected changes"
+          SHOULD_RUN="false"
+          SKIP_CI="true"
+          SKIP_REASON="disabled via manual-override input"
+        fi
+
+        echo "should_run=${SHOULD_RUN}" >> "$GITHUB_OUTPUT"
+        echo "skip_ci=${SKIP_CI}" >> "$GITHUB_OUTPUT"
+        echo "skip_reason=${SKIP_REASON}" >> "$GITHUB_OUTPUT"
+        echo "run_docs_ci=${RUN_DOCS_CI}" >> "$GITHUB_OUTPUT"
+        echo "ci_only_change=${CI_ONLY_CHANGE}" >> "$GITHUB_OUTPUT"
 
     - name: Mark job as passed when skipped
       if: steps.check.outputs.should_run == 'false' && steps.check.outputs.run_docs_ci == 'false'
