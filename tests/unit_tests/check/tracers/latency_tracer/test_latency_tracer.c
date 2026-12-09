@@ -61,7 +61,7 @@ static void count_handoff(GstElement *sink, GstBuffer *buffer, GstPad *pad, gpoi
 }
 
 static GstElement *make_pipeline(const gchar *name, gboolean live, gint *handoffs) {
-    gchar *desc = g_strdup_printf("videotestsrc is-live=%s num-buffers=%d ! "
+    gchar *desc = g_strdup_printf("videotestsrc name=src is-live=%s num-buffers=%d ! "
                                   "video/x-raw,width=64,height=48,framerate=100/1 ! "
                                   "fakesink name=sink sync=true signal-handoffs=true",
                                   live ? "true" : "false", NUM_BUFFERS);
@@ -134,6 +134,29 @@ GST_START_TEST(test_restarted_pipeline_records_each_buffer_once) {
 }
 GST_END_TEST;
 
+/* The tracer must not keep elements alive: once the pipeline is stopped and released, the test holds the only
+ * reference left to each of them. */
+GST_START_TEST(test_stopped_pipeline_releases_elements) {
+    gint handoffs = 0;
+    GstElement *pipeline = make_pipeline("released", FALSE, &handoffs);
+    GstElement *src = gst_bin_get_by_name(GST_BIN(pipeline), "src");
+    GstElement *sink = gst_bin_get_by_name(GST_BIN(pipeline), "sink");
+    run_and_check(pipeline, &handoffs);
+    gst_element_set_state(pipeline, GST_STATE_NULL);
+
+    /* Queued messages hold references to the elements that posted them */
+    GstBus *bus = gst_element_get_bus(pipeline);
+    gst_bus_set_flushing(bus, TRUE);
+    gst_object_unref(bus);
+    gst_object_unref(pipeline);
+
+    ASSERT_OBJECT_REFCOUNT(src, "src", 1);
+    ASSERT_OBJECT_REFCOUNT(sink, "sink", 1);
+    gst_object_unref(src);
+    gst_object_unref(sink);
+}
+GST_END_TEST;
+
 static Suite *latency_tracer_suite(void) {
     Suite *s = suite_create("latency_tracer");
     TCase *tc = tcase_create("general");
@@ -141,6 +164,7 @@ static Suite *latency_tracer_suite(void) {
     tcase_add_test(tc, test_live_pipeline_records_each_buffer_once);
     tcase_add_test(tc, test_sequential_pipelines_record_each_buffer_once);
     tcase_add_test(tc, test_restarted_pipeline_records_each_buffer_once);
+    tcase_add_test(tc, test_stopped_pipeline_releases_elements);
     return s;
 }
 
