@@ -17,6 +17,7 @@
 
 #include "image.h"
 #include "input_image_layer_descriptor.h"
+#include "stall_monitor.h"
 
 namespace InferenceBackend {
 
@@ -113,6 +114,12 @@ class ImageInference {
 
     virtual void Flush() = 0;
     virtual void Close() = 0;
+
+    // The monitor behind the bounded waits of this instance; the element reports its downstream pushes to it so that a
+    // blocked push is not taken for a hang. Null when the backend has no bounded waits.
+    virtual std::shared_ptr<StallMonitor> GetStallMonitor() {
+        return nullptr;
+    }
 
     virtual ~ImageInference() = default;
 };

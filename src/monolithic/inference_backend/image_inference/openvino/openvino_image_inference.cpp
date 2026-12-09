@@ -54,6 +54,10 @@ void OpenVinoImageInference::SetCompletionCallback(InferSlot *inference_slot) {
     // slots are destroyed.
     auto cb = [=, this](std::exception_ptr ex) {
         ITT_TASK("completion_callback");
+        // Before anything that may block: the request is done, whatever happens to its results from here. Counted as a
+        // running callback first, so that Flush() never sees "no callback, only stuck requests" in between.
+        ++callbacks_in_progress_;
+        stall_monitor_->RequestFinished(inference_slot);
 
         try {
             if (ex) {
@@ -69,6 +73,7 @@ void OpenVinoImageInference::SetCompletionCallback(InferSlot *inference_slot) {
         }
 
         FreeSlot(inference_slot);
+        --callbacks_in_progress_;
     };
     inference_slot->infer_request.set_callback(cb);
 }
@@ -112,6 +117,7 @@ OpenVinoImageInference::OpenVinoImageInference(const InferenceBackend::Inference
             auto &inference_slot = inference_slots_.emplace_back(std::make_unique<InferSlot>());
             inference_slot->infer_request = compiled_model_.create_infer_request();
             inference_slot->in_tensors.resize(prepared_model_.model->inputs().size());
+            inference_slot->stall_monitor = stall_monitor_.get();
             SetCompletionCallback(inference_slot.get());
             free_slots_.Release(inference_slot.get());
         }
@@ -144,6 +150,7 @@ void OpenVinoImageInference::FreeSlot(InferSlot *inference_slot) {
     free_slots_.Release(inference_slot);
     frames_in_flight_ -= frame_count;
     frames_done_.notify_all();
+    stall_monitor_->Progress();
 }
 
 bool OpenVinoImageInference::IsQueueFull() {
@@ -305,17 +312,32 @@ void OpenVinoImageInference::Flush() {
         FreeSlot(failed);
     }
 
-    // Bounded: a request that never completes would otherwise hang the pipeline in its state change (and the
-    // process on exit) after the error it caused has already been reported.
-    constexpr std::chrono::seconds kFlushTimeout{30};
-    const auto deadline = std::chrono::steady_clock::now() + kFlushTimeout;
+    // Bounded by the stall monitor: a request that never completes would otherwise hang the pipeline in its state
+    // change (and the process on exit) after the error it caused has already been reported. A push of this instance
+    // blocked downstream keeps the wait going. Requests the monitor already knows to be stuck are not waited for at
+    // all: this Flush() holds requests_mutex_, i.e. every other stream of the instance.
+    const auto since = InferenceBackend::StallMonitor::Clock::now();
     while (frames_in_flight_ != 0) {
         // wait_for unlocks flush_mutex_ until we get notify
         // waiting will be continued if frames_in_flight_ != 0
         frames_done_.wait_for(flush_lk, std::chrono::seconds(1), [this] { return frames_in_flight_ == 0; });
-        if (frames_in_flight_ != 0 && std::chrono::steady_clock::now() >= deadline) {
-            GVA_ERROR("Flush: %u frame(s) still in flight after %ld s, giving up waiting for the inference requests",
-                      static_cast<unsigned>(frames_in_flight_), static_cast<long>(kFlushTimeout.count()));
+        if (frames_in_flight_ == 0)
+            break;
+        if (callbacks_in_progress_ != 0) // results on their way: never give up on a callback that is running
+            continue;
+        if (stall_monitor_->Stalled(since)) {
+            stall_monitor_->MarkStalled();
+            GVA_ERROR("Flush: %u frame(s) still in flight and nothing completed for %ld s, giving up waiting for the "
+                      "inference requests",
+                      static_cast<unsigned>(frames_in_flight_),
+                      static_cast<long>(InferenceBackend::StallMonitor::kTimeout.count()));
+            break;
+        }
+        if (stall_monitor_->OnlyStuckRequestsRunning()) {
+            GVA_ERROR("Flush: %u frame(s) still in flight belong to inference request(s) that have not completed for "
+                      "%ld s, giving up waiting for them",
+                      static_cast<unsigned>(frames_in_flight_),
+                      static_cast<long>(InferenceBackend::StallMonitor::kTimeout.count()));
             break;
         }
     }

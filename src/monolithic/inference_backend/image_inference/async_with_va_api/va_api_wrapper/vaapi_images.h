@@ -11,8 +11,10 @@
 #include "vaapi_utils.h"
 
 #include "inference_backend/image.h"
+#include "inference_backend/stall_monitor.h"
 
 #include <algorithm>
+#include <atomic>
 #include <future>
 #include <memory>
 #include <vector>
@@ -23,7 +25,9 @@ struct VaApiImage {
     VaApiContext *context = nullptr;
     Image image = Image();
     std::future<void> sync;
-    bool completed = true;
+    // Written by ReleaseBuffer() without the pool mutex (Flush() holds it while waiting for tasks that release
+    // images), read under it by AcquireBuffer().
+    std::atomic<bool> completed{true};
     std::unique_ptr<ImageMap> image_map;
     uint32_t scaling_flags = VA_FILTER_SCALING_DEFAULT;
 
@@ -43,6 +47,7 @@ class VaApiImagePool {
     std::vector<std::unique_ptr<VaApiImage>> _images;
     std::condition_variable _free_image_condition_variable;
     std::mutex _free_images_mutex;
+    std::shared_ptr<StallMonitor> _stall_monitor;
 
   public:
     VaApiImage *AcquireBuffer();
@@ -74,7 +79,9 @@ class VaApiImagePool {
         }
     };
 
-    VaApiImagePool(VaApiContext *context, SizeParams size_params, ImageInfo info);
+    // `stall_monitor` is the monitor of the model instance the pool feeds (see StallMonitor).
+    VaApiImagePool(VaApiContext *context, SizeParams size_params, ImageInfo info,
+                   std::shared_ptr<StallMonitor> stall_monitor);
 
     void Flush();
 };

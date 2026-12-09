@@ -210,15 +210,16 @@ void OpenVinoImageInference::SubmitImage(
     ++frames_in_flight_;
     InferSlot *inference_slot = current_slot_;
     if (!inference_slot) {
-        auto acquired = free_slots_.Acquire();
+        auto acquired = free_slots_.Acquire(*stall_monitor_);
         if (!acquired) {
             --frames_in_flight_;
             frames_done_.notify_all();
             if (free_slots_.IsClosed())
                 throw std::runtime_error("Inference is closed, cannot submit an image");
-            throw std::runtime_error("No inference request became free in " +
-                                     std::to_string(free_slots_.kAcquireTimeout.count()) +
-                                     " s: the inference requests of this model instance are not completing");
+            throw std::runtime_error("No inference request became free and nothing of this model instance completed "
+                                     "for " +
+                                     std::to_string(InferenceBackend::StallMonitor::kTimeout.count()) +
+                                     " s: the inference requests are not completing");
         }
         inference_slot = *acquired;
         current_slot_ = inference_slot;

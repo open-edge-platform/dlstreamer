@@ -93,14 +93,25 @@ class OpenVinoImageInference : public InferenceBackend::ImageInference {
 
     void Close() override;
 
+    std::shared_ptr<InferenceBackend::StallMonitor> GetStallMonitor() override {
+        return stall_monitor_;
+    }
+
   protected:
     struct InferSlot {
         ov::InferRequest infer_request;
         std::vector<IFrameBase::Ptr> buffers;
         std::vector<ov::TensorVector> in_tensors;
+        InferenceBackend::StallMonitor *stall_monitor = nullptr;
 
         void StartAsync() {
-            return infer_request.start_async();
+            stall_monitor->RequestStarted(this);
+            try {
+                infer_request.start_async();
+            } catch (...) {
+                stall_monitor->RequestFinished(this);
+                throw;
+            }
         }
     };
 
@@ -142,6 +153,10 @@ class OpenVinoImageInference : public InferenceBackend::ImageInference {
     std::atomic<unsigned int> frames_in_flight_;
     std::condition_variable frames_done_;
     std::mutex flush_mutex_;
+    // Shared with the pre-processing pool of the async wrapper and with the elements pushing this instance's frames.
+    std::shared_ptr<InferenceBackend::StallMonitor> stall_monitor_ = std::make_shared<InferenceBackend::StallMonitor>();
+    // Completion callbacks that have entered but not yet freed their slot; Flush() does not give up on them.
+    std::atomic<unsigned> callbacks_in_progress_{0};
 
   private:
     void FreeSlot(InferSlot *inference_slot);

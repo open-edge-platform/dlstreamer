@@ -1809,7 +1809,13 @@ void InferenceImpl::PushBufferToSrcPad(OutputFrame &output_frame) {
     GstBuffer *buffer = output_frame.buffer;
 
     if (!check_gva_base_inference_stopped(output_frame.filter)) {
+        // A push may block for as long as downstream wants (a sink in PAUSED, an appsink nobody reads); the backend
+        // must not take the requests held meanwhile for a hang.
+        auto monitor = model.inference ? model.inference->GetStallMonitor() : nullptr;
+        const auto began = monitor ? monitor->PushBegin() : InferenceBackend::StallMonitor::TimePoint{};
         GstFlowReturn ret = gst_pad_push(GST_BASE_TRANSFORM_SRC_PAD(output_frame.filter), buffer);
+        if (monitor)
+            monitor->PushEnd(began);
         if (ret != GST_FLOW_OK) {
             GVA_WARNING("Inference gst_pad_push returned status: %d", ret);
         }

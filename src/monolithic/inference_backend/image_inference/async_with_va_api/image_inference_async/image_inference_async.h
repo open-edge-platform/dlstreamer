@@ -57,11 +57,17 @@ class ImageInferenceAsync : public ImageInference {
 
     void Close() override;
 
+    std::shared_ptr<StallMonitor> GetStallMonitor() override {
+        return _stall_monitor;
+    }
+
   private:
     // vaapi image processing
     std::unique_ptr<VaApiContext> _va_context;
     std::unique_ptr<VaApiConverter> _va_converter;
     std::shared_ptr<VaApiImagePool> _va_image_pool;
+    // The monitor of the backend, or the pool's own when the backend has none; the element's pushes go here.
+    std::shared_ptr<StallMonitor> _stall_monitor;
 
     ImageInference::Ptr _inference;
     ErrorHandlingFunc _error_handler;

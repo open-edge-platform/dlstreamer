@@ -69,6 +69,10 @@ class ImageInferenceAsyncD3D12 : public ImageInference {
 
     void Close() override;
 
+    std::shared_ptr<StallMonitor> GetStallMonitor() override {
+        return _inference->GetStallMonitor();
+    }
+
   private:
     GstD3D12Device *_gst_device = nullptr;
     dlstreamer::ContextPtr _device_context_storage;

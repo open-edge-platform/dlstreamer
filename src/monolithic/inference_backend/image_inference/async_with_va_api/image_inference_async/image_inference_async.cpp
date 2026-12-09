@@ -34,7 +34,8 @@ CREATE_FEATURE_TOGGLE(VaapiPreprocYUVToggle, "vaapi-preproc-yuv",
                       "pre-proc and see if it enables better performance. ")
 
 std::unique_ptr<VaApiImagePool> create_va_api_image_pool(VaApiImagePool::ImageInfo info, size_t pool_size,
-                                                         VaApiContext *context, float vdbox_sfc_pipe_part) {
+                                                         VaApiContext *context, float vdbox_sfc_pipe_part,
+                                                         std::shared_ptr<StallMonitor> stall_monitor) {
 
     // If ENABLE_GVA_FEATURES=vaapi-preproc-yuv set, then VA pipeline ends with scaled I420 image and I420->RGBP CSC
     // happens with OpenCV later.
@@ -51,7 +52,7 @@ std::unique_ptr<VaApiImagePool> create_va_api_image_pool(VaApiImagePool::ImageIn
     // vdbox_sfc_pipe_part is checked below to be in range [0,1]
     size_params.num_fast = vdbox_sfc_pipe_part * pool_size;
     size_params.num_default = pool_size - size_params.num_fast;
-    return std::unique_ptr<VaApiImagePool>(new VaApiImagePool(context, size_params, info));
+    return std::unique_ptr<VaApiImagePool>(new VaApiImagePool(context, size_params, info, std::move(stall_monitor)));
 }
 
 VaApiImagePool::ImageInfo get_pool_image_info(const ImageInference::Ptr &inference) {
@@ -121,8 +122,12 @@ ImageInferenceAsync::ImageInferenceAsync(const InferenceBackend::InferenceConfig
     size_t image_pool_size = safe_mul(safe_convert<size_t>(inference_image_info.batch), _inference->GetNireq());
     if (image_pool_size < thread_pool_size)
         image_pool_size = thread_pool_size;
-    _va_image_pool =
-        create_va_api_image_pool(inference_image_info, image_pool_size, _va_context.get(), vdbox_sfc_pipe_part);
+    // The pool waits on the same monitor as the backend: its images come back when the backend's requests complete.
+    _stall_monitor = _inference->GetStallMonitor();
+    if (!_stall_monitor)
+        _stall_monitor = std::make_shared<StallMonitor>();
+    _va_image_pool = create_va_api_image_pool(inference_image_info, image_pool_size, _va_context.get(),
+                                              vdbox_sfc_pipe_part, _stall_monitor);
 
     GVA_INFO("Vpp image pool size: %lu", image_pool_size);
 }
