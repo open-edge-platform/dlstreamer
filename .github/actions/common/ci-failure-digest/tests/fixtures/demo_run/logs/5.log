@@ -1,0 +1,9 @@
+2026-12-09T10:00:00.1000000Z ##[group]Run make build
+2026-12-09T10:05:00.0000000Z [ 41%] Building CXX object src/monolithic/gst/CMakeFiles/gvadetect.dir/gvadetect.cpp.o
+2026-12-09T10:05:01.0000000Z /home/runner/work/dlstreamer/src/monolithic/gst/gvadetect.cpp:128:17: error: 'num_streams' was not declared in this scope
+2026-12-09T10:05:01.0000001Z   128 |     int n = num_streams;
+2026-12-09T10:05:01.0000002Z       |             ^~~~~~~~~~~
+2026-12-09T10:05:01.0000003Z /home/runner/work/dlstreamer/src/monolithic/gst/gvadetect.cpp:131:5: error: expected ';' before '}' token
+2026-12-09T10:05:02.0000000Z make[2]: *** [src/monolithic/gst/CMakeFiles/gvadetect.dir/build.make:76: gvadetect.cpp.o] Error 1
+2026-12-09T10:05:02.0000001Z make: *** [Makefile:146: all] Error 2
+2026-12-09T10:05:03.0000000Z ##[error]Process completed with exit code 2.

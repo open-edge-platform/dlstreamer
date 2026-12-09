@@ -1,0 +1,11 @@
+2026-12-09T10:00:00.1000000Z ##[group]Run unit tests
+2026-12-09T10:10:00.0000000Z [ RUN      ] VideoFrameTest.AddRegion
+2026-12-09T10:10:00.1000000Z /src/tests/unit_tests/video_frame_test.cpp:57: Failure
+2026-12-09T10:10:00.1000001Z Expected equality of these values:
+2026-12-09T10:10:00.1000002Z   regions.size()
+2026-12-09T10:10:00.1000003Z     Which is: 2
+2026-12-09T10:10:00.1000004Z   3
+2026-12-09T10:10:00.2000000Z [  FAILED  ] VideoFrameTest.AddRegion (1 ms)
+2026-12-09T10:10:01.0000000Z [  FAILED  ] 1 test, listed below:
+2026-12-09T10:10:01.0000001Z [  FAILED  ] VideoFrameTest.AddRegion
+2026-12-09T10:10:02.0000000Z ##[error]Process completed with exit code 1.

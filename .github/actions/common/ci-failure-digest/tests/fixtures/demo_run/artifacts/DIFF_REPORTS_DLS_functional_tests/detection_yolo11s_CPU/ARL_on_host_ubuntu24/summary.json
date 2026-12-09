@@ -1,0 +1,8 @@
+[
+  {"timestamp": 0, "severity": 0.06, "unmatched_gt": 0, "unmatched_pred": 0,
+   "pairs": [{"label": "car", "gt_prob": 0.91, "pred_prob": 0.89, "iou": 0.97}]},
+  {"timestamp": 33333333, "severity": 0.04, "unmatched_gt": 0, "unmatched_pred": 0,
+   "pairs": [{"label": "car", "gt_prob": 0.88, "pred_prob": 0.87, "iou": 0.98}]},
+  {"timestamp": 66666666, "severity": 0.0, "unmatched_gt": 0, "unmatched_pred": 0,
+   "pairs": [{"label": "car", "gt_prob": 0.9, "pred_prob": 0.9, "iou": 1.0}]}
+]

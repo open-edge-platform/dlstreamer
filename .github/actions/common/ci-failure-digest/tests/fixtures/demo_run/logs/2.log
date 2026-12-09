@@ -1,0 +1,13 @@
+2026-12-09T10:00:00.1000000Z ##[group]Run find . -name "*.sh" -exec shellcheck {} \;
+2026-12-09T10:00:01.0000000Z
+2026-12-09T10:00:01.0000001Z In ./tests/ci_failure_demo/demo_shellcheck.sh line 7:
+2026-12-09T10:00:01.0000002Z rm -rf $WORKDIR/
+2026-12-09T10:00:01.0000003Z        ^------^ SC2115 (error): Use "${var:?}" to ensure this never expands to /* .
+2026-12-09T10:00:01.0000004Z
+2026-12-09T10:00:01.0000005Z In ./tests/ci_failure_demo/demo_shellcheck.sh line 9:
+2026-12-09T10:00:01.0000006Z cd $WORKDIR
+2026-12-09T10:00:01.0000007Z    ^------^ SC2086 (info): Double quote to prevent globbing and word splitting.
+2026-12-09T10:00:01.0000008Z
+2026-12-09T10:00:01.0000009Z For more information:
+2026-12-09T10:00:01.0000010Z   https://www.shellcheck.net/wiki/SC2086 -- Double quote to prevent globbing and ...
+2026-12-09T10:00:02.0000000Z ##[error]Process completed with exit code 1.

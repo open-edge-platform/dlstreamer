@@ -1,0 +1,7 @@
+2026-12-09T10:00:00.1000000Z ##[group]Run ./dlstreamer-repo/.github/actions/common/license-namespace-checker
+2026-12-09T10:00:01.0000000Z tests/ci_failure_demo/demo_pylint.py
+2026-12-09T10:00:01.0000001Z 	Error: There is no valid copyright header (MIT or Apache v2)
+2026-12-09T10:00:01.0000002Z tests/ci_failure_demo/demo_shellcheck.sh
+2026-12-09T10:00:01.0000003Z 	Error: Year 2026 is missing
+2026-12-09T10:00:01.5000000Z ERROR: Found problems!
+2026-12-09T10:00:02.0000000Z ##[error]Process completed with exit code 1.

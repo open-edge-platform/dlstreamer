@@ -1,0 +1,6 @@
+Passed: 10
+Failed: 2
+[pass] detection_yolov8_CPU (4s)
+[! FAIL !] detection_yolo11s_CPU (12s)
+[! FAIL !] classification_resnet_GPU (8s)
+[flaky] python_smart_nvr_CPU

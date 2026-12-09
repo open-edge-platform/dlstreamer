@@ -1,0 +1,166 @@
+# ==============================================================================
+# Copyright (C) 2026 Intel Corporation
+#
+# SPDX-License-Identifier: MIT
+# ==============================================================================
+"""Run: python -m unittest discover -s .github/actions/common/ci-failure-digest/tests"""
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+
+import digest  # noqa: E402  pylint: disable=wrong-import-position,import-error
+
+DEMO = os.path.join(HERE, "fixtures", "demo_run")
+
+
+class DemoRunTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.reports, cls.functional, cls.omitted = digest.build(
+            digest.DirSource(DEMO), os.path.join(DEMO, "artifacts"))
+        cls.by_name = {r.name: r for r in cls.reports}
+
+    def job(self, fragment):
+        matches = [r for r in self.reports if fragment in r.name]
+        self.assertEqual(len(matches), 1, fragment)
+        return matches[0]
+
+    def titles(self, fragment):
+        return [f.title for f in self.job(fragment).findings]
+
+    def test_derived_and_successful_jobs_are_omitted(self):
+        self.assertEqual(self.omitted, 1)
+        self.assertEqual(len(self.reports), 9)
+        self.assertNotIn("DLS SCAN: Bandit", self.by_name)
+
+    def test_pylint_errors_only(self):
+        finding = self.job("DLS SCAN: pylint").findings[0]
+        self.assertEqual(finding.title, "pylint: 2 error/fatal message(s)")
+        self.assertIn("tests/ci_failure_demo/demo_pylint.py:9:11: E0602: Undefined variable 'missing_value' "
+                      "(undefined-variable)", finding.evidence)
+
+    def test_shellcheck_orders_errors_first(self):
+        finding = self.job("DLS SCAN: shellcheck").findings[0]
+        self.assertEqual(finding.title, "shellcheck: 1 error, 1 info")
+        self.assertTrue(finding.evidence[0].startswith("tests/ci_failure_demo/demo_shellcheck.sh:7 SC2115 (error)"))
+
+    def test_yamllint_and_license(self):
+        self.assertEqual(self.titles("DLS SCAN: yamllint"), ["yamllint: 1 error(s), 1 warning(s)"])
+        license_finding = self.job("check license headers").findings[0]
+        self.assertEqual(license_finding.title, "License header check: 2 problem(s)")
+        self.assertIn("tests/ci_failure_demo/demo_shellcheck.sh: Year 2026 is missing", license_finding.evidence)
+
+    def test_compile_error_is_first_finding(self):
+        findings = self.job("make build").findings
+        self.assertEqual(findings[0].title, "Compilation failed: 2 distinct error(s)")
+        self.assertIn("gvadetect.cpp:128:17: error", findings[0].evidence[0])
+        self.assertTrue(any("Build tool reported failure" in f.title for f in findings))
+
+    def test_unit_test_failure(self):
+        finding = self.job("run unit tests").findings[0]
+        self.assertEqual(finding.title, "Unit tests failed: 1")
+        self.assertEqual(finding.evidence[0], "VideoFrameTest.AddRegion")
+
+    def test_network_failure_is_infra(self):
+        report = self.job("models download /")
+        self.assertEqual(report.cause, "Likely infrastructure / flaky - rerun the job")
+        self.assertEqual(report.findings[0].kind, "infra")
+
+    def test_functional_failures_get_gt_verdicts(self):
+        verdicts = {(f.test, f.label): (f.gt or {}).get("verdict") for f in self.functional.failures}
+        self.assertEqual(verdicts[("detection_yolo11s_CPU", "ARL")], "cosmetic")
+        self.assertEqual(verdicts[("detection_yolo11s_CPU", "PTL")], "borderline")
+        self.assertEqual(verdicts[("classification_resnet_GPU", "ARL")], "significant")
+        self.assertIsNone(verdicts[("python_prompted_detection_NPU", "PTL")])
+        self.assertEqual(self.functional.flaky, ["python_smart_nvr_CPU (ARL_on_host_ubuntu24)"])
+
+    def test_platform_job_points_to_functional_section(self):
+        arl = self.job("[ARL]")
+        self.assertEqual(arl.findings[0].title,
+                         "2 functional test(s) failed: detection_yolo11s_CPU, classification_resnet_GPU")
+        self.assertNotEqual(arl.findings[0].kind, "other")
+
+    def test_plugin_crash_signature_on_ptl(self):
+        ptl = self.job("[PTL]")
+        crash = [f for f in ptl.findings if "plugin scanner crashed" in f.title]
+        self.assertTrue(crash)
+        self.assertIn("/opt/intel/dlstreamer/gstreamer/lib/gstreamer-1.0/libgstpython.so", crash[0].evidence)
+
+    def test_render_contains_sections_and_marker(self):
+        markdown = digest.render(self.reports, self.functional, {"run_id": "9", "run_url": "u", "sha": "abcdef12345"},
+                                 self.omitted)
+        self.assertTrue(markdown.startswith(digest.MARKER))
+        self.assertIn("### Functional test failures", markdown)
+        self.assertIn("**COSMETIC**", markdown)
+        self.assertIn("1 derived status-check job(s) omitted", markdown)
+
+
+class ClassifyGtTest(unittest.TestCase):
+    def frame(self, severity=0.0, missed=0, extra=0, pairs=()):
+        return {"severity": severity, "unmatched_gt": missed, "unmatched_pred": extra, "pairs": list(pairs)}
+
+    def test_no_diff(self):
+        self.assertEqual(digest.classify_gt([self.frame()])["verdict"], "no-diff")
+
+    def test_cosmetic_boundary(self):
+        pair = {"label": "a", "gt_prob": 0.9, "pred_prob": 0.86, "iou": 0.9}
+        self.assertEqual(digest.classify_gt([self.frame(0.1, pairs=[pair])])["verdict"], "cosmetic")
+
+    def test_confidence_drift_above_threshold_is_not_cosmetic(self):
+        pair = {"label": "a", "gt_prob": 0.9, "pred_prob": 0.7, "iou": 0.95}
+        self.assertEqual(digest.classify_gt([self.frame(0.2, pairs=[pair])])["verdict"], "borderline")
+
+    def test_many_missing_boxes_are_significant(self):
+        frames = [self.frame(1.5, missed=1) for _ in range(10)]
+        self.assertEqual(digest.classify_gt(frames)["verdict"], "significant")
+
+    def test_negative_confidence_is_ignored(self):
+        pair = {"label": "a", "gt_prob": -1, "pred_prob": 0.9, "iou": 0.99}
+        result = digest.classify_gt([self.frame(0.01, pairs=[pair])])
+        self.assertEqual(result["verdict"], "cosmetic")
+        self.assertIsNone(result["metrics"]["max_conf_delta"])
+
+
+class RenderingSafetyTest(unittest.TestCase):
+    def test_fence_is_longer_than_backticks_in_evidence(self):
+        fenced = digest._fence(["a ``` b", "c"])  # pylint: disable=protected-access
+        self.assertTrue(fenced.startswith("````\n"))
+        self.assertTrue(fenced.endswith("\n````"))
+
+    def test_cell_escapes_table_and_html(self):
+        self.assertEqual(digest._cell("a|b <i>`x`"), "a\\|b &lt;i&gt;'x'")  # pylint: disable=protected-access
+
+    def test_cap_cuts_at_section_boundary(self):
+        body = digest.MARKER + "\n" + (digest.SECTION + "\n" + "x" * 1000 + "\n") * 100
+        capped = digest.cap_for_comment(body, "http://run")
+        self.assertLessEqual(len(capped), digest.MAX_COMMENT_CHARS)
+        self.assertIn("truncated", capped)
+
+    def test_cap_keeps_short_documents(self):
+        self.assertEqual(digest.cap_for_comment("short", ""), "short")
+
+    def test_clean_log_removes_timestamp_and_ansi(self):
+        lines = digest.clean_log("2026-12-09T10:00:00.1234567Z \x1b[31mred\x1b[0m\n")
+        self.assertEqual(lines, ["red"])
+
+
+class MainTest(unittest.TestCase):
+    def test_writes_outputs_without_posting(self):
+        with tempfile.TemporaryDirectory() as out:
+            code = digest.main(["--source-dir", DEMO, "--artifacts-dir", os.path.join(DEMO, "artifacts"),
+                                "--out-dir", out, "--repo", "o/r", "--run-id", "9"])
+            self.assertEqual(code, 0)
+            for name in ("digest.md", "comment.md", "digest.json"):
+                self.assertTrue(os.path.getsize(os.path.join(out, name)) > 0)
+
+    def test_rejects_non_numeric_pr(self):
+        with self.assertRaises(SystemExit):
+            digest.main(["--source-dir", DEMO, "--pr", "1; rm -rf /"])
+
+
+if __name__ == "__main__":
+    unittest.main()

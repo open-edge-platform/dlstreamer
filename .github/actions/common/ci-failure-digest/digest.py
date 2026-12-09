@@ -1,0 +1,805 @@
+# ==============================================================================
+# Copyright (C) 2026 Intel Corporation
+#
+# SPDX-License-Identifier: MIT
+# ==============================================================================
+"""Build a short Markdown digest of the failed jobs of a GitHub Actions run.
+
+Deterministic extraction only (no LLM): job logs and test reports are reduced to the
+root-cause lines, a category, a hint where to look next and, for functional tests, a
+verdict on how big the difference to the groundtruth (GT) is. Output: digest.md,
+comment.md (size-capped copy for a PR comment) and digest.json.
+"""
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+from dataclasses import asdict, dataclass, field
+
+MARKER = "<!-- dls-ci-failure-digest -->"
+SECTION = "<!--digest-section-->"
+BOT_LOGIN = "github-actions[bot]"
+
+FAILED_CONCLUSIONS = ("failure", "timed_out")
+DERIVED_JOB_RE = re.compile(r"(?:^|/ )Check .+ Status$")
+SELF_JOB_RE = re.compile(r"(?:^|/ )CI failure digest$")
+
+MAX_EVIDENCE_LINES = 12
+MAX_LINE_LEN = 300
+MAX_FINDINGS_PER_JOB = 6
+MAX_TABLE_ROWS = 30
+MAX_COMMENT_CHARS = 60000
+
+# GT verdict thresholds
+COSMETIC_MIN_IOU = 0.90
+COSMETIC_MAX_CONF_DELTA = 0.05
+BORDERLINE_MIN_IOU = 0.70
+BORDERLINE_MAX_BAD_FRAME_RATIO = 0.02
+BORDERLINE_MAX_UNMATCHED = 5
+
+KIND_ORDER = {"build": 0, "test": 1, "scan": 2, "infra": 3, "other": 4}
+
+
+@dataclass
+class Finding:
+    kind: str  # build | test | scan | infra | other
+    title: str
+    evidence: list = field(default_factory=list)
+    hint: str = ""
+
+
+@dataclass
+class JobReport:
+    name: str
+    url: str
+    step: str
+    step_url: str
+    exit_code: str
+    cause: str
+    findings: list = field(default_factory=list)
+
+
+@dataclass
+class FailedTest:
+    test: str
+    label: str
+    mode: str
+    os_name: str
+    duration: str
+    gt: dict | None = None
+
+    @property
+    def platform(self):
+        return f"{self.label}_{self.mode}_{self.os_name}"
+
+
+@dataclass
+class Functional:
+    platforms: set = field(default_factory=set)
+    failures: list = field(default_factory=list)
+    flaky: list = field(default_factory=list)
+
+
+# --------------------------------------------------------------------------- log helpers
+
+_TS_RE = re.compile(r"^\ufeff?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?")
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+_CMD_RE = re.compile(r"^##\[(?:error|warning|group|endgroup|command|notice)\]")
+_EXIT_RE = re.compile(r"Process completed with exit code (\d+)")
+
+
+def clean_log(text):
+    return [_ANSI_RE.sub("", _TS_RE.sub("", raw)).rstrip() for raw in text.splitlines()]
+
+
+def _plain(line):
+    return _CMD_RE.sub("", line)
+
+
+def _trim(line, limit=MAX_LINE_LEN):
+    line = _plain(line)
+    return line if len(line) <= limit else line[: limit - 3] + "..."
+
+
+def excerpt(lines, idx, before=0, after=0):
+    lo, hi = max(0, idx - before), min(len(lines), idx + after + 1)
+    return [_trim(line) for line in lines[lo:hi] if line.strip()]
+
+
+def _unique(items):
+    seen, out = set(), []
+    for item in items:
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def _strip_checkout_prefix(line):
+    return re.sub(r"^(?:\./)?(?:dlstreamer-repo/)?", "", line)
+
+
+def match_signatures(lines, signatures, kind):
+    findings = []
+    for pattern, title, hint, before in signatures:
+        rx = re.compile(pattern)
+        hits = [i for i, line in enumerate(lines) if rx.search(line)]
+        if not hits:
+            continue
+        found = rx.search(lines[hits[0]])
+        value = (found.group(1) if found.groups() else found.group(0))[:80]
+        title = title.replace("{match}", value)
+        if len(hits) > 1:
+            title += f" (x{len(hits)})"
+        findings.append(Finding(kind, title, excerpt(lines, hits[0], before, 1), hint))
+    return findings
+
+
+# --------------------------------------------------------------------------- scan extractors
+
+_PYLINT_RE = re.compile(r"^(?P<file>[^\s:][^:]*):\d+:\d+: [EF]\d{4}: .*$")
+
+
+def scan_pylint(lines):
+    hits = _unique(_strip_checkout_prefix(line) for line in lines if _PYLINT_RE.match(line))
+    if not hits:
+        return []
+    return [Finding(
+        "scan", f"pylint: {len(hits)} error/fatal message(s)", hits[:MAX_EVIDENCE_LINES],
+        "Only E/F messages fail the job. Reproduce locally: `pylint --rcfile=pylintrc <file>`.")]
+
+
+_SC_HEAD_RE = re.compile(r"^In (?P<file>\S+) line (?P<line>\d+):$")
+_SC_MSG_RE = re.compile(r"(?P<code>SC\d{4}) \((?P<level>error|warning|info|style)\): (?P<msg>.*)$")
+_SC_LEVELS = ("error", "warning", "info", "style")
+
+
+def scan_shellcheck(lines):
+    issues, current = [], None
+    for line in lines:
+        head = _SC_HEAD_RE.match(line)
+        if head:
+            current = (_strip_checkout_prefix(head["file"]), head["line"])
+            continue
+        msg = _SC_MSG_RE.search(line)
+        if msg and current:
+            issues.append((_SC_LEVELS.index(msg["level"]), f"{current[0]}:{current[1]} {msg['code']} "
+                           f"({msg['level']}): {msg['msg']}", msg["code"]))
+    if not issues:
+        return []
+    issues = sorted(_unique(issues), key=lambda i: i[0])
+    counts = {lvl: sum(1 for i in issues if i[0] == n) for n, lvl in enumerate(_SC_LEVELS)}
+    summary = ", ".join(f"{c} {lvl}" for lvl, c in counts.items() if c)
+    return [Finding(
+        "scan", f"shellcheck: {summary}", [i[1] for i in issues[:MAX_EVIDENCE_LINES]],
+        f"Fix the errors first (they fail the job). Rule details: https://www.shellcheck.net/wiki/{issues[0][2]}")]
+
+
+_YL_FILE_RE = re.compile(r"^(?P<file>(?:\./)?\S+\.ya?ml)$")
+_YL_ITEM_RE = re.compile(r"^\s+(?P<pos>\d+:\d+)\s+(?P<level>error|warning)\s+(?P<msg>.*?)\s*$")
+
+
+def scan_yamllint(lines):
+    hits, current = [], None
+    for line in lines:
+        file_match = _YL_FILE_RE.match(line)
+        if file_match:
+            current = _strip_checkout_prefix(file_match["file"])
+            continue
+        item = _YL_ITEM_RE.match(line)
+        if item and current:
+            hits.append((item["level"], f"{current}:{item['pos']} {item['level']} {item['msg']}"))
+    if not hits:
+        return []
+    errors = sum(1 for level, _ in hits if level == "error")
+    ordered = [text for _, text in sorted(hits, key=lambda h: h[0] != "error")]
+    return [Finding(
+        "scan", f"yamllint: {errors} error(s), {len(hits) - errors} warning(s)", ordered[:MAX_EVIDENCE_LINES],
+        "Reproduce locally: `yamllint -c .yamllint <file>`.")]
+
+
+_HADOLINT_RE = re.compile(r"^\S+:\d+ (?:DL|SC)\d{4} (?:error|warning|info|style): .*$")
+
+
+def scan_hadolint(lines):
+    hits = _unique(_strip_checkout_prefix(line) for line in lines if _HADOLINT_RE.match(line))
+    if not hits:
+        return []
+    return [Finding("scan", f"hadolint: {len(hits)} finding(s)", hits[:MAX_EVIDENCE_LINES],
+                    "Rule details: https://github.com/hadolint/hadolint#rules")]
+
+
+_BANDIT_ISSUE_RE = re.compile(r"^>> Issue: \[(?P<id>B\d+):(?P<name>[^\]]+)\] (?P<msg>.*)$")
+_BANDIT_SEV_RE = re.compile(r"^\s+Severity: (?P<sev>\w+)")
+_BANDIT_LOC_RE = re.compile(r"^\s+Location: (?P<loc>\S+)")
+
+
+def scan_bandit(lines):
+    issues, current = [], None
+    for line in lines:
+        issue = _BANDIT_ISSUE_RE.match(line)
+        if issue:
+            current = {"id": issue["id"], "name": issue["name"], "msg": issue["msg"], "sev": "?", "loc": "?"}
+            issues.append(current)
+        elif current:
+            sev, loc = _BANDIT_SEV_RE.match(line), _BANDIT_LOC_RE.match(line)
+            if sev:
+                current["sev"] = sev["sev"]
+            if loc:
+                current["loc"] = _strip_checkout_prefix(loc["loc"])
+    if not issues:
+        return []
+    evidence = [f"{i['loc']} {i['id']} ({i['name']}) [{i['sev']}] {i['msg']}" for i in issues]
+    return [Finding("scan", f"Bandit: {len(issues)} issue(s)", evidence[:MAX_EVIDENCE_LINES],
+                    "Fix the code or, if it is a justified false positive, add `# nosec <id>` with a reason.")]
+
+
+_LICENSE_ERR_RE = re.compile(r"^\s+Error: (?P<msg>.*)$")
+
+
+def scan_license(lines):
+    if not any("Found problems" in line for line in lines):
+        return []
+    hits, current = [], None
+    for line in lines:
+        item = _LICENSE_ERR_RE.match(line)
+        if item and current:
+            hits.append(f"{current}: {item['msg']}")
+        elif line and not line[0].isspace() and "/" in line and " " not in line:
+            current = _strip_checkout_prefix(line)
+    if not hits:
+        return []
+    return [Finding(
+        "scan", f"License header check: {len(hits)} problem(s)", _unique(hits)[:MAX_EVIDENCE_LINES],
+        "New .py/.sh/CMake files need the Intel MIT header with the current year; "
+        "see rules in .github/actions/common/license-namespace-checker/rules-checker.py.")]
+
+
+SCAN_SIGNATURES = [
+    (r"There are problems with code styles", "clang-format: files are not formatted",
+     "Download artifact `DLS_code-style-check-report` (diff.html) to see the exact changes, "
+     "or run clang-format with the repo .clang-format on the changed C/C++ files.", 0),
+    (r"(\S+): (.+) FOUND$", "ClamAV detected a threat in {match}",
+     "Treat as a real finding until proven otherwise; see the ClamAV report artifact.", 0),
+]
+
+_TRIVY_RE = re.compile(r"(CVE-\d{4}-\d{4,}|AVD-[A-Z]+-\d{4}|\bDS-?\d{3,4}\b)")
+
+
+def scan_trivy(lines):
+    hits = [_trim(line) for line in lines if _TRIVY_RE.search(line) and re.search(r"\b(HIGH|CRITICAL)\b", line)]
+    hits = _unique(hits)
+    if not hits:
+        return []
+    return [Finding("scan", f"Trivy: {len(hits)} HIGH/CRITICAL finding(s)", hits[:MAX_EVIDENCE_LINES],
+                    "Full reports are in the trivy-DLS_* artifacts. Update the base image/package or add a justified ignore.")]
+
+
+def scan_extractors(lines):
+    findings = []
+    for fn in (scan_pylint, scan_shellcheck, scan_yamllint, scan_hadolint, scan_bandit, scan_license, scan_trivy):
+        findings.extend(fn(lines))
+    findings.extend(match_signatures(lines, SCAN_SIGNATURES, "scan"))
+    return findings
+
+
+# --------------------------------------------------------------------------- build extractors
+
+_GCC_RE = re.compile(r"^[^\s:][^:]*:\d+(?::\d+)?: (?:fatal )?error: .+$")
+_MSVC_RE = re.compile(r"^.+\(\d+(?:,\d+)?\): (?:fatal )?error (?:C|LNK)\d+: .+$")
+
+BUILD_SIGNATURES = [
+    (r"CMake Error", "CMake configuration error",
+     "The first CMake error is the root cause; check CMakeLists.txt and missing dependencies.", 1),
+    (r"undefined reference to|ld: cannot find -l|\bLNK\d{4}\b", "Linker error",
+     "Missing library or source file in the target; check target_link_libraries/CMake lists.", 1),
+    (r"E: Unable to locate package|E: Package .* has no installation candidate|No match for argument|"
+     r"Unable to find a match", "Package not found in the distro repository",
+     "Check the package name/version for this distro release (or a mirror outage if it worked before).", 1),
+    (r"ERROR: failed to solve|did not complete successfully", "Docker build step failed",
+     "The failing RUN command and its output are right above this line in the log.", 6),
+    (r"vcpkg.*(?:error|failed)|error: building .* failed", "vcpkg dependency build failed",
+     "Open the vcpkg log mentioned near this line; usually a port/triplet or network issue.", 2),
+    (r"ninja: build stopped|make(?:\[\d+\])?: \*\*\* .* Error \d+", "Build tool reported failure",
+     "Look for the first 'error:' above this line; later errors are usually consequences.", 3),
+]
+
+
+def build_extractors(lines):
+    findings = []
+    compiler = _unique(_trim(line) for line in lines if _GCC_RE.match(line) or _MSVC_RE.match(line))
+    if compiler:
+        findings.append(Finding(
+            "build", f"Compilation failed: {len(compiler)} distinct error(s)", compiler[:MAX_EVIDENCE_LINES],
+            "Fix the first error; later ones are often follow-ups. Reproduce: make build (or the docker build for this job)."))
+    findings.extend(match_signatures(lines, BUILD_SIGNATURES, "build"))
+    return findings
+
+
+# --------------------------------------------------------------------------- test extractors
+
+_GTEST_FAILED_RE = re.compile(r"^\[\s+FAILED\s+\] (\S+\.\S+?)(?: \(\d+ ms\))?$")
+_GTEST_LOC_RE = re.compile(r"^[^\s:][^:]*:\d+: Failure$")
+_PYTEST_FAILED_RE = re.compile(r"^FAILED (\S+)(?: - (.*))?$")
+_UNITTEST_RE = re.compile(r"^(?:FAIL|ERROR): (test\w*) \((\S+)\)")
+_CTEST_RE = re.compile(r"^\s*\d+ - (\S+) .*\(Failed\)")
+
+TEST_SIGNATURES = [
+    (r"Caught a segmentation fault while loading plugin file",
+     "GStreamer plugin scanner crashed while loading a plugin",
+     "A plugin .so crashes on load (file named in the evidence): check its dependencies (ldd), ABI mismatch with "
+     "the runtime, stale registry cache.", 1),
+    (r"Segmentation fault|\(core dumped\)", "Process crashed (segmentation fault)",
+     "Reproduce under gdb; see the lines above for the last operation before the crash.", 3),
+    (r"no element \"([^\"]+)\"", "GStreamer element not found: {match}",
+     "Plugin not installed or not on GST_PLUGIN_PATH; check setup_dls_env.sh and `gst-inspect-1.0 <element>`.", 1),
+    (r"not-negotiated", "GStreamer caps negotiation failed",
+     "Incompatible caps between two elements (format/memory type/device); see the pipeline and the previous element.", 3),
+    (r"terminate called after throwing an instance of '([^']+)'", "Unhandled C++ exception: {match}",
+     "See the 'what():' line right after this message.", 0),
+    (r"(?:Cannot|Could not|Failed to) (?:open|read|find|load) (?:file|model|resource)[^\n]*", "Input file/model could not be opened",
+     "Check MODELS_PATH / VIDEO_INPUTS_PATH and that the model download job produced the file.", 1),
+    (r"TimeoutExpired|timed out after|Timeout was reached", "Operation timed out",
+     "Slow device/runner or a hung pipeline; compare with the same test on main before assuming a regression.", 2),
+]
+
+
+def test_extractors(lines):
+    findings = []
+    names = [m[1] for m in (_GTEST_FAILED_RE.match(line) for line in lines) if m]
+    names += [m[1] for m in (_PYTEST_FAILED_RE.match(line) for line in lines) if m]
+    names += [f"{m[2]}.{m[1]}" for m in (_UNITTEST_RE.match(line) for line in lines) if m]
+    names += [m[1] for m in (_CTEST_RE.match(line) for line in lines) if m]
+    names = _unique(names)
+    if names:
+        evidence = names[:MAX_EVIDENCE_LINES]
+        for i, line in enumerate(lines):
+            if _GTEST_LOC_RE.match(line) and len(evidence) < MAX_EVIDENCE_LINES + 4:
+                evidence.extend(excerpt(lines, i, 0, 2))
+        findings.append(Finding("test", f"Unit tests failed: {len(names)}", evidence,
+                                "Run the failing test locally with the same arguments; the lines show the failed check."))
+    findings.extend(match_signatures(lines, TEST_SIGNATURES, "test"))
+    return findings
+
+
+# --------------------------------------------------------------------------- infra / other signatures
+
+INFRA_SIGNATURES = [
+    (r"No space left on device", "Runner ran out of disk space",
+     "Infrastructure problem: rerun the failed job; if it repeats, the runner needs cleanup.", 1),
+    (r"Could not resolve host|Temporary failure in name resolution|Connection reset by peer|"
+     r"Connection timed out|TLS handshake timeout|Read timed out|503 Service Unavailable|"
+     r"Failed to fetch|Hash Sum mismatch", "Network or mirror problem",
+     "Likely transient: rerun the failed job. If it repeats, check the service/mirror named near this line.", 2),
+    (r"toomanyrequests|rate limit exceeded|429 Too Many Requests", "Rate limit hit",
+     "Transient or quota issue on a registry/API: rerun later; consider using the cached image/mirror.", 1),
+    (r"requested access to the resource is denied|unauthorized: authentication required", "Registry access denied",
+     "Expected for PRs from forks (no access to private cache/registry); otherwise check token permissions.", 1),
+    (r"HfHubHTTPError|huggingface\.co.*(?:error|failed)|Repository Not Found for url", "Model download from Hugging Face failed",
+     "Usually transient or a renamed/removed model repository; verify the model id.", 1),
+    (r"The runner has received a shutdown signal|lost communication with the server|"
+     r"The self-hosted runner: .* lost", "Runner was lost during the job",
+     "Infrastructure problem: rerun the failed job.", 1),
+    (r"Out of memory|oom-kill|exit code 137|\bKilled\b$", "Process killed (probably out of memory)",
+     "Reduce parallelism or check memory use of the step; rerun to see if it repeats.", 2),
+]
+
+OTHER_SIGNATURES = [
+    (r"Docker image size check failed", "Docker image size outside the allowed range",
+     "The size table is in this job's step summary. If the growth is intentional, a maintainer must update "
+     "the EXPECTED_SIZE_MB_* repository variable.", 0),
+]
+
+
+def generic_failure(lines):
+    errors = [i for i, line in enumerate(lines) if line.startswith("##[error]")]
+    real = [i for i in errors if not _EXIT_RE.search(lines[i])]
+    anchor = (real or errors or [len(lines) - 1])[0] if lines else 0
+    evidence = excerpt(lines, anchor, 12, 0)
+    evidence += [_trim(lines[i]) for i in real[:3] if _trim(lines[i]) not in evidence]
+    return Finding("other", "No known failure pattern recognised", evidence,
+                   "Open the failed step in the job log; the lines above are the output just before the failure.")
+
+
+# --------------------------------------------------------------------------- functional tests / GT
+
+_RESULT_FILE_RE = re.compile(
+    r"DLS_functional_tests_(?P<label>.+)_(?P<mode>docker|on_host)_(?P<os>[A-Za-z]+\d+)_results"
+    r"(?:_(?P<kind>initial|final))?\.txt$")
+_FAIL_RE = re.compile(r"^\[! FAIL !\]\s+(\S+)(?:\s+\(([^)]*)\))?")
+_FLAKY_RE = re.compile(r"^\[flaky\]\s+(\S+)")
+
+
+def classify_gt(frames):
+    total = len(frames)
+    diffing = [f for f in frames if (f.get("severity") or 0) > 1e-9]
+    missed = sum(int(f.get("unmatched_gt") or 0) for f in frames)
+    extra = sum(int(f.get("unmatched_pred") or 0) for f in frames)
+    bad_frames = sum(1 for f in frames if f.get("unmatched_gt") or f.get("unmatched_pred"))
+    pairs = [p for f in frames for p in f.get("pairs", [])]
+    ious = [p["iou"] for p in pairs if isinstance(p.get("iou"), (int, float))]
+    deltas = [abs(p["gt_prob"] - p["pred_prob"]) for p in pairs
+              if isinstance(p.get("gt_prob"), (int, float)) and isinstance(p.get("pred_prob"), (int, float))
+              and p["gt_prob"] >= 0 and p["pred_prob"] >= 0]
+    min_iou = min(ious) if ious else None
+    max_delta = max(deltas) if deltas else None
+    unmatched = missed + extra
+
+    metrics = {"frames": total, "frames_with_diff": len(diffing), "missed": missed, "extra": extra,
+               "frames_with_unmatched": bad_frames, "min_iou": min_iou, "max_conf_delta": max_delta}
+    parts = [f"{len(diffing)}/{total} frames differ"]
+    if unmatched:
+        parts.append(f"missed {missed}, extra {extra} boxes in {bad_frames} frame(s)")
+    if min_iou is not None:
+        parts.append(f"min IoU {min_iou:.2f}")
+    if max_delta is not None:
+        parts.append(f"max confidence delta {max_delta:.2f}")
+    details = "; ".join(parts)
+
+    if not diffing:
+        verdict = "no-diff"
+        text = ("No difference to GT in the compared frames: the failure is probably not about detection "
+                "content (crash, timeout, missing frames or another comparison criterion) - check the test log.")
+    elif (unmatched == 0 and (min_iou is None or min_iou >= COSMETIC_MIN_IOU)
+          and (max_delta is None or max_delta <= COSMETIC_MAX_CONF_DELTA)):
+        verdict = "cosmetic"
+        text = ("Same objects in every frame, only small box/confidence drift - typical numeric noise "
+                "(driver/OpenVINO/decoder change). Refreshing the GT is likely safe if the PR can explain it.")
+    elif (total and bad_frames / total <= BORDERLINE_MAX_BAD_FRAME_RATIO and unmatched <= BORDERLINE_MAX_UNMATCHED
+          and (min_iou is None or min_iou >= BORDERLINE_MIN_IOU)):
+        verdict = "borderline"
+        text = ("Very few boxes appear/disappear or shift more than noise - often low-confidence detections "
+                "around the threshold. Review the top frames in the diff report before refreshing the GT.")
+    else:
+        verdict = "significant"
+        direction = ""
+        if missed and not extra:
+            direction = " Only detections are missing."
+        elif extra and not missed:
+            direction = " Only new detections appeared."
+        text = ("Substantial change of results - likely a real behaviour change (model, pre/post-processing, "
+                "decode, element properties) unless the PR intends it." + direction)
+    return {"verdict": verdict, "text": text, "details": details, "metrics": metrics}
+
+
+def _read_lines(path):
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        return [line.rstrip("\n") for line in handle]
+
+
+def collect_functional(artifacts_dir):
+    result = Functional()
+    if not artifacts_dir or not os.path.isdir(artifacts_dir):
+        return result
+
+    chosen = {}
+    for path in glob.glob(os.path.join(artifacts_dir, "**", "*.txt"), recursive=True):
+        match = _RESULT_FILE_RE.search(os.path.basename(path))
+        if not match:
+            continue
+        key = (match["label"], match["mode"], match["os"])
+        if key not in chosen or match["kind"] == "final":
+            chosen[key] = path
+
+    summaries = {}
+    for path in glob.glob(os.path.join(artifacts_dir, "**", "summary.json"), recursive=True):
+        parts = os.path.normpath(path).split(os.sep)
+        if len(parts) >= 3:
+            summaries[(parts[-3], parts[-2])] = path
+
+    for (label, mode, os_name), path in sorted(chosen.items()):
+        result.platforms.add(f"{label}_{mode}_{os_name}")
+        for line in _read_lines(path):
+            fail, flaky = _FAIL_RE.match(line), _FLAKY_RE.match(line)
+            if flaky:
+                result.flaky.append(f"{flaky[1]} ({label}_{mode}_{os_name})")
+            if not fail:
+                continue
+            failure = FailedTest(fail[1], label, mode, os_name, fail[2] or "")
+            summary_path = summaries.get((failure.test, f"{label}_on_host_{os_name}"))
+            if summary_path:
+                try:
+                    with open(summary_path, encoding="utf-8") as handle:
+                        failure.gt = classify_gt(json.load(handle))
+                except (OSError, ValueError):
+                    failure.gt = None
+            result.failures.append(failure)
+    return result
+
+
+# --------------------------------------------------------------------------- job analysis
+
+def job_categories(name, step):
+    prefix = name.split(":", 1)[0].upper() if ":" in name else ""
+    cats = {c for key, c in (("SCAN", "scan"), ("BUILD", "build"), ("TEST", "test")) if key in prefix}
+    lowered = (step or "").lower()
+    if "test" in lowered:
+        cats.add("test")
+    if any(word in lowered for word in ("build", "compile", "install")):
+        cats.add("build")
+    return cats or {"build", "test", "scan"}
+
+
+def failed_step(job):
+    for step in job.get("steps") or []:
+        if step.get("conclusion") == "failure":
+            return step
+    return {}
+
+
+def analyze_job(job, lines, functional):
+    step = failed_step(job)
+    name = job.get("name", "?")
+    cats = job_categories(name, step.get("name"))
+
+    findings = []
+    if "scan" in cats:
+        findings += scan_extractors(lines)
+    if "build" in cats:
+        findings += build_extractors(lines)
+    if "test" in cats:
+        findings += test_extractors(lines)
+
+    matched = [f for f in functional.failures if f"[{f.label}]" in name and f.os_name.lower() in name.lower()]
+    if matched:
+        names = ", ".join(f.test for f in matched[:3]) + (", ..." if len(matched) > 3 else "")
+        findings.insert(0, Finding(
+            "test", f"{len(matched)} functional test(s) failed: {names}",
+            [f"{f.test} ({f.mode})" for f in matched[:MAX_EVIDENCE_LINES]],
+            "Details and GT verdicts are in the 'Functional test failures' section."))
+
+    infra = match_signatures(lines, INFRA_SIGNATURES, "infra")
+    findings += infra
+    findings += match_signatures(lines, OTHER_SIGNATURES, "other")
+
+    code_findings = [f for f in findings if f.kind in ("build", "test", "scan")]
+    if not findings:
+        findings.append(generic_failure(lines))
+    findings.sort(key=lambda f: KIND_ORDER[f.kind])
+
+    if code_findings:
+        cause = "Problem in the change or its tests"
+    elif infra:
+        cause = "Likely infrastructure / flaky - rerun the job"
+    else:
+        cause = "Unknown - see log"
+
+    exit_code = next((m[1] for m in (_EXIT_RE.search(line) for line in reversed(lines)) if m), "")
+    url = job.get("html_url", "")
+    step_url = f"{url}#step:{step['number']}:1" if url and step.get("number") else url
+    return JobReport(name, url, step.get("name", ""), step_url, exit_code, cause, findings[:MAX_FINDINGS_PER_JOB])
+
+
+# --------------------------------------------------------------------------- rendering
+
+def _cell(text):
+    text = re.sub(r"\s+", " ", str(text)).replace("|", "\\|").replace("<", "&lt;").replace(">", "&gt;")
+    return text.replace("`", "'")
+
+
+def _fence(lines):
+    body = "\n".join(lines)
+    longest = max((len(m) for m in re.findall(r"`+", body)), default=0)
+    ticks = "`" * max(3, longest + 1)
+    return f"{ticks}\n{body}\n{ticks}"
+
+
+def _run_header(info, failed_count, omitted):
+    sha = (info.get("sha") or "")[:8]
+    parts = [f"[run {info['run_id']}]({info['run_url']})" if info.get("run_url") else ""]
+    if sha:
+        parts.append(f"commit `{sha}`")
+    parts.append(f"{failed_count} failed job(s)")
+    if omitted:
+        parts.append(f"{omitted} derived status-check job(s) omitted")
+    return " · ".join(p for p in parts if p)
+
+
+def _functional_section(functional):
+    if not functional.failures and not functional.flaky:
+        return []
+    by_test = {}
+    for failure in functional.failures:
+        by_test.setdefault(failure.test, []).append(failure)
+
+    out = [SECTION, "### Functional test failures", "",
+           "| Test | Platform | GT difference | Scope |", "|---|---|---|---|"]
+    rows = 0
+    for test, failures in sorted(by_test.items()):
+        scope = f"{len({f.platform for f in failures})}/{len(functional.platforms)} platform runs"
+        for failure in failures:
+            if rows >= MAX_TABLE_ROWS:
+                break
+            gt = failure.gt
+            verdict = f"**{gt['verdict'].upper()}** - {gt['details']}" if gt else \
+                "no diff report (test most likely crashed or produced no output)"
+            out.append(f"| `{_cell(test)}` | {_cell(failure.platform)} | {verdict} | {scope} |")
+            rows += 1
+    if len(functional.failures) > rows:
+        out.append(f"\n...and {len(functional.failures) - rows} more row(s) in digest.json.")
+
+    explained = {}
+    for failure in functional.failures:
+        if failure.gt:
+            explained.setdefault(failure.gt["verdict"], failure.gt["text"])
+    if explained:
+        out += ["", "**How to read the GT verdicts**", ""]
+        out += [f"- **{verdict.upper()}**: {text}" for verdict, text in explained.items()]
+    out += ["", "More information: artifact `DIFF_REPORTS_DLS_functional_tests` -> `<test>/<platform>/index.html` "
+            "(side-by-side frames) and `gt_update_proposals/` (drop-in GT files if the change is intended); "
+            "per-platform `DLS_functional_tests_*_results` artifacts hold the full result tables."]
+    if functional.flaky:
+        out += ["", "Flaky (failed, then passed on retry): " + ", ".join(f"`{_cell(f)}`" for f in functional.flaky[:15])]
+    return out
+
+
+def render(reports, functional, info, omitted):
+    out = [MARKER, "## CI failure digest", "", _run_header(info, len(reports), omitted), "",
+           "_Generated automatically from job logs and test reports (no AI model involved). "
+           "Verify before acting; the job log remains the source of truth._", ""]
+    if not reports:
+        out.append("No failed jobs.")
+        return "\n".join(out) + "\n"
+
+    out += ["| Job | Failed step | Problem | Likely cause |", "|---|---|---|---|"]
+    for rep in reports:
+        problem = rep.findings[0].title if rep.findings else ""
+        out.append(f"| [{_cell(rep.name)}]({rep.url}) | {_cell(rep.step)} | {_cell(problem)} | {_cell(rep.cause)} |")
+    out.append("")
+
+    out += _functional_section(functional)
+
+    for rep in reports:
+        out += [SECTION, f"### {_cell(rep.name)}", "",
+                f"Failed step: [{_cell(rep.step or 'unknown')}]({rep.step_url})"
+                + (f" · exit code {rep.exit_code}" if rep.exit_code else "") + f" · {_cell(rep.cause)}", ""]
+        for finding in rep.findings:
+            out.append(f"**{finding.kind}: {_cell(finding.title)}**")
+            if finding.evidence:
+                out += ["", _fence(finding.evidence)]
+            if finding.hint:
+                out += ["", f"_Next step:_ {finding.hint}"]
+            out.append("")
+    return "\n".join(out) + "\n"
+
+
+def cap_for_comment(markdown, run_url):
+    if len(markdown) <= MAX_COMMENT_CHARS:
+        return markdown
+    cut = markdown.rfind(SECTION, 0, MAX_COMMENT_CHARS - 400)
+    cut = cut if cut > 0 else MAX_COMMENT_CHARS - 400
+    note = "\n_Digest truncated to fit the comment limit; the full version is in the run summary" \
+           + (f" ({run_url})" if run_url else "") + " and in the `ci-failure-digest` artifact._\n"
+    return markdown[:cut] + note
+
+
+# --------------------------------------------------------------------------- data sources
+
+def _gh(args):
+    proc = subprocess.run(["gh", *args], capture_output=True, check=False, timeout=180)
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.decode("utf-8", "replace").strip()[:300])
+    return proc.stdout.decode("utf-8", "replace")
+
+
+def _json_stream(text):
+    decoder, pos, items = json.JSONDecoder(), 0, []
+    while pos < len(text):
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
+        if pos >= len(text):
+            break
+        obj, pos = decoder.raw_decode(text, pos)
+        items.append(obj)
+    return items
+
+
+class GhSource:
+    def __init__(self, repo, run_id):
+        self.repo, self.run_id = repo, run_id
+
+    def jobs(self):
+        out = _gh(["api", "--paginate", f"repos/{self.repo}/actions/runs/{self.run_id}/jobs?per_page=100",
+                   "--jq", ".jobs[]"])
+        return _json_stream(out)
+
+    def log(self, job_id):
+        try:
+            return _gh(["api", f"repos/{self.repo}/actions/jobs/{job_id}/logs"])
+        except RuntimeError as exc:
+            print(f"warning: cannot read log of job {job_id}: {exc}", file=sys.stderr)
+            return ""
+
+
+class DirSource:
+    """Offline source: <dir>/jobs.json and <dir>/logs/<job id>.log."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def jobs(self):
+        with open(os.path.join(self.path, "jobs.json"), encoding="utf-8") as handle:
+            return json.load(handle)
+
+    def log(self, job_id):
+        path = os.path.join(self.path, "logs", f"{job_id}.log")
+        if not os.path.isfile(path):
+            return ""
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return handle.read()
+
+
+def post_comment(repo, pr, body_path, update_only):
+    jq = f'.[] | select(.user.login == "{BOT_LOGIN}") | select(.body | contains("{MARKER}")) | .id'
+    ids = _gh(["api", "--paginate", f"repos/{repo}/issues/{pr}/comments?per_page=100", "--jq", jq]).split()
+    if ids:
+        _gh(["api", "--method", "PATCH", f"repos/{repo}/issues/comments/{ids[-1]}", "-F", f"body=@{body_path}"])
+    elif not update_only:
+        _gh(["api", "--method", "POST", f"repos/{repo}/issues/{pr}/comments", "-F", f"body=@{body_path}"])
+
+
+# --------------------------------------------------------------------------- main
+
+def build(source, artifacts_dir):
+    jobs = source.jobs()
+    failed = [j for j in jobs if j.get("conclusion") in FAILED_CONCLUSIONS and not SELF_JOB_RE.search(j.get("name", ""))]
+    derived = [j for j in failed if DERIVED_JOB_RE.search(j.get("name", ""))]
+    failed = [j for j in failed if j not in derived]
+
+    functional = collect_functional(artifacts_dir)
+    reports = [analyze_job(job, clean_log(source.log(job["id"])), functional) for job in failed]
+    return reports, functional, len(derived)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
+    parser.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID", ""))
+    parser.add_argument("--sha", default="")
+    parser.add_argument("--artifacts-dir", default="")
+    parser.add_argument("--out-dir", default="digest-out")
+    parser.add_argument("--source-dir", default="", help="read jobs.json/logs/ from a directory instead of the API")
+    parser.add_argument("--pr", default="", help="PR number: post/update the sticky comment")
+    args = parser.parse_args(argv)
+
+    if args.pr and not args.pr.isdigit():
+        parser.error("--pr must be a number")
+
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+    run_url = f"{server}/{args.repo}/actions/runs/{args.run_id}" if args.repo and args.run_id else ""
+    info = {"run_id": args.run_id, "run_url": run_url, "sha": args.sha}
+
+    source = DirSource(args.source_dir) if args.source_dir else GhSource(args.repo, args.run_id)
+    reports, functional, omitted = build(source, args.artifacts_dir)
+
+    os.makedirs(args.out_dir, exist_ok=True)
+    markdown = render(reports, functional, info, omitted)
+    comment = cap_for_comment(markdown, run_url)
+    if not reports:
+        comment = (f"{MARKER}\n## CI failure digest\n\nNo failed jobs in the latest run"
+                   + (f" ([run {args.run_id}]({run_url}))" if run_url else "") + ". Earlier failures are resolved.\n")
+    outputs = {"digest.md": markdown, "comment.md": comment}
+    for name, content in outputs.items():
+        with open(os.path.join(args.out_dir, name), "w", encoding="utf-8") as handle:
+            handle.write(content)
+    with open(os.path.join(args.out_dir, "digest.json"), "w", encoding="utf-8") as handle:
+        json.dump({"run": info, "omitted_derived_jobs": omitted, "jobs": [asdict(r) for r in reports],
+                   "functional": {"platforms": sorted(functional.platforms), "flaky": functional.flaky,
+                                  "failures": [asdict(f) for f in functional.failures]}}, handle, indent=2)
+
+    print(f"digest: {len(reports)} failed job(s), {len(functional.failures)} failed functional test(s)")
+    if args.pr and args.repo:
+        try:
+            post_comment(args.repo, args.pr, os.path.join(args.out_dir, "comment.md"), update_only=not reports)
+        except RuntimeError as exc:
+            print(f"warning: could not post PR comment: {exc}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,3 @@
+2026-12-09T10:20:00.1000000Z ##[group]Run Check and display host test results
+2026-12-09T10:20:01.0000000Z ##[error]2 test(s) failed
+2026-12-09T10:20:01.0000001Z ##[error]Process completed with exit code 1.

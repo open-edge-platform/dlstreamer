@@ -1,0 +1,5 @@
+2026-12-09T10:00:00.1000000Z ##[group]Run yamllint .
+2026-12-09T10:00:01.0000000Z ./tests/ci_failure_demo/demo.yaml
+2026-12-09T10:00:01.0000001Z   3:1       error    syntax error: expected <block end>, but found '<block mapping start>' (syntax)
+2026-12-09T10:00:01.0000002Z   8:81      warning  line too long (95 > 80 characters)  (line-length)
+2026-12-09T10:00:02.0000000Z ##[error]Process completed with exit code 1.

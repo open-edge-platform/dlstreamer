@@ -1,0 +1,7 @@
+2026-12-09T10:00:00.1000000Z ##[group]Run pylint --recursive=y --rcfile=dlstreamer-repo/pylintrc
+2026-12-09T10:00:01.2000000Z ************* Module ci_failure_demo.demo_pylint
+2026-12-09T10:00:01.2000001Z dlstreamer-repo/tests/ci_failure_demo/demo_pylint.py:9:11: E0602: Undefined variable 'missing_value' (undefined-variable)
+2026-12-09T10:00:01.2000002Z dlstreamer-repo/tests/ci_failure_demo/demo_pylint.py:4:0: W0611: Unused import os (unused-import)
+2026-12-09T10:00:01.2000003Z dlstreamer-repo/tests/ci_failure_demo/demo_pylint.py:13:4: E1101: Instance of 'int' has no 'append' member (no-member)
+2026-12-09T10:00:01.3000000Z Your code has been rated at 9.99/10
+2026-12-09T10:00:02.0000000Z ##[error]Process completed with exit code 1.

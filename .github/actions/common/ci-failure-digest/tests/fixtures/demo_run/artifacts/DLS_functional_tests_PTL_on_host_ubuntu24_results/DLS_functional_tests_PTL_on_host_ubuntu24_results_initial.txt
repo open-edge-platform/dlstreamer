@@ -1,0 +1,4 @@
+Passed: 10
+Failed: 2
+[! FAIL !] detection_yolo11s_CPU (12s)
+[! FAIL !] python_prompted_detection_NPU (3s)

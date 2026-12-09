@@ -1,0 +1,7 @@
+[
+  {"timestamp": 0, "severity": 4.2, "unmatched_gt": 2, "unmatched_pred": 0,
+   "pairs": [{"label": "person", "gt_prob": 0.8, "pred_prob": 0.4, "iou": 0.55}]},
+  {"timestamp": 33333333, "severity": 3.1, "unmatched_gt": 2, "unmatched_pred": 0, "pairs": []},
+  {"timestamp": 66666666, "severity": 0.0, "unmatched_gt": 0, "unmatched_pred": 0,
+   "pairs": [{"label": "person", "gt_prob": 0.9, "pred_prob": 0.9, "iou": 1.0}]}
+]

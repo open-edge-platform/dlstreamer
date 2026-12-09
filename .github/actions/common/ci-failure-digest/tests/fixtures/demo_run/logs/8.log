@@ -1,0 +1,5 @@
+2026-12-09T10:00:00.1000000Z ##[group]Run ./download_models.sh
+2026-12-09T10:00:10.0000000Z Downloading yolo11s ...
+2026-12-09T10:00:40.0000000Z huggingface_hub.errors.HfHubHTTPError: 503 Server Error: Service Unavailable for url: https://huggingface.co/api/models/x
+2026-12-09T10:00:41.0000000Z curl: (6) Could not resolve host: storage.openvinotoolkit.org
+2026-12-09T10:00:42.0000000Z ##[error]Process completed with exit code 1.
