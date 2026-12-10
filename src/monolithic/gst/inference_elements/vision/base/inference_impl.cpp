@@ -20,6 +20,7 @@
 #include "gva_caps.h"
 #include "gva_utils.h"
 #include "inference_backend/logger.h"
+#include "inference_backend/pp_timing.h"
 #include "inference_backend/pre_proc.h"
 #include "logger_functions.h"
 #include "model_proc_provider.h"
@@ -2160,12 +2161,15 @@ void InferenceImpl::InferenceCompletionCallback(
     }
 
     try {
-        if (PostProcessFrames(blobs, inference_frames) == PostProcessorExitStatus::FAIL)
+        pp_timing::Scope t_pp(pp_timing::POSTPROC);
+        // PROTOTYPE (gpu_post_process): no blobs = post-processing skipped, see OpenVinoImageInference
+        if (!blobs.empty() && PostProcessFrames(blobs, inference_frames) == PostProcessorExitStatus::FAIL)
             throw std::runtime_error("Post-processing has been exited with FAIL code.");
     } catch (const std::exception &e) {
         GST_ERROR("%s", Utils::createNestedErrorMsg(e).c_str());
     }
 
+    pp_timing::Scope t_push(pp_timing::PUSH);
     for (auto &inference_roi : inference_frames) {
         UpdateOutputFrames(inference_roi);
     }

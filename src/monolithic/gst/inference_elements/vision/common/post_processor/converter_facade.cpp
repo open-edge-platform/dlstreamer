@@ -14,6 +14,7 @@
 #include "converters/to_tensor/keypoints_openpose.h"
 
 #include "gva_base_inference.h"
+#include "inference_backend/pp_timing.h"
 
 #include <gst/gst.h>
 
@@ -175,6 +176,7 @@ OutputBlobs ConverterFacade::extractProcessedOutputBlobs(const OutputBlobs &all_
 }
 
 void ConverterFacade::convert(const OutputBlobs &all_output_blobs, FramesWrapper &frames) const {
+    pp_timing::Scope t_facade(pp_timing::FACADE);
     TensorsTable tensors_batch;
     if (process_all_outputs)
         tensors_batch = blob_to_meta->convert(all_output_blobs, frames);
@@ -195,6 +197,7 @@ void ConverterFacade::convert(const OutputBlobs &all_output_blobs, FramesWrapper
         tensors_batch[i].clear();
     }
 
+    pp_timing::Scope t_attach(pp_timing::ATTACH);
     if (frames.need_coordinate_restore() && coordinates_restorer != nullptr)
         coordinates_restorer->restore(tensors_batch, frames);
 
