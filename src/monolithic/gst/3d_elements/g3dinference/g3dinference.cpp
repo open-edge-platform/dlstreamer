@@ -23,6 +23,8 @@
 #include <atomic>
 #include <cmath>
 #include <condition_variable>
+#include <cstdint>
+#include <cstring>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -57,8 +59,11 @@ constexpr const char *SUPPORTED_DEVICE_GPU = "GPU";
 constexpr const char *DEFAULT_MODEL_TYPE = "pointpillars";
 constexpr float DEFAULT_SCORE_THRESHOLD = 0.7f;
 constexpr size_t POINT_SIZE = 4;
-constexpr size_t DETECTION_WIDTH = 9;
-constexpr guint DEFAULT_NIREQ = 0; /* 0 = derive from the compiled NN model */
+constexpr size_t DETECTION_RECORD_SIZE = 9;
+constexpr const char *POINTS_INPUT = "points";
+constexpr const char *NUM_POINTS_INPUT = "num_points";
+constexpr const char *DETECTIONS_OUTPUT = "detections";
+constexpr guint DEFAULT_NIREQ = 0; /* 0 = derive from the compiled model */
 constexpr guint MAX_NIREQ = 1024;
 
 bool is_supported_device(const gchar *device) {
@@ -91,13 +96,54 @@ bool is_supported_device(const gchar *device) {
     return true;
 }
 
-/* A private voxel/nn/postproc InferRequest triplet. Each worker thread owns one
- * for the whole lifetime of a frame, so no ov::InferRequest is ever touched
- * concurrently from two threads. */
+#ifdef __linux__
+struct OriginalAffinity {
+    cpu_set_t *set = nullptr;
+    size_t size = 0;
+};
+
+OriginalAffinity &original_affinity() {
+    static OriginalAffinity affinity;
+    return affinity;
+}
+
+void capture_original_affinity() {
+    constexpr int MAX_SUPPORTED_CPUS = 4096;
+    OriginalAffinity &affinity = original_affinity();
+
+    cpu_set_t *set = CPU_ALLOC(MAX_SUPPORTED_CPUS);
+    if (!set)
+        return;
+
+    const size_t size = CPU_ALLOC_SIZE(MAX_SUPPORTED_CPUS);
+    if (sched_getaffinity(0, size, set) != 0) {
+        GST_WARNING("Failed to read CPU affinity; g3dinference workers keep the affinity they inherit");
+        CPU_FREE(set);
+        return;
+    }
+
+    affinity.set = set;
+    affinity.size = size;
+}
+#endif
+
 struct InferChain {
-    ov::InferRequest voxel;
-    ov::InferRequest nn;
-    ov::InferRequest postproc;
+    ov::InferRequest request;
+    ov::Tensor points;
+    ov::Tensor num_points;
+    ov::Tensor detections;
+};
+
+struct Detection {
+    float x;
+    float y;
+    float z;
+    float length;
+    float width;
+    float height;
+    float yaw;
+    gint class_id;
+    float score;
 };
 
 /* Bounded work queue feeding the worker pool. pop() blocks while empty and
@@ -227,10 +273,11 @@ class PointPillarsRuntime {
         json config_json;
         stream >> config_json;
 
-        if (config_json.contains("voxel_params")) {
-            GST_WARNING("Config '%s' contains voxel_params, but g3dinference ignores voxel_params at runtime. "
-                        "Voxelization settings must be baked into the exported PointPillars models.",
-                        config_path.c_str());
+        for (const char *legacy_key : {"voxel_model", "nn_model", "postproc_model"}) {
+            if (config_json.contains(legacy_key))
+                throw std::runtime_error("Config '" + config_path + "' uses the removed '" + legacy_key +
+                                         "' entry. g3dinference now loads a single embedded PointPillars model; "
+                                         "set 'model', 'extension_lib' and, for GPU, 'gpu_kernels_config'.");
         }
 
         const std::filesystem::path config_dir = std::filesystem::path(config_path).parent_path();
@@ -241,59 +288,48 @@ class PointPillarsRuntime {
             return (config_dir / path).lexically_normal().string();
         };
 
-        _extension_lib = resolve_path(config_json.at("extension_lib").get<std::string>());
-        _voxel_model_path = resolve_path(config_json.at("voxel_model").get<std::string>());
-        _nn_model_path = resolve_path(config_json.at("nn_model").get<std::string>());
-        _postproc_model_path = resolve_path(config_json.at("postproc_model").get<std::string>());
-        _device = device;
+        const bool on_gpu =
+            g_ascii_strncasecmp(device.c_str(), SUPPORTED_DEVICE_GPU, strlen(SUPPORTED_DEVICE_GPU)) == 0;
+        const std::string model_path = resolve_path(config_json.at("model").get<std::string>());
+        const std::string extension_lib = resolve_path(config_json.at("extension_lib").get<std::string>());
 
-        _core.add_extension(_extension_lib);
-
-        /* The voxelization and post-processing stages always run on CPU. The
-         * CPU plugin otherwise pins each request's threads, so with several
-         * requests in flight every worker ends up bound to the same core,
-         * saturating it while the rest of the machine idles. Disabling thread
-         * binding lets the scheduler spread the workers out.
-         *
-         * Every stage runs under the THROUGHPUT hint so that it opens several
-         * execution streams and the frames this element keeps in flight really
-         * do execute concurrently. The LATENCY hint would instead pin each stage
-         * to a single stream, capping concurrency at one request per stage no
-         * matter how large nireq is. */
-        ov::AnyMap cpu_stage_config = {
-            {ov::hint::enable_cpu_pinning.name(), false},
+        ov::AnyMap compile_config = {
             {ov::hint::performance_mode.name(), ov::hint::PerformanceMode::THROUGHPUT},
+            {ov::hint::execution_mode.name(), ov::hint::ExecutionMode::ACCURACY},
         };
 
-        /* The network stage takes the same hint, but never carries the CPU
-         * pinning override: that key is CPU-plugin specific and is rejected by
-         * the GPU plugin. */
-        ov::AnyMap nn_config = {{ov::hint::performance_mode.name(), ov::hint::PerformanceMode::THROUGHPUT}};
-
-        /* Tell the plugins how many requests will actually be submitted so they
-         * size their stream pools to match this element's worker pool instead of
-         * guessing from the device. A plugin that opens more streams than we can
-         * feed just splits its threads across streams that stay idle; one told
-         * the real request count folds those threads back into the streams that
-         * do run. Only meaningful when nireq is explicit -- nireq=0 derives the
-         * pool size from the plugin's own estimate, so there is nothing to
-         * align. */
-        if (nireq > 0) {
-            cpu_stage_config[ov::hint::num_requests.name()] = static_cast<uint32_t>(nireq);
-            nn_config[ov::hint::num_requests.name()] = static_cast<uint32_t>(nireq);
+        if (on_gpu) {
+            if (!config_json.contains("gpu_kernels_config"))
+                throw std::runtime_error("Config '" + config_path + "' has no 'gpu_kernels_config', required for " +
+                                         device);
+            compile_config["CONFIG_FILE"] = resolve_path(config_json.at("gpu_kernels_config").get<std::string>());
+            /* THROUGHPUT would auto-batch the model, which its fixed-shape custom ops reject. */
+            compile_config[ov::hint::allow_auto_batching.name()] = false;
+        } else {
+            /* Pinning would bind every worker to the same core. */
+            compile_config[ov::hint::enable_cpu_pinning.name()] = false;
         }
 
-        _compiled_voxel = _core.compile_model(_core.read_model(_voxel_model_path), "CPU", cpu_stage_config);
-        _compiled_nn = _core.compile_model(_core.read_model(_nn_model_path), _device, nn_config);
-        _compiled_postproc = _core.compile_model(_core.read_model(_postproc_model_path), "CPU", cpu_stage_config);
+        if (nireq > 0)
+            compile_config[ov::hint::num_requests.name()] = static_cast<uint32_t>(nireq);
+
+        _core.add_extension(extension_lib);
+        std::shared_ptr<ov::Model> model = _core.read_model(model_path);
+        _max_points = port_shape(model->inputs(), POINTS_INPUT, ov::element::f32,
+                                 {ov::Dimension::dynamic(), POINT_SIZE}, model_path)[0];
+        port_shape(model->inputs(), NUM_POINTS_INPUT, ov::element::i32, {1}, model_path);
+        _max_detections = port_shape(model->outputs(), DETECTIONS_OUTPUT, ov::element::f32,
+                                     {ov::Dimension::dynamic(), DETECTION_RECORD_SIZE}, model_path)[0];
+        _compiled = _core.compile_model(model, device, compile_config);
 
         const size_t pool_size = resolve_pool_size(nireq);
         _chains.reserve(pool_size);
         for (size_t i = 0; i < pool_size; ++i) {
             auto chain = std::make_unique<InferChain>();
-            chain->voxel = _compiled_voxel.create_infer_request();
-            chain->nn = _compiled_nn.create_infer_request();
-            chain->postproc = _compiled_postproc.create_infer_request();
+            chain->request = _compiled.create_infer_request();
+            chain->points = chain->request.get_tensor(POINTS_INPUT);
+            chain->num_points = chain->request.get_tensor(NUM_POINTS_INPUT);
+            chain->detections = chain->request.get_tensor(DETECTIONS_OUTPUT);
             _chains.push_back(std::move(chain));
         }
 
@@ -306,26 +342,36 @@ class PointPillarsRuntime {
         }
     }
 
-    std::vector<float> infer(InferChain &chain, const float *points, size_t point_count, float score_threshold) {
+    std::vector<Detection> infer(InferChain &chain, const float *points, size_t point_count, float score_threshold) {
         if (point_count == 0)
             return {};
 
-        ov::Tensor points_tensor(ov::element::f32, ov::Shape{point_count, POINT_SIZE}, const_cast<float *>(points));
-        chain.voxel.set_input_tensor(0, points_tensor);
-        chain.voxel.infer();
+        if (point_count > _max_points) {
+            if (!_truncation_reported.exchange(true))
+                GST_WARNING("Point cloud has %zu points, the model accepts %zu; extra points are dropped", point_count,
+                            _max_points);
+            point_count = _max_points;
+        }
 
-        chain.nn.set_input_tensor(0, chain.voxel.get_output_tensor(0));
-        chain.nn.set_input_tensor(1, chain.voxel.get_output_tensor(1));
-        chain.nn.set_input_tensor(2, chain.voxel.get_output_tensor(2));
-        chain.nn.infer();
+        std::memcpy(chain.points.data<float>(), points, point_count * POINT_SIZE * sizeof(float));
+        chain.num_points.data<int32_t>()[0] = static_cast<int32_t>(point_count);
+        chain.request.infer();
 
-        chain.postproc.set_input_tensor(0, squeeze_leading_dim(chain.nn.get_output_tensor(0)));
-        chain.postproc.set_input_tensor(1, squeeze_leading_dim(chain.nn.get_output_tensor(1)));
-        chain.postproc.set_input_tensor(2, squeeze_leading_dim(chain.nn.get_output_tensor(2)));
-        chain.postproc.infer();
+        const float *records = chain.detections.data<const float>();
+        std::vector<Detection> detections;
+        for (size_t i = 0; i < _max_detections; ++i) {
+            const float *r = records + i * DETECTION_RECORD_SIZE;
+            const float score = r[8];
+            if (score <= 0.f)
+                break;
+            if (score < score_threshold)
+                continue;
 
-        return collect_detections(chain.postproc.get_output_tensor(0), chain.postproc.get_output_tensor(1),
-                                  chain.postproc.get_output_tensor(2), score_threshold);
+            int32_t class_id;
+            std::memcpy(&class_id, &r[7], sizeof(class_id));
+            detections.push_back({r[0], r[1], r[2], r[3], r[4], r[5], r[6], class_id, score});
+        }
+        return detections;
     }
 
   private:
@@ -349,42 +395,21 @@ class PointPillarsRuntime {
      * on one CPU while the rest of the machine sits idle. */
     static void reset_thread_affinity() {
 #ifdef __linux__
-        /* CPU_ALLOC()/CPU_ALLOC_SIZE() take the CPU count as an int, so the long
-         * returned by sysconf() is clamped before it is narrowed: an unbounded
-         * value would otherwise overflow the allocation size and leave the set
-         * smaller than the range CPU_SET_S() writes below. */
-        constexpr long MAX_SUPPORTED_CPUS = 4096;
-        const long online_cores = sysconf(_SC_NPROCESSORS_ONLN);
-        if (online_cores <= 0)
+        const OriginalAffinity &original = original_affinity();
+        if (!original.set)
             return;
 
-        const int cores = static_cast<int>(std::min(online_cores, MAX_SUPPORTED_CPUS));
-
-        cpu_set_t *set = CPU_ALLOC(cores);
-        if (!set)
-            return;
-
-        const size_t size = CPU_ALLOC_SIZE(cores);
-        CPU_ZERO_S(size, set);
-        for (int cpu = 0; cpu < cores; ++cpu)
-            CPU_SET_S(cpu, size, set);
-
-        if (pthread_setaffinity_np(pthread_self(), size, set) != 0)
+        if (pthread_setaffinity_np(pthread_self(), original.size, original.set) != 0)
             GST_WARNING("Failed to reset worker thread CPU affinity; inference may be confined to one core");
-
-        CPU_FREE(set);
 #endif
     }
 
-    /* nireq=0 means "ask the compiled NN model". The NN stage is the one that
-     * runs on the accelerator, so its optimal request count is what determines
-     * how many frames should be kept in flight. */
     size_t resolve_pool_size(guint nireq) const {
         if (nireq > 0)
             return nireq;
 
         try {
-            const auto optimal = _compiled_nn.get_property(ov::optimal_number_of_infer_requests);
+            const auto optimal = _compiled.get_property(ov::optimal_number_of_infer_requests);
             if (optimal > 0)
                 return static_cast<size_t>(optimal);
         } catch (const std::exception &e) {
@@ -393,94 +418,36 @@ class PointPillarsRuntime {
         return 1;
     }
 
-    static ov::Tensor squeeze_leading_dim(const ov::Tensor &tensor) {
-        ov::Shape shape = tensor.get_shape();
-        if (!shape.empty() && shape.front() == 1) {
-            ov::Shape squeezed(shape.begin() + 1, shape.end());
-            return ov::Tensor(tensor.get_element_type(), squeezed, const_cast<void *>(tensor.data()));
-        }
-        return tensor;
-    }
-
-    static std::vector<float> tensor_to_float_vector(const ov::Tensor &tensor) {
-        const size_t total = tensor.get_size();
-        std::vector<float> values(total, 0.0f);
-
-        switch (tensor.get_element_type()) {
-        case ov::element::f32: {
-            const float *data = tensor.data<const float>();
-            std::copy(data, data + total, values.begin());
-            break;
-        }
-        case ov::element::i32: {
-            const int32_t *data = tensor.data<const int32_t>();
-            std::transform(data, data + total, values.begin(), [](int32_t v) { return static_cast<float>(v); });
-            break;
-        }
-        case ov::element::i64: {
-            const int64_t *data = tensor.data<const int64_t>();
-            std::transform(data, data + total, values.begin(), [](int64_t v) { return static_cast<float>(v); });
-            break;
-        }
-        case ov::element::u32: {
-            const uint32_t *data = tensor.data<const uint32_t>();
-            std::transform(data, data + total, values.begin(), [](uint32_t v) { return static_cast<float>(v); });
-            break;
-        }
-        case ov::element::u64: {
-            const uint64_t *data = tensor.data<const uint64_t>();
-            std::transform(data, data + total, values.begin(), [](uint64_t v) { return static_cast<float>(v); });
-            break;
-        }
-        default:
-            throw std::runtime_error("Unsupported output tensor element type");
-        }
-
-        return values;
-    }
-
-    static std::vector<float> collect_detections(const ov::Tensor &bboxes, const ov::Tensor &labels,
-                                                 const ov::Tensor &scores, float score_threshold) {
-        const ov::Shape bbox_shape = bboxes.get_shape();
-        if (bbox_shape.size() != 2 || bbox_shape[1] != 7)
-            throw std::runtime_error("Unexpected bbox tensor shape");
-
-        const size_t bbox_count = bbox_shape[0];
-        const float *bbox_data = bboxes.data<const float>();
-        const std::vector<float> label_data = tensor_to_float_vector(labels);
-        const std::vector<float> score_data = tensor_to_float_vector(scores);
-        const size_t count = std::min({bbox_count, label_data.size(), score_data.size()});
-
-        std::vector<float> flattened;
-        flattened.reserve(count * DETECTION_WIDTH);
-        for (size_t index = 0; index < count; ++index) {
-            if (score_data[index] < score_threshold)
+    static ov::Shape port_shape(const std::vector<ov::Output<ov::Node>> &ports, const char *name,
+                                ov::element::Type type, const ov::PartialShape &expected,
+                                const std::string &model_path) {
+        for (const ov::Output<ov::Node> &port : ports) {
+            if (!port.get_names().count(name))
                 continue;
 
-            const float *bbox = bbox_data + index * 7;
-            flattened.insert(flattened.end(), bbox, bbox + 7);
-            flattened.push_back(score_data[index]);
-            flattened.push_back(label_data[index]);
+            const ov::PartialShape &shape = port.get_partial_shape();
+            if (port.get_element_type() != type || !shape.is_static() || !expected.compatible(shape))
+                throw std::runtime_error("Model '" + model_path + "' port '" + name + "' is " +
+                                         port.get_element_type().get_type_name() + " " + shape.to_string() +
+                                         ", expected " + type.get_type_name() + " " + expected.to_string());
+            return shape.to_shape();
         }
-        return flattened;
+        throw std::runtime_error("Model '" + model_path + "' has no '" + name +
+                                 "' port; expected an embedded PointPillars model with inputs 'points', "
+                                 "'num_points' and output 'detections'");
     }
 
     ov::Core _core;
-    ov::CompiledModel _compiled_voxel;
-    ov::CompiledModel _compiled_nn;
-    ov::CompiledModel _compiled_postproc;
+    ov::CompiledModel _compiled;
+    size_t _max_points = 0;
+    size_t _max_detections = 0;
+    std::atomic<bool> _truncation_reported{false};
 
     /* One chain per worker thread, indexed by worker. */
     std::vector<std::unique_ptr<InferChain>> _chains;
 
     TaskQueue _queue;
     std::vector<std::thread> _workers;
-
-    std::string _device;
-    std::string _extension_lib;
-    std::string _voxel_model_path;
-    std::string _nn_model_path;
-    std::string _postproc_model_path;
 };
 
 LidarMeta *get_lidar_meta(GstBuffer *buffer) {
@@ -519,27 +486,17 @@ float pointpillars_yaw(float theta) {
     return static_cast<float>(yaw - pi);
 }
 
-/* Emit one GstAnalytics3DODMtd per detection onto @rmeta. Each detection is
- * DETECTION_WIDTH floats in PointPillars layout: x, y, z, w, l, h, theta, score,
- * label. The GstAnalytics3DODMtd setter takes (length, width, height), so the
- * model's w maps to width (d[3]) and l maps to length (d[4]); theta is converted
- * to the mtd's yaw convention by pointpillars_yaw(). PointPillars reports z at
- * the box's bottom-center (its lower face), but the mtd stores the box centre,
- * so raise z by half the height. Returns the number of 3D detections written. */
-size_t emit_3d_od_mtds(GstAnalyticsRelationMeta *rmeta, const std::vector<float> &detections) {
-    const size_t count = detections.size() / DETECTION_WIDTH;
+size_t emit_3d_od_mtds(GstAnalyticsRelationMeta *rmeta, const std::vector<Detection> &detections) {
     size_t written = 0;
-    for (size_t i = 0; i < count; ++i) {
-        const float *d = detections.data() + i * DETECTION_WIDTH;
+    for (size_t i = 0; i < detections.size(); ++i) {
+        const Detection &d = detections[i];
         GstAnalytics3DODMtd mtd;
-        if (gst_analytics_relation_meta_add_3d_od_mtd(rmeta, /*x=*/d[0], /*y=*/d[1], /*z=*/d[2] + d[5] * 0.5f,
-                                                      /*length=*/d[4], /*width=*/d[3], /*height=*/d[5],
-                                                      /*yaw=*/pointpillars_yaw(d[6]),
-                                                      /*pitch=*/0.f, /*roll=*/0.f, /*class_id=*/static_cast<gint>(d[8]),
-                                                      /*confidence=*/d[7], GST_ANALYTICS_3D_SENSOR_LIDAR, &mtd)) {
+        if (gst_analytics_relation_meta_add_3d_od_mtd(rmeta, d.x, d.y, d.z, d.length, d.width, d.height,
+                                                      pointpillars_yaw(d.yaw), /*pitch=*/0.f, /*roll=*/0.f, d.class_id,
+                                                      d.score, GST_ANALYTICS_3D_SENSOR_LIDAR, &mtd)) {
             ++written;
         } else {
-            GST_WARNING("Failed to add GstAnalytics3DODMtd for detection %zu/%zu", i, count);
+            GST_WARNING("Failed to add GstAnalytics3DODMtd for detection %zu/%zu", i, detections.size());
         }
     }
     return written;
@@ -719,15 +676,15 @@ void push_ready_frames(GstG3DInference *filter) {
         for (const PendingFramePtr &frame : ready) {
             frame->unmap();
 
-            if (frame->status != GST_FLOW_OK) {
-                GST_ELEMENT_ERROR(filter, STREAM, FAILED, ("Failed to process LiDAR buffer"),
-                                  ("%s", frame->error.c_str()));
-                state->last_flow.store(frame->status);
+            if (state->flushing.load() || frame->status == GST_FLOW_FLUSHING) {
                 discard_frame(frame);
                 continue;
             }
 
-            if (state->flushing.load()) {
+            if (frame->status != GST_FLOW_OK) {
+                GST_ELEMENT_ERROR(filter, STREAM, FAILED, ("Failed to process LiDAR buffer"),
+                                  ("%s", frame->error.c_str()));
+                state->last_flow.store(frame->status);
                 discard_frame(frame);
                 continue;
             }
@@ -804,6 +761,9 @@ static void gst_g3d_inference_class_init(GstG3DInferenceClass *klass) {
     GstBaseTransformClass *base_transform_class = GST_BASE_TRANSFORM_CLASS(klass);
 
     GST_DEBUG_CATEGORY_INIT(gst_g3d_inference_debug, "g3dinference", 0, "3D LiDAR inference element");
+#ifdef __linux__
+    capture_original_affinity();
+#endif
 
     gobject_class->set_property = gst_g3d_inference_set_property;
     gobject_class->get_property = gst_g3d_inference_get_property;
@@ -816,7 +776,7 @@ static void gst_g3d_inference_class_init(GstG3DInferenceClass *klass) {
 
     g_object_class_install_property(
         gobject_class, PROP_DEVICE,
-        g_param_spec_string("device", "Device", "OpenVINO device for NN model. Supported values: CPU, GPU, GPU.<id>",
+        g_param_spec_string("device", "Device", "OpenVINO device for the model. Supported values: CPU, GPU, GPU.<id>",
                             DEFAULT_DEVICE, (GParamFlags)(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS)));
 
     g_object_class_install_property(gobject_class, PROP_MODEL_TYPE,
@@ -826,7 +786,7 @@ static void gst_g3d_inference_class_init(GstG3DInferenceClass *klass) {
 
     g_object_class_install_property(gobject_class, PROP_SCORE_THRESHOLD,
                                     g_param_spec_float("score-threshold", "Score Threshold",
-                                                       "Drop detections below this score (0 keeps all postproc output)",
+                                                       "Drop detections below this score (0 keeps all model output)",
                                                        0.0, 1.0, DEFAULT_SCORE_THRESHOLD,
                                                        (GParamFlags)(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS)));
 
@@ -963,8 +923,6 @@ static gboolean gst_g3d_inference_start(GstBaseTransform *trans) {
          * ownership has not been handed to filter->runtime yet. */
         auto runtime = std::make_unique<PointPillarsRuntime>();
         runtime->load(filter->config, filter->device ? filter->device : DEFAULT_DEVICE, filter->nireq);
-        delete get_runtime(filter);
-        filter->initialized = TRUE;
 
         G3DInferenceAsyncState *state = get_async_state(filter);
         state->flushing.store(false);
@@ -972,10 +930,15 @@ static gboolean gst_g3d_inference_start(GstBaseTransform *trans) {
 
         GST_INFO_OBJECT(filter, "Loaded PointPillars runtime with config=%s device=%s nireq=%zu", filter->config,
                         filter->device ? filter->device : DEFAULT_DEVICE, runtime->concurrency());
+
+        GMutexLockGuard lock(&filter->mutex);
+        delete get_runtime(filter);
         filter->runtime = runtime.release();
+        filter->initialized = TRUE;
         return TRUE;
     } catch (const std::exception &e) {
         GST_ELEMENT_ERROR(filter, LIBRARY, INIT, ("Failed to initialize PointPillars runtime"), ("%s", e.what()));
+        GMutexLockGuard lock(&filter->mutex);
         delete get_runtime(filter);
         filter->runtime = NULL;
         filter->initialized = FALSE;
@@ -1001,6 +964,7 @@ static gboolean gst_g3d_inference_stop(GstBaseTransform *trans) {
             discard_frame(frame);
     }
 
+    GMutexLockGuard lock(&filter->mutex);
     delete get_runtime(filter);
     filter->runtime = NULL;
     filter->initialized = FALSE;
@@ -1016,17 +980,23 @@ static GstFlowReturn gst_g3d_inference_transform_ip(GstBaseTransform *trans, Gst
     return GST_BASE_TRANSFORM_FLOW_DROPPED;
 }
 
-/* Runs on a worker thread. Executes the full voxel -> nn -> postproc chain for
- * one frame, attaches the resulting metadata, then releases every frame whose
- * turn has come. */
 static void gst_g3d_inference_process(GstG3DInference *filter, InferChain &chain, const PendingFramePtr &frame,
                                       LidarMeta *lidar_meta, float score_threshold) {
     G3DInferenceAsyncState *state = get_async_state(filter);
     PointPillarsRuntime *runtime = get_runtime(filter);
 
+    if (state->flushing.load()) {
+        frame->status = GST_FLOW_FLUSHING;
+        frame->ready.store(true, std::memory_order_release);
+        push_ready_frames(filter);
+        state->end_frame();
+        return;
+    }
+
     try {
         const float *points = reinterpret_cast<const float *>(frame->map_info.data);
-        std::vector<float> detections = runtime->infer(chain, points, lidar_meta->lidar_point_count, score_threshold);
+        std::vector<Detection> detections =
+            runtime->infer(chain, points, lidar_meta->lidar_point_count, score_threshold);
 
         GstAnalyticsRelationMeta *rmeta = gst_buffer_get_analytics_relation_meta(frame->buffer);
         if (!rmeta)
@@ -1147,8 +1117,11 @@ static gboolean gst_g3d_inference_sink_event(GstBaseTransform *trans, GstEvent *
          * FLUSH_STOP. This event is delivered on a different thread, so it can
          * run while the streaming thread is blocked. */
         state->flushing.store(true);
-        if (PointPillarsRuntime *runtime = get_runtime(filter))
-            runtime->set_submit_unblocked(true);
+        {
+            GMutexLockGuard lock(&filter->mutex);
+            if (PointPillarsRuntime *runtime = get_runtime(filter))
+                runtime->set_submit_unblocked(true);
+        }
         break;
     case GST_EVENT_FLUSH_STOP:
         /* Wait only for workers to stop touching their frames -- results are
@@ -1159,15 +1132,15 @@ static gboolean gst_g3d_inference_sink_event(GstBaseTransform *trans, GstEvent *
             discard_frame(frame);
         state->flushing.store(false);
         state->last_flow.store(GST_FLOW_OK);
-        if (PointPillarsRuntime *runtime = get_runtime(filter))
-            runtime->set_submit_unblocked(false);
-        break;
-    case GST_EVENT_EOS:
-        /* EOS must not overtake frames still being processed, otherwise the
-         * tail of the stream is lost. */
-        drain_pending(filter);
+        {
+            GMutexLockGuard lock(&filter->mutex);
+            if (PointPillarsRuntime *runtime = get_runtime(filter))
+                runtime->set_submit_unblocked(false);
+        }
         break;
     default:
+        if (gst_event_type_get_flags(GST_EVENT_TYPE(event)) & GST_EVENT_TYPE_SERIALIZED)
+            drain_pending(filter);
         break;
     }
 
