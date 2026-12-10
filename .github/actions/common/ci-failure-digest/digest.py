@@ -206,11 +206,12 @@ def scan_yamllint(lines):
             hits.append((item["level"], f"{current}:{item['pos']} {item['level']} {item['msg']}"))
     if not hits:
         return []
-    errors = sum(1 for level, _ in hits if level == "error")
-    ordered = [text for _, text in sorted(hits, key=lambda h: h[0] != "error")]
+    errors = [text for level, text in hits if level == "error"]
+    warnings = [text for level, text in hits if level != "error"]
+    # Only errors fail the job; warnings are listed only when there is nothing else to show.
     return [Finding(
-        "scan", f"yamllint: {errors} error(s), {len(hits) - errors} warning(s)", ordered[:MAX_EVIDENCE_LINES],
-        "Reproduce locally: `yamllint -c .yamllint <file>`.")]
+        "scan", f"yamllint: {len(errors)} error(s), {len(warnings)} warning(s)",
+        (errors or warnings)[:MAX_EVIDENCE_LINES], "Reproduce locally: `yamllint -c .yamllint <file>`.")]
 
 
 _HADOLINT_RE = re.compile(r"^\S+:\d+ (?:DL|SC)\d{4} (?:error|warning|info|style): .*$")
@@ -409,6 +410,33 @@ OTHER_SIGNATURES = [
 ]
 
 
+_SIZE_CURRENT_RE = re.compile(r"^\s*CURRENT_IMAGE_SIZE_(U\d+):\s*(\d+)\s*$")
+_SIZE_EXPECTED_RE = re.compile(r"^\s*EXPECTED_SIZE_MB_(?:DEV|DEB)_(U\d+):\s*(\d+)\s*$")
+_SIZE_THRESHOLD_RE = re.compile(r"^\s*THRESHOLD_SIZE_MB:\s*\"?(\d+)")
+
+
+def size_check_evidence(lines):
+    """Image sizes are only in the step summary, but the step's env block (printed in the log) has the inputs."""
+    current, expected, threshold = {}, {}, None
+    for line in lines:
+        match = _SIZE_CURRENT_RE.match(line)
+        if match:
+            current[match[1]] = int(match[2])
+        match = _SIZE_EXPECTED_RE.match(line)
+        if match:
+            expected[match[1]] = int(match[2])
+        match = _SIZE_THRESHOLD_RE.match(line)
+        if match:
+            threshold = int(match[1])
+    out = []
+    for key in sorted(current):
+        if key in expected:
+            diff = current[key] - expected[key]
+            limit = f", allowed +/-{threshold} MB" if threshold is not None else ""
+            out.append(f"{key}: current {current[key]} MB, expected {expected[key]} MB, diff {diff:+d} MB{limit}")
+    return out
+
+
 def generic_failure(lines):
     errors = [i for i, line in enumerate(lines) if line.startswith("##[error]")]
     real = [i for i in errors if not _EXIT_RE.search(lines[i])]
@@ -578,6 +606,13 @@ def analyze_job(job, lines, functional):
     infra = match_signatures(lines, INFRA_SIGNATURES, "infra")
     findings += infra
     findings += match_signatures(lines, OTHER_SIGNATURES, "other")
+
+    sizes = size_check_evidence(lines)
+    for finding in findings:
+        if sizes and finding.title.startswith("Docker image size"):
+            finding.evidence = sizes
+        if infra and finding.title.split(" (x")[0] in CONSEQUENCE_TITLES:
+            finding.hint = "Probably a consequence of the repository outage above, not a wrong package name."
 
     code_findings = [f for f in findings if f.kind in ("build", "test", "scan") and not _is_demoted(f, bool(infra))]
     if not findings:

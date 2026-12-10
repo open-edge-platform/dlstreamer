@@ -180,6 +180,22 @@ class RealLogRegressionTest(unittest.TestCase):
         self.assertEqual(finding.title, "yamllint: 1 error(s), 1 warning(s)")
         self.assertTrue(finding.evidence[0].startswith("tests/demo.yaml:3:2 error syntax error"))
 
+    def test_yamllint_lists_only_errors_when_present(self):
+        lines = ["##[group]./a.yaml", "##[warning]1:1 [document-start] x", "##[error]3:2 syntax error: y (syntax)"]
+        finding = digest.scan_yamllint(lines)[0]
+        self.assertEqual(len(finding.evidence), 1)
+        self.assertEqual(digest.scan_yamllint(lines[:2])[0].evidence, ["a.yaml:1:1 warning [document-start] x"])
+
+    def test_image_size_evidence_from_step_env(self):
+        lines = ["env:", "  CURRENT_IMAGE_SIZE_U24: 5400", "  CURRENT_IMAGE_SIZE_U26: 5000",
+                 "  EXPECTED_SIZE_MB_DEV_U24: 5100", "  EXPECTED_SIZE_MB_DEV_U26: 5000", '  THRESHOLD_SIZE_MB: "100"']
+        self.assertEqual(digest.size_check_evidence(lines), [
+            "U24: current 5400 MB, expected 5100 MB, diff +300 MB, allowed +/-100 MB",
+            "U26: current 5000 MB, expected 5000 MB, diff +0 MB, allowed +/-100 MB"])
+        job = {"name": "Check DEV Image Size", "steps": [{"name": "Validate", "number": 2, "conclusion": "failure"}]}
+        report = digest.analyze_job(job, lines + ["\u274c Docker image size check failed"], digest.Functional())
+        self.assertIn("U24: current 5400 MB", report.findings[0].evidence[0])
+
     def test_image_size_signature_ignores_echoed_script(self):
         job = {"name": "Check DEV Image Size", "steps": [{"name": "Validate", "number": 2, "conclusion": "failure"}]}
         script_only = ['  echo "\u274c Docker image size check failed"', "  exit 1"]
