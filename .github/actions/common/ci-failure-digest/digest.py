@@ -46,6 +46,9 @@ BORDERLINE_MAX_UNMATCHED = 5
 KIND_ORDER = {"build": 0, "test": 1, "scan": 2, "infra": 3, "other": 4}
 # Findings that only say "a build step failed"; the real cause is in other findings.
 WRAPPER_TITLES = ("Docker build step failed", "Build tool reported failure")
+# Usually follow from a repository outage rather than being a wrong package name.
+CONSEQUENCE_TITLES = ("Package not found in the distro repository",)
+GENERIC_TITLE = "No known failure pattern recognised"
 
 
 @dataclass
@@ -186,16 +189,19 @@ def scan_shellcheck(lines):
 
 _YL_FILE_RE = re.compile(r"^(?P<file>(?:\./)?\S+\.ya?ml)$")
 _YL_ITEM_RE = re.compile(r"^\s+(?P<pos>\d+:\d+)\s+(?P<level>error|warning)\s+(?P<msg>.*?)\s*$")
+# yamllint switches to this format automatically when it detects GitHub Actions.
+_YL_GH_GROUP_RE = re.compile(r"^##\[group\](?P<file>\./\S+|\S+\.ya?ml)$")
+_YL_GH_ITEM_RE = re.compile(r"^##\[(?P<level>error|warning)\](?P<pos>\d+:\d+) (?P<msg>.*?)\s*$")
 
 
 def scan_yamllint(lines):
     hits, current = [], None
     for line in lines:
-        file_match = _YL_FILE_RE.match(line)
+        file_match = _YL_GH_GROUP_RE.match(line) or _YL_FILE_RE.match(line)
         if file_match:
             current = _strip_checkout_prefix(file_match["file"])
             continue
-        item = _YL_ITEM_RE.match(line)
+        item = _YL_ITEM_RE.match(line) or _YL_GH_ITEM_RE.match(line)
         if item and current:
             hits.append((item["level"], f"{current}:{item['pos']} {item['level']} {item['msg']}"))
     if not hits:
@@ -397,7 +403,7 @@ INFRA_SIGNATURES = [
 ]
 
 OTHER_SIGNATURES = [
-    (r"Docker image size check failed", "Docker image size outside the allowed range",
+    (r"^❌ Docker image size check failed", "Docker image size outside the allowed range",
      "The size table is in this job's step summary. If the growth is intentional, a maintainer must update "
      "the EXPECTED_SIZE_MB_* repository variable.", 0),
 ]
@@ -409,7 +415,7 @@ def generic_failure(lines):
     anchor = (real or errors or [len(lines) - 1])[0] if lines else 0
     evidence = excerpt(lines, anchor, 12, 0)
     evidence += [_trim(lines[i]) for i in real[:3] if _trim(lines[i]) not in evidence]
-    return Finding("other", "No known failure pattern recognised", evidence,
+    return Finding("other", GENERIC_TITLE, evidence,
                    "Open the failed step in the job log; the lines above are the output just before the failure.")
 
 
@@ -544,6 +550,10 @@ def _is_wrapper(finding):
     return finding.title.split(" (x")[0] in WRAPPER_TITLES
 
 
+def _is_demoted(finding, infra_found):
+    return _is_wrapper(finding) or (infra_found and finding.title.split(" (x")[0] in CONSEQUENCE_TITLES)
+
+
 def analyze_job(job, lines, functional):
     step = failed_step(job)
     name = job.get("name", "?")
@@ -569,7 +579,7 @@ def analyze_job(job, lines, functional):
     findings += infra
     findings += match_signatures(lines, OTHER_SIGNATURES, "other")
 
-    code_findings = [f for f in findings if f.kind in ("build", "test", "scan") and not _is_wrapper(f)]
+    code_findings = [f for f in findings if f.kind in ("build", "test", "scan") and not _is_demoted(f, bool(infra))]
     if not findings:
         findings.append(generic_failure(lines))
 
@@ -577,12 +587,14 @@ def analyze_job(job, lines, functional):
         cause = "Problem in the change or its tests"
     elif infra:
         cause = "Likely infrastructure / flaky - rerun the job"
+    elif any(f.kind == "other" and f.title != GENERIC_TITLE for f in findings):
+        cause = "Check against expected values - see next step"
     else:
         cause = "Unknown - see log"
 
     def order(finding):
         kind_rank = -1 if (cause.startswith("Likely infra") and finding.kind == "infra") else KIND_ORDER[finding.kind]
-        return (_is_wrapper(finding), kind_rank)
+        return (_is_demoted(finding, bool(infra)), kind_rank)
 
     findings.sort(key=order)
 

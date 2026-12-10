@@ -148,6 +148,47 @@ class RenderingSafetyTest(unittest.TestCase):
         self.assertEqual(lines, ["red"])
 
 
+class RealLogRegressionTest(unittest.TestCase):
+    def test_package_not_found_after_repository_outage_is_infra(self):
+        lines = [
+            "Err:54 https://snapshot.ppa.launchpadcontent.net/kobuk-team/intel-graphics/ubuntu/20260916T030400Z noble/main"
+            " amd64 va-driver-all amd64 2.24.1-1~24.04~ppa2",
+            "  500  Internal Server Error [IP: 185.125.189.37 443]",
+            "E: Failed to fetch https://snapshot.ppa.launchpadcontent.net/kobuk-team/intel-graphics/ubuntu/20260916T030400Z/"
+            "pool/main/libv/libva/va-driver-all_2.24.1-1%7e24.04%7eppa2_amd64.deb  500  Internal Server Error",
+            "E: Unable to locate package intel-dlstreamer",
+            "##[error]Process completed with exit code 100.",
+        ]
+        job = {"name": "DLS TEST: Optimizer / [ARL] Build", "steps": [
+            {"name": "Install DL Streamer on-host", "number": 17, "conclusion": "failure"}]}
+        report = digest.analyze_job(job, lines, digest.Functional())
+        self.assertEqual(report.cause, "Likely infrastructure / flaky - rerun the job")
+        self.assertEqual(report.findings[0].kind, "infra")
+        self.assertEqual(report.findings[-1].title, "Package not found in the distro repository")
+
+    def test_missing_package_without_outage_is_a_code_problem(self):
+        job = {"name": "DLS BUILD: x", "steps": [{"name": "Install", "number": 1, "conclusion": "failure"}]}
+        report = digest.analyze_job(job, ["E: Unable to locate package foo"], digest.Functional())
+        self.assertEqual(report.cause, "Problem in the change or its tests")
+
+    def test_yamllint_github_format(self):
+        lines = ["##[group]./.yamllint", '##[warning]1:1 [document-start] missing document start "---"',
+                 "##[endgroup]", "##[group]./tests/demo.yaml",
+                 "##[error]3:2 syntax error: expected <block end>, but found '<block mapping start>' (syntax)",
+                 "##[endgroup]"]
+        finding = digest.scan_yamllint(lines)[0]
+        self.assertEqual(finding.title, "yamllint: 1 error(s), 1 warning(s)")
+        self.assertTrue(finding.evidence[0].startswith("tests/demo.yaml:3:2 error syntax error"))
+
+    def test_image_size_signature_ignores_echoed_script(self):
+        job = {"name": "Check DEV Image Size", "steps": [{"name": "Validate", "number": 2, "conclusion": "failure"}]}
+        script_only = ['  echo "\u274c Docker image size check failed"', "  exit 1"]
+        self.assertEqual(digest.analyze_job(job, script_only, digest.Functional()).cause, "Unknown - see log")
+        output = script_only + ["\u274c Docker image size check failed"]
+        report = digest.analyze_job(job, output, digest.Functional())
+        self.assertEqual(report.cause, "Check against expected values - see next step")
+
+
 class AptRepositoryFailureTest(unittest.TestCase):
     LOG = "\n".join([
         "#64 27.07   503  Service Unavailable [IP: 185.125.189.36 443]",
