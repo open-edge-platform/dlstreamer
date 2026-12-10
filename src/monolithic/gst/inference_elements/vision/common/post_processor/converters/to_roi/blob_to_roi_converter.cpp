@@ -142,7 +142,13 @@ TensorsTable BlobToROIConverter::storeObjects(DetectedObjectsTable &objects_tabl
             runNms(objects);
 
     for (auto &objects : objects_table) {
-        std::erase_if(objects, [](auto &detection) { return !detection.isDetectionValid(); });
+        std::erase_if(objects, [](auto &detection) {
+            if (detection.isDetectionValid())
+                return false;
+            for (auto tensor : detection.tensors)
+                gst_structure_free(tensor);
+            return true;
+        });
         std::for_each(objects.begin(), objects.end(), [](auto &detection) { detection.validateKeypoints(); });
     }
 
