@@ -148,6 +148,40 @@ class RenderingSafetyTest(unittest.TestCase):
         self.assertEqual(lines, ["red"])
 
 
+class GhSourceLogTest(unittest.TestCase):
+    def run_log(self, fake_gh):
+        original = digest._gh  # pylint: disable=protected-access
+        digest._gh = fake_gh  # pylint: disable=protected-access
+        try:
+            return digest.GhSource("o/r", "1").log(7)
+        finally:
+            digest._gh = original  # pylint: disable=protected-access
+
+    def test_uses_allow_escape_sequences(self):
+        calls = []
+
+        def fake(args):
+            calls.append(args)
+            return "log text"
+
+        self.assertEqual(self.run_log(fake), "log text")
+        self.assertIn("--allow-escape-sequences", calls[0])
+
+    def test_falls_back_for_old_gh(self):
+        def fake(args):
+            if "--allow-escape-sequences" in args:
+                raise RuntimeError("unknown flag: --allow-escape-sequences")
+            return "log text"
+
+        self.assertEqual(self.run_log(fake), "log text")
+
+    def test_other_errors_return_empty_log(self):
+        def fake(_args):
+            raise RuntimeError("HTTP 403")
+
+        self.assertEqual(self.run_log(fake), "")
+
+
 class MainTest(unittest.TestCase):
     def test_writes_outputs_without_posting(self):
         with tempfile.TemporaryDirectory() as out:

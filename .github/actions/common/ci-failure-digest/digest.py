@@ -711,11 +711,18 @@ class GhSource:
         return _json_stream(out)
 
     def log(self, job_id):
-        try:
-            return _gh(["api", f"repos/{self.repo}/actions/jobs/{job_id}/logs"])
-        except RuntimeError as exc:
-            print(f"warning: cannot read log of job {job_id}: {exc}", file=sys.stderr)
-            return ""
+        endpoint = f"repos/{self.repo}/actions/jobs/{job_id}/logs"
+        error = None
+        # Job logs contain ANSI escapes, which newer gh refuses to print without this flag.
+        for args in (["api", "--allow-escape-sequences", endpoint], ["api", endpoint]):
+            try:
+                return _gh(args)
+            except RuntimeError as exc:
+                error = exc
+                if "unknown flag" not in str(exc):
+                    break
+        print(f"warning: cannot read log of job {job_id}: {error}", file=sys.stderr)
+        return ""
 
 
 class DirSource:
