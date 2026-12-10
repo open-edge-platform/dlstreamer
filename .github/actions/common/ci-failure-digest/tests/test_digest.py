@@ -148,6 +148,35 @@ class RenderingSafetyTest(unittest.TestCase):
         self.assertEqual(lines, ["red"])
 
 
+class AptRepositoryFailureTest(unittest.TestCase):
+    LOG = "\n".join([
+        "#64 27.07   503  Service Unavailable [IP: 185.125.189.36 443]",
+        "#64 27.07   404  NOT FOUND [IP: 185.125.189.36 443]",
+        "#64 27.47 E: Failed to fetch https://snapshot.ppa.launchpadcontent.net/kobuk-team/intel-graphics/ubuntu/"
+        "20260916T030400Z/dists/resolute/main/binary-amd64/Packages  404  NOT FOUND [IP: 185.125.189.36 443]",
+        '#64 ERROR: process "/bin/bash -c apt-get update" did not complete successfully: exit code: 100',
+        "##[error]Process completed with exit code 1.",
+    ])
+
+    def test_repository_outage_is_infra_not_a_code_problem(self):
+        job = {"name": "DLS BUILD & TEST: .deb pkgs / [PTL] Build", "html_url": "u",
+               "steps": [{"name": "Build", "number": 3, "conclusion": "failure"},
+                         {"name": "Install", "number": 4, "conclusion": "failure"},
+                         {"name": "Run tests", "number": 5, "conclusion": "failure"}]}
+        report = digest.analyze_job(job, digest.clean_log(self.LOG), digest.Functional())
+        self.assertEqual(report.cause, "Likely infrastructure / flaky - rerun the job")
+        self.assertEqual(report.findings[0].title, "Package repository unavailable: snapshot.ppa.launchpadcontent.net")
+        self.assertEqual(report.findings[-1].title, "Docker build step failed")
+        self.assertEqual(report.later_failed, 2)
+
+    def test_compile_error_still_wins_over_wrapper_and_infra(self):
+        lines = ["/a/b.cpp:1:2: error: boom", "make: *** [all] Error 2", "Could not resolve host: x"]
+        job = {"name": "DLS BUILD: make build", "steps": [{"name": "Build", "number": 1, "conclusion": "failure"}]}
+        report = digest.analyze_job(job, lines, digest.Functional())
+        self.assertEqual(report.cause, "Problem in the change or its tests")
+        self.assertTrue(report.findings[0].title.startswith("Compilation failed"))
+
+
 class GhSourceLogTest(unittest.TestCase):
     def run_log(self, fake_gh):
         original = digest._gh  # pylint: disable=protected-access

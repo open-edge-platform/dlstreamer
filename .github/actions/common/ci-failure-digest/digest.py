@@ -44,6 +44,8 @@ BORDERLINE_MAX_BAD_FRAME_RATIO = 0.02
 BORDERLINE_MAX_UNMATCHED = 5
 
 KIND_ORDER = {"build": 0, "test": 1, "scan": 2, "infra": 3, "other": 4}
+# Findings that only say "a build step failed"; the real cause is in other findings.
+WRAPPER_TITLES = ("Docker build step failed", "Build tool reported failure")
 
 
 @dataclass
@@ -63,6 +65,7 @@ class JobReport:
     exit_code: str
     cause: str
     findings: list = field(default_factory=list)
+    later_failed: int = 0
 
 
 @dataclass
@@ -375,8 +378,11 @@ INFRA_SIGNATURES = [
      "Infrastructure problem: rerun the failed job; if it repeats, the runner needs cleanup.", 1),
     (r"Could not resolve host|Temporary failure in name resolution|Connection reset by peer|"
      r"Connection timed out|TLS handshake timeout|Read timed out|503 Service Unavailable|"
-     r"Failed to fetch|Hash Sum mismatch", "Network or mirror problem",
+     r"Hash Sum mismatch", "Network or mirror problem",
      "Likely transient: rerun the failed job. If it repeats, check the service/mirror named near this line.", 2),
+    (r"E: Failed to fetch https?://([^/\s]+)", "Package repository unavailable: {match}",
+     "apt could not download from this host (5xx/404 mean the repository or a pinned snapshot is the problem, "
+     "not the code). Rerun once; if it repeats, check the repository URL/snapshot date in the Dockerfile.", 4),
     (r"toomanyrequests|rate limit exceeded|429 Too Many Requests", "Rate limit hit",
      "Transient or quota issue on a registry/API: rerun later; consider using the cached image/mirror.", 1),
     (r"requested access to the resource is denied|unauthorized: authentication required", "Registry access denied",
@@ -534,6 +540,10 @@ def failed_step(job):
     return {}
 
 
+def _is_wrapper(finding):
+    return finding.title.split(" (x")[0] in WRAPPER_TITLES
+
+
 def analyze_job(job, lines, functional):
     step = failed_step(job)
     name = job.get("name", "?")
@@ -559,10 +569,9 @@ def analyze_job(job, lines, functional):
     findings += infra
     findings += match_signatures(lines, OTHER_SIGNATURES, "other")
 
-    code_findings = [f for f in findings if f.kind in ("build", "test", "scan")]
+    code_findings = [f for f in findings if f.kind in ("build", "test", "scan") and not _is_wrapper(f)]
     if not findings:
         findings.append(generic_failure(lines))
-    findings.sort(key=lambda f: KIND_ORDER[f.kind])
 
     if code_findings:
         cause = "Problem in the change or its tests"
@@ -571,10 +580,18 @@ def analyze_job(job, lines, functional):
     else:
         cause = "Unknown - see log"
 
+    def order(finding):
+        kind_rank = -1 if (cause.startswith("Likely infra") and finding.kind == "infra") else KIND_ORDER[finding.kind]
+        return (_is_wrapper(finding), kind_rank)
+
+    findings.sort(key=order)
+
+    failed_steps = [s for s in job.get("steps") or [] if s.get("conclusion") == "failure"]
     exit_code = next((m[1] for m in (_EXIT_RE.search(line) for line in reversed(lines)) if m), "")
     url = job.get("html_url", "")
     step_url = f"{url}#step:{step['number']}:1" if url and step.get("number") else url
-    return JobReport(name, url, step.get("name", ""), step_url, exit_code, cause, findings[:MAX_FINDINGS_PER_JOB])
+    return JobReport(name, url, step.get("name", ""), step_url, exit_code, cause, findings[:MAX_FINDINGS_PER_JOB],
+                     max(len(failed_steps) - 1, 0))
 
 
 # --------------------------------------------------------------------------- rendering
@@ -659,7 +676,9 @@ def render(reports, functional, info, omitted):
     for rep in reports:
         out += [SECTION, f"### {_cell(rep.name)}", "",
                 f"Failed step: [{_cell(rep.step or 'unknown')}]({rep.step_url})"
-                + (f" · exit code {rep.exit_code}" if rep.exit_code else "") + f" · {_cell(rep.cause)}", ""]
+                + (f" · exit code {rep.exit_code}" if rep.exit_code else "")
+                + (f" · {rep.later_failed} later step(s) also failed (likely consequences)" if rep.later_failed else "")
+                + f" · {_cell(rep.cause)}", ""]
         for finding in rep.findings:
             out.append(f"**{finding.kind}: {_cell(finding.title)}**")
             if finding.evidence:
