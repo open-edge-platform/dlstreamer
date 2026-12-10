@@ -64,8 +64,8 @@ struct Rect {
 };
 
 struct Regions {
-    Rect src;           // source region in frame pixels
-    Rect dst;           // where the resized source goes in the output, the rest is filled
+    Rect src;          // source region in frame pixels
+    Rect dst;          // where the resized source goes in the output, the rest is filled
     uint32_t fill = 0; // 0x00RRGGBB
 };
 
@@ -123,8 +123,7 @@ Regions ComputeRegions(const Image &src, int dst_width, int dst_height, const In
 
     if (pre_proc_info->doNeedCrop() && (r.dst.w != input_w || r.dst.h != input_h)) {
         if (central_resize) {
-            const auto crop =
-                InputImageLayerDesc::CalculateCentralResizeCrop(r.src.w, r.src.h, input_w, input_h);
+            const auto crop = InputImageLayerDesc::CalculateCentralResizeCrop(r.src.w, r.src.h, input_w, input_h);
             r.src = {r.src.x + static_cast<int>(crop.x), r.src.y + static_cast<int>(crop.y),
                      static_cast<int>(crop.width), static_cast<int>(crop.height)};
             r.dst.w = input_w;
@@ -216,7 +215,8 @@ VulkanPreproc::~VulkanPreproc() {
 
 bool VulkanPreproc::CanExportDmaBuf(GstVulkanDevice *device, std::string &reason) {
     // GStreamer does not enable these on the devices it creates itself.
-    for (const char *extension : {VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME}) {
+    for (const char *extension :
+         {VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME}) {
         if (!gst_vulkan_device_is_extension_enabled(device, extension)) {
             reason = std::string("extension ") + extension + " is not enabled on the Vulkan device of the frames";
             return false;
@@ -409,11 +409,11 @@ void VulkanPreproc::CreateImages(size_t pool_size) {
                 FindMemoryType(gpu, requirements.memoryTypeBits, {VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0});
         } else {
             // Host-cached first: OpenVINO reads the output on the CPU.
-            alloc_info.memoryTypeIndex = FindMemoryType(
-                gpu, requirements.memoryTypeBits,
-                {VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
-                     VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
-                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT});
+            alloc_info.memoryTypeIndex =
+                FindMemoryType(gpu, requirements.memoryTypeBits,
+                               {VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+                                    VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
+                                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT});
         }
         check(vkAllocateMemory(_vk_device, &alloc_info, nullptr, &img->memory), "vkAllocateMemory");
         check(vkBindBufferMemory(_vk_device, img->buffer, img->memory, 0), "vkBindBufferMemory");
@@ -531,8 +531,8 @@ VkImageView VulkanPreproc::CreateSourceView(GstVulkanImageMemory *mem) {
     view_info.image = mem->image;
     view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
     view_info.format = mem->create_info.format;
-    view_info.components = {VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY,
-                            VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY};
+    view_info.components = {VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY,
+                            VK_COMPONENT_SWIZZLE_IDENTITY};
     view_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     view_info.subresourceRange.baseMipLevel = 0;
     view_info.subresourceRange.levelCount = 1;
@@ -636,8 +636,8 @@ void VulkanPreproc::Convert(const Image &src, VulkanImage &dst, const InputImage
             gst_vulkan_command_buffer_lock(op->cmd_buf);
             VkCommandBuffer cmd = op->cmd_buf->cmd;
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, _pipeline);
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, _pipeline_layout, 0, 1, &dst.descriptor_set,
-                                    0, nullptr);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, _pipeline_layout, 0, 1, &dst.descriptor_set, 0,
+                                    nullptr);
             vkCmdPushConstants(cmd, _pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
             vkCmdDispatch(cmd, (_width + kWorkgroupSize - 1) / kWorkgroupSize,
                           (_height + kWorkgroupSize - 1) / kWorkgroupSize, 1);

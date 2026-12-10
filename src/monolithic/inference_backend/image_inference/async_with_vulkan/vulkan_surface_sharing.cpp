@@ -24,16 +24,17 @@ namespace {
 
 void check_cl(cl_int err, const char *call) {
     if (err != CL_SUCCESS)
-        throw std::runtime_error(std::string("Vulkan surface sharing: ") + call + " failed (cl_err=" +
-                                 std::to_string(err) + ")");
+        throw std::runtime_error(std::string("Vulkan surface sharing: ") + call +
+                                 " failed (cl_err=" + std::to_string(err) + ")");
 }
 
 bool CanImportDmaBuf(cl_device_id device, cl_platform_id platform) {
     for (int i = 0; i < 2; i++) {
         size_t size = 0;
         const cl_int err =
-            i == 0 ? clGetDeviceInfo(device, CL_DEVICE_EXTERNAL_MEMORY_IMPORT_HANDLE_TYPES_KHR, 0, nullptr, &size)
-                   : clGetPlatformInfo(platform, CL_PLATFORM_EXTERNAL_MEMORY_IMPORT_HANDLE_TYPES_KHR, 0, nullptr, &size);
+            i == 0
+                ? clGetDeviceInfo(device, CL_DEVICE_EXTERNAL_MEMORY_IMPORT_HANDLE_TYPES_KHR, 0, nullptr, &size)
+                : clGetPlatformInfo(platform, CL_PLATFORM_EXTERNAL_MEMORY_IMPORT_HANDLE_TYPES_KHR, 0, nullptr, &size);
         if (err != CL_SUCCESS || size == 0)
             continue;
         std::vector<cl_external_memory_handle_type_khr> types(size / sizeof(cl_external_memory_handle_type_khr));

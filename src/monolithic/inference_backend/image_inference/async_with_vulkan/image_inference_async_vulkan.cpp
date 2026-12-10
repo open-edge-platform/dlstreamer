@@ -203,9 +203,8 @@ void ImageInferenceAsyncVulkan::SubmitImage(IFrameBase::Ptr frame,
         std::throw_with_nested(std::runtime_error("Unable to convert image using Vulkan"));
     }
 
-    dst->sync = _thread_pool->schedule([this, dst, f = std::move(frame), input_preprocessors]() {
-        SubmitInference(dst, f, input_preprocessors);
-    });
+    dst->sync = _thread_pool->schedule(
+        [this, dst, f = std::move(frame), input_preprocessors]() { SubmitInference(dst, f, input_preprocessors); });
 }
 
 const std::string &ImageInferenceAsyncVulkan::GetModelName() const {
@@ -220,8 +219,8 @@ size_t ImageInferenceAsyncVulkan::GetNireq() const {
     return _inference->GetNireq();
 }
 
-void ImageInferenceAsyncVulkan::GetModelImageInputInfo(size_t &width, size_t &height, size_t &batch_size,
-                                                       int &format, int &memory_type) const {
+void ImageInferenceAsyncVulkan::GetModelImageInputInfo(size_t &width, size_t &height, size_t &batch_size, int &format,
+                                                       int &memory_type) const {
     _inference->GetModelImageInputInfo(width, height, batch_size, format, memory_type);
 }
 

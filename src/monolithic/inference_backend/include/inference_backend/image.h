@@ -103,8 +103,8 @@ struct Image {
             void *gst_d3d12_device;           // GstD3D12Device* from source pipeline
             void *gst_d3d12_memory;           // GstMemory* (carries the producer's fence)
         };
-        struct {                       // if type==VULKAN
-            void *gst_vulkan_buffer;   // GstBuffer* of GstVulkanImageMemory, referenced by the Image owner
+        struct {                     // if type==VULKAN
+            void *gst_vulkan_buffer; // GstBuffer* of GstVulkanImageMemory, referenced by the Image owner
         };
     };
     int dma_fd = -1; // if type==DMA_BUFFER

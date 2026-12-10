@@ -149,7 +149,8 @@ ImageInference::Ptr ImageInference::createImageInferenceInstance(MemoryType inpu
     // The Vulkan device comes from the frames, not from the element context.
     if (input_image_memory_type == MemoryType::VULKAN) {
         const auto preproc_type = getPreProcType(config.at(KEY_BASE));
-        if (preproc_type != ImagePreprocessorType::VULKAN && preproc_type != ImagePreprocessorType::VULKAN_SURFACE_SHARING)
+        if (preproc_type != ImagePreprocessorType::VULKAN &&
+            preproc_type != ImagePreprocessorType::VULKAN_SURFACE_SHARING)
             throw std::runtime_error("Incorrect pre-process-backend, should be vulkan or vulkan-surface-sharing");
 
         // vulkan: OpenVINO gets host tensors. vulkan-surface-sharing: the model is compiled on OpenVINO's OpenCL
@@ -182,8 +183,8 @@ ImageInference::Ptr ImageInference::createImageInferenceInstance(MemoryType inpu
 #endif
         auto ov_inference = std::make_shared<OpenVinoImageInference>(config, allocator, ov_context, callback,
                                                                      error_handler, ov_memory_type);
-        return std::make_shared<ImageInferenceAsyncVulkan>(config, std::move(ov_inference), error_handler,
-                                                           cl_context, npu_dmabuf);
+        return std::make_shared<ImageInferenceAsyncVulkan>(config, std::move(ov_inference), error_handler, cl_context,
+                                                           npu_dmabuf);
     }
 #endif
 

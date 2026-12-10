@@ -295,9 +295,9 @@ static bool answer_vulkan_device_query(GvaBaseInference *self, GstPadDirection d
         if (!instance)
             return false;
         GstVulkanDevice *device = gst_vulkan_device_new_with_index(instance, 0);
-        for (const char *extension : {VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
-                                      VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
-                                      VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME}) {
+        for (const char *extension :
+             {VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
+              VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME}) {
             if (!gst_vulkan_device_enable_extension(device, extension))
                 GST_INFO_OBJECT(self, "Vulkan device extension %s is not available", extension);
         }
