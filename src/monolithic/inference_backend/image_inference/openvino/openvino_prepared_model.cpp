@@ -15,6 +15,16 @@
 
 #include "inference_backend/logger.h"
 
+#include <openvino/op/concat.hpp>
+#include <openvino/op/constant.hpp>
+#include <openvino/op/convert.hpp>
+#include <openvino/op/equal.hpp>
+#include <openvino/op/reduce_max.hpp>
+#include <openvino/op/reduce_min.hpp>
+#include <openvino/op/select.hpp>
+#include <openvino/op/result.hpp>
+#include <openvino/op/slice.hpp>
+#include <openvino/op/topk.hpp>
 #include <openvino/runtime/intel_gpu/properties.hpp>
 
 #include <spdlog/fmt/bundled/ranges.h>
@@ -460,6 +470,47 @@ void ConfigureModelInputs(Preparation &p, const ConfigHelper &config, ov::prepro
     GVA_DEBUG("%s", ppp_ss.str().c_str());
 }
 
+// LOCAL MEASUREMENT ONLY (PR #1298 evaluation, A0), DLS_PP_A0=1: output [B, 4 + C, N] -> [B, 6, N]
+// (box, best class score, best class id) computed in the graph
+void AppendArgmaxA0(const std::shared_ptr<ov::Model> &model) {
+    static const std::string mode = getenv("DLS_PP_A0") ? getenv("DLS_PP_A0") : "";
+    if ((mode != "1" && mode != "2") || model->get_results().size() != 1)
+        return;
+    auto result = model->get_results()[0];
+    auto out = result->input_value(0);
+    const auto &ps = out.get_partial_shape();
+    if (ps.rank().is_dynamic() || ps.rank().get_length() != 3 || ps[1].is_dynamic() || ps[1].get_length() <= 5)
+        return;
+    auto i64 = [](std::vector<int64_t> v) { return ov::op::v0::Constant::create(ov::element::i64, {v.size()}, v); };
+    auto boxes = std::make_shared<ov::op::v8::Slice>(out, i64({0}), i64({4}), i64({1}), i64({1}));
+    auto scores = std::make_shared<ov::op::v8::Slice>(out, i64({4}), i64({INT64_MAX}), i64({1}), i64({1}));
+    ov::Output<ov::Node> best, label;
+    if (mode == "1") {
+        auto top = std::make_shared<ov::op::v11::TopK>(
+            scores, ov::op::v0::Constant::create(ov::element::i64, {}, {1}), 1, "max", "value", ov::element::i32, true);
+        best = top->output(0);
+        label = std::make_shared<ov::op::v0::Convert>(top->output(1), out.get_element_type());
+    } else {
+        const int64_t num_cls = ps[1].get_length() - 4;
+        std::vector<float> ids(num_cls);
+        for (int64_t c = 0; c < num_cls; ++c)
+            ids[c] = static_cast<float>(c);
+        auto iota = ov::op::v0::Constant::create(out.get_element_type(), {1, size_t(num_cls), 1}, ids);
+        auto none = ov::op::v0::Constant::create(out.get_element_type(), {}, {float(num_cls)});
+        best = std::make_shared<ov::op::v1::ReduceMax>(scores, i64({1}), true);
+        auto is_best = std::make_shared<ov::op::v1::Equal>(scores, best);
+        auto cand = std::make_shared<ov::op::v1::Select>(is_best, iota, none);
+        label = std::make_shared<ov::op::v1::ReduceMin>(cand, i64({1}), true);
+    }
+    auto det = std::make_shared<ov::op::v0::Concat>(ov::OutputVector{boxes, best, label}, 1);
+    const auto names = out.get_names();
+    out.get_tensor().set_names({});
+    det->output(0).get_tensor().set_names(names);
+    result->input(0).replace_source_output(det->output(0));
+    model->validate_nodes_and_infer_types();
+    GVA_WARNING("A0 (mode %s): output %s -> %s", mode.c_str(), ps.to_string().c_str(), det->get_output_partial_shape(0).to_string().c_str());
+}
+
 } // namespace
 
 BatchSettings ResolveBatchSettings(const ConfigHelper &config) {
@@ -520,6 +571,8 @@ PreparedModel PrepareModel(std::shared_ptr<ov::Model> model, const ConfigHelper 
                                                input.get_partial_shape().to_string());
         GVA_DEBUG("%s", debug_string.c_str());
     }
+
+    AppendArgmaxA0(p.model);
 
     // FIXME:
     auto item = p.model->inputs().front();

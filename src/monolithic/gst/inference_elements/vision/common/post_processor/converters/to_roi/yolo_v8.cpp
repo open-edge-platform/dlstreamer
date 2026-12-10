@@ -9,6 +9,7 @@
 #include "copy_blob_to_gststruct.h"
 #include "inference_backend/image_inference.h"
 #include "inference_backend/logger.h"
+#include "inference_backend/pp_timing.h"
 #include "safe_arithmetic.hpp"
 
 #include <dlstreamer/gst/metadata/gstanalyticskeypointdescriptor.h>
@@ -21,6 +22,26 @@
 #include <vector>
 
 using namespace post_processing;
+
+namespace {
+__attribute__((target("avx2"), optimize("O3"))) void ArgmaxRows(const float *__restrict data, size_t n,
+                                                                   size_t first_row, size_t num_rows,
+                                                                   float *__restrict b, int32_t *__restrict l) {
+    for (size_t i = 0; i < n; ++i) {
+        b[i] = data[first_row * n + i];
+        l[i] = 0;
+    }
+    for (size_t c = 1; c < num_rows; ++c) {
+        const float *__restrict row = data + (first_row + c) * n;
+        const int32_t ci = static_cast<int32_t>(c);
+        for (size_t i = 0; i < n; ++i) {
+            const bool gt = row[i] > b[i];
+            b[i] = gt ? row[i] : b[i];
+            l[i] = gt ? ci : l[i];
+        }
+    }
+}
+} // namespace
 
 void YOLOv8Converter::parseOutputBlob(const float *data, const std::vector<size_t> &dims,
                                       std::vector<DetectedObject> &objects, bool oob) const {
@@ -37,11 +58,58 @@ void YOLOv8Converter::parseOutputBlob(const float *data, const std::vector<size_
     size_t object_size = dims[dims_size - 2];
     size_t max_proposal_count = dims[dims_size - 1];
 
+    // LOCAL MEASUREMENT ONLY (PR #1298 evaluation, T5): scan the [fields, proposals] layout row by row
+    static const bool fast_scan = getenv("DLS_PP_FASTSCAN") && std::string(getenv("DLS_PP_FASTSCAN")) == "1";
+    // LOCAL MEASUREMENT ONLY (A0): [B, 6, N] = box, best score, best class id from the graph
+    static const bool a0 = getenv("DLS_PP_A0") && (std::string(getenv("DLS_PP_A0")) == "1" || std::string(getenv("DLS_PP_A0")) == "2");
+    if (a0 && !oob && object_size == 6) {
+        pp_timing::Scope t_scan(pp_timing::SCAN);
+        const size_t n = max_proposal_count;
+        for (size_t i = 0; i < n; ++i) {
+            const double score = data[4 * n + i];
+            if (score > confidence_threshold) {
+                const size_t id = static_cast<size_t>(data[5 * n + i]);
+                objects.push_back(DetectedObject(data[YOLOV8_OFFSET_X * n + i], data[YOLOV8_OFFSET_Y * n + i],
+                                                 data[YOLOV8_OFFSET_W * n + i], data[YOLOV8_OFFSET_H * n + i], 0,
+                                                 score, id, BlobToMetaConverter::getLabelByLabelId(id),
+                                                 1.0f / input_width, 1.0f / input_height, true));
+            }
+        }
+        return;
+    }
+    if (fast_scan) {
+        pp_timing::Scope t_scan(pp_timing::SCAN);
+        const size_t n = max_proposal_count;
+        const size_t num_cls = object_size - YOLOV8_OFFSET_CS - (oob ? 1 : 0);
+        thread_local std::vector<float> best;
+        thread_local std::vector<int32_t> label;
+        best.resize(n);
+        label.resize(n);
+        float *b = best.data();
+        int32_t *l = label.data();
+        ArgmaxRows(data, n, YOLOV8_OFFSET_CS, num_cls, b, l);
+        for (size_t i = 0; i < n; ++i) {
+            const double score = b[i];
+            if (score > confidence_threshold) {
+                const float r = oob ? data[(object_size - 1) * n + i] : 0;
+                objects.push_back(DetectedObject(data[YOLOV8_OFFSET_X * n + i], data[YOLOV8_OFFSET_Y * n + i],
+                                                 data[YOLOV8_OFFSET_W * n + i], data[YOLOV8_OFFSET_H * n + i], r,
+                                                 score, l[i], BlobToMetaConverter::getLabelByLabelId(l[i]),
+                                                 1.0f / input_width, 1.0f / input_height, true));
+            }
+        }
+        return;
+    }
+
     // transpose
     cv::Mat outputs(object_size, max_proposal_count, CV_32F, (float *)data);
-    cv::transpose(outputs, outputs);
+    {
+        pp_timing::Scope t(pp_timing::TRANSPOSE);
+        cv::transpose(outputs, outputs);
+    }
     float *output_data = (float *)outputs.data;
 
+    pp_timing::Scope t_scan(pp_timing::SCAN);
     for (size_t i = 0; i < max_proposal_count; ++i) {
         float *classes_scores = output_data + YOLOV8_OFFSET_CS;
         cv::Mat scores(1, object_size - YOLOV8_OFFSET_CS - (oob ? 1 : 0), CV_32FC1, classes_scores);
@@ -65,6 +133,15 @@ void YOLOv8Converter::parseOutputBlob(const float *data, const std::vector<size_
 
 TensorsTable YOLOv8Converter::convert(const OutputBlobs &output_blobs) {
     ITT_TASK(__FUNCTION__);
+    pp_timing::Scope t_yolo(pp_timing::YOLO);
+    auto store = [this](DetectedObjectsTable &table) {
+        uint64_t n = 0;
+        for (const auto &objects : table)
+            n += objects.size();
+        pp_timing::AddCandidates(n);
+        pp_timing::Scope t(pp_timing::STORE);
+        return storeObjects(table);
+    };
     try {
         const auto &model_input_image_info = getModelInputImageInfo();
         size_t batch_size = model_input_image_info.batch_size;
@@ -90,7 +167,12 @@ TensorsTable YOLOv8Converter::convert(const OutputBlobs &output_blobs) {
                 desc.obj_offset = -1;
                 desc.threshold = confidence_threshold;
                 std::vector<std::vector<InferenceBackend::DenseCandidate>> candidates;
-                if (blob->FilterDense(desc, batch_size, candidates)) {
+                bool filtered;
+                {
+                    pp_timing::Scope t(pp_timing::FILTER);
+                    filtered = blob->FilterDense(desc, batch_size, candidates);
+                }
+                if (filtered) {
                     const size_t input_width = model_input_image_info.width;
                     const size_t input_height = model_input_image_info.height;
                     for (size_t b = 0; b < batch_size; ++b)
@@ -99,7 +181,7 @@ TensorsTable YOLOv8Converter::convert(const OutputBlobs &output_blobs) {
                                                                       static_cast<size_t>(c.label),
                                                                       BlobToMetaConverter::getLabelByLabelId(c.label),
                                                                       1.0f / input_width, 1.0f / input_height, true));
-                    return storeObjects(objects_table);
+                    return store(objects_table);
                 }
             }
         }
@@ -118,7 +200,7 @@ TensorsTable YOLOv8Converter::convert(const OutputBlobs &output_blobs) {
             }
         }
 
-        return storeObjects(objects_table);
+        return store(objects_table);
     } catch (const std::exception &e) {
         std::throw_with_nested(std::runtime_error("Failed to do YoloV8 post-processing."));
     }

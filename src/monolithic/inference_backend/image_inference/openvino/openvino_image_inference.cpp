@@ -25,6 +25,7 @@
 
 #include "config.h"
 #include "inference_backend/logger.h"
+#include "inference_backend/pp_timing.h"
 #include "inference_backend/pre_proc.h"
 
 #include "gpu_dense_filter.h"
@@ -369,6 +370,8 @@ void OpenVinoImageInference::Close() {
 
 void OpenVinoImageInference::WorkingFunction(InferSlot *inference_slot) {
     assert(inference_slot);
+    pp_timing::MaybeReport();
+    pp_timing::Scope t_cb(pp_timing::CALLBACK);
 
     std::map<std::string, OutputBlob::Ptr> output_blobs;
     if (ProtoSkipPostproc()) {
