@@ -10,14 +10,6 @@ from the source code provided in
 
 [Open Edge Platform repository](https://github.com/open-edge-platform/edge-ai-libraries).
 
-> [!NOTE]
-> The `main` branch currently targets a **nightly (pre-release) build of OpenVINO™ GenAI**,
-> not an official stable release. The exact nightly
-> version/date used below may become outdated over time; check the
-> `OPENVINO_GENAI_VERSION` build argument in
-> [docker/ubuntu/ubuntu24.Dockerfile](https://github.com/open-edge-platform/dlstreamer/blob/main/docker/ubuntu/ubuntu24.Dockerfile)
-> for the version currently used in CI, and substitute it below if it differs.
-
 ## Step 1: Install prerequisites (only for Ubuntu)
 
 Follow the instructions in
@@ -173,7 +165,7 @@ packages:
 On Ubuntu and EMT, the OpenVINO™ GenAI archive bundles the full OpenVINO™ C++
 runtime alongside the GenAI libraries, so this step alone is enough to build
 DL Streamer - no separate "plain" OpenVINO™ Toolkit install is needed on those
-platforms. Fedora 41 instead installs the official OpenVINO™ Toolkit 2026.3.1
+platforms. Fedora 41 instead installs the official OpenVINO™ Toolkit 2026.5.0
 package from Intel's YUM repository, as in the Fedora 41 Dockerfile. The
 separate OpenVINO™ GenAI archive is required if you want to use the
 [gvagenai element](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/dlstreamer/elements/gvagenai.html),
@@ -184,8 +176,8 @@ which needs the [OpenVINO GenAI archive](https://docs.openvino.ai/2026/get-start
 <!--hide_directive:sync: ub26 hide_directive-->
 
   ```bash
-  wget -O- https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/pre-release/2026.5.0.0rc2/openvino_genai_ubuntu26_2026.5.0.0rc2_x86_64.tar.gz | tar -xz &&
-  sudo mv openvino_genai_ubuntu26_2026.5.0.0rc2_x86_64 /opt/intel/openvino_genai
+  wget -O- https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/2026.5/linux/openvino_genai_ubuntu26_2026.5.0.0_x86_64.tar.gz | tar -xz &&
+  sudo mv openvino_genai_ubuntu26_2026.5.0.0_x86_64 /opt/intel/openvino_genai
   source /opt/intel/openvino_genai/setupvars.sh
   ```
 
@@ -194,8 +186,8 @@ which needs the [OpenVINO GenAI archive](https://docs.openvino.ai/2026/get-start
 <!--hide_directive:sync: ub24 hide_directive-->
 
   ```bash
-  wget -O- https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/pre-release/2026.5.0.0rc2/openvino_genai_ubuntu24_2026.5.0.0rc2_x86_64.tar.gz | tar -xz &&
-  sudo mv openvino_genai_ubuntu24_2026.5.0.0rc2_x86_64 /opt/intel/openvino_genai
+  wget -O- https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/2026.5/linux/openvino_genai_ubuntu24_2026.5.0.0_x86_64.tar.gz | tar -xz &&
+  sudo mv openvino_genai_ubuntu24_2026.5.0.0_x86_64 /opt/intel/openvino_genai
   source /opt/intel/openvino_genai/setupvars.sh
   ```
 
@@ -204,8 +196,8 @@ which needs the [OpenVINO GenAI archive](https://docs.openvino.ai/2026/get-start
 <!--hide_directive:sync: ub22 hide_directive-->
 
   ```bash
-  wget -O- https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/pre-release/2026.5.0.0rc2/openvino_genai_ubuntu22_2026.5.0.0rc2_x86_64.tar.gz | tar -xz &&
-  sudo mv openvino_genai_ubuntu22_2026.5.0.0rc2_x86_64 /opt/intel/openvino_genai
+  wget -O- https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/2026.5/linux/openvino_genai_ubuntu22_2026.5.0.0_x86_64.tar.gz | tar -xz &&
+  sudo mv openvino_genai_ubuntu22_2026.5.0.0_x86_64 /opt/intel/openvino_genai
   source /opt/intel/openvino_genai/setupvars.sh
   ```
 
@@ -223,12 +215,12 @@ gpgcheck=1
 repo_gpgcheck=1
 gpgkey=https://yum.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB
 EOF
-sudo dnf install -y openvino-2026.3.1
+sudo dnf install -y openvino-2026.5.0
 ```
 
 > [!NOTE]
-> No Fedora-specific nightly OpenVINO™ GenAI archive is published.
-> These instructions install the official OpenVINO™ Toolkit 2026.3.1 package
+> No Fedora-specific OpenVINO™ GenAI archive is published.
+> These instructions install the official OpenVINO™ Toolkit 2026.5.0 package
 > from Intel's YUM repository, matching the Fedora 41 Dockerfile.
 
 <!--hide_directive:::
@@ -236,8 +228,8 @@ sudo dnf install -y openvino-2026.3.1
 <!--hide_directive:sync: emt hide_directive-->
 
   ```bash
-  wget -O- https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/pre-release/2026.5.0.0rc2/openvino_genai_ubuntu24_2026.5.0.0rc2_x86_64.tar.gz | tar -xz &&
-  sudo mv openvino_genai_ubuntu24_2026.5.0.0rc2_x86_64 /opt/intel/openvino_genai
+  wget -O- https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/2026.5/linux/openvino_genai_ubuntu24_2026.5.0.0_x86_64.tar.gz | tar -xz &&
+  sudo mv openvino_genai_ubuntu24_2026.5.0.0_x86_64 /opt/intel/openvino_genai
   source /opt/intel/openvino_genai/setupvars.sh
   ```
 

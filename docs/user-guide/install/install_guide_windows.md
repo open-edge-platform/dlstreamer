@@ -70,7 +70,7 @@ The installer configures the following for the current user if selected
 | Variable | Value |
 | --- | --- |
 | `DLSTREAMER_DIR` | `C:\Program Files\Intel\dlstreamer` |
-| `GST_PLUGIN_PATH` | `C:\Program Files\Intel\dlstreamer\bin` |
+| `GST_PLUGIN_PATH` | `C:\Program Files\Intel\dlstreamer\bin\gstreamer-1.0` |
 | Added to `PATH` | `C:\Program Files\gstreamer\1.0\msvc_x86_64\bin` |
 | Added to `PATH` | `C:\Program Files\Intel\dlstreamer\bin` |
 

@@ -22,7 +22,10 @@ Metadata standardization continues: segmentation results, raw tensors (GstAnalyt
 
 This release completes the 3D sensing pipeline with three new elements (g3dlidarsrc, g3dobjectfuser, g3drender), so a LiDAR workload can now be sourced, parsed, inferred, fused and rendered entirely within DL Streamer. The stream multiplexer (gvastreammux) was reimplemented on PTS-based cross-stream batching and gained heterogeneous-source support, allowing video and LiDAR to be batched together in one pipeline.
 
-> **Note:** DL Streamer 2026.2 updates to OpenVINO 2026.2 and NPU driver 1.33. Model downloading has migrated to new per-source scripts (HuggingFace, TIMM, Ultralytics); existing automation that calls the previous scripts should be reviewed.
+> [!NOTE]
+> DL Streamer 2026.2 updates to OpenVINO 2026.2 and NPU driver 1.33. Model downloading has
+> migrated to new per-source scripts (HuggingFace, TIMM, Ultralytics); existing automation
+> that calls the previous scripts should be reviewed.
 
 Deep Learning Streamer (DL Streamer) Pipeline Framework is a streaming media analytics framework, based on GStreamer* multimedia framework, for creating complex media analytics pipelines. It ensures pipeline interoperability and provides optimized media, and inference operations using Intel® Distribution of OpenVINO™ Toolkit Inference Engine backend, across Intel® architecture, CPU, discrete GPU, integrated GPU and NPU.
 
@@ -36,34 +39,34 @@ The complete solution leverages:
 
   | Element | Description |
   | --- | --- |
-  | [gvaanalytics](./elements/gvaanalytics.md) | Provides a framework for custom analytics logic on detected objects and metadata. |
-  | [gvaattachroi](./elements/gvaattachroi.md) | Adds user-defined regions of interest to perform inference on, instead of full frame. |
-  | [gvaaudiodetect](./elements/gvaaudiodetect.md) | Performs audio event detection using AclNet model. |
-  | [gvaaudiotranscribe](./elements/gvaaudiotranscribe.md) | Performs audio transcription using OpenVino GenAI Whisper model. |
-  | [gvaclassify](./elements/gvaclassify.md) | Performs object classification. Accepts the ROI as an input and outputs classification results with the ROI metadata. |
-  | [gvadetect](./elements/gvadetect.md) | Performs object detection on a full-frame or region of interest (ROI) using object detection models such as YOLOv4-v11, MobileNet SSD, Faster-RCNN etc. Outputs the ROI for detected objects. |
-  | [gvafpscounter](./elements/gvafpscounter.md) | Measures frames per second across multiple streams in a single process. |
-  | [gvafpsthrottle](./elements/gvafpsthrottle.md) | Throttles the frame rate of a pipeline to a specified FPS value. |
-  | [gvagenai](./elements/gvagenai.md) | Performs inference with Vision Language Models using OpenVINO™ GenAI, accepts video and text prompt as an input, and outputs text description. It can be used to generate text summarization from video. |
-  | [gvainference](./elements/gvainference.md) | Runs deep learning inference on a full-frame or ROI using any model with an RGB or BGR input. |
-  | [gvametaaggregate](./elements/gvametaaggregate.md) | Aggregates inference results from multiple pipeline branches. |
-  | [gvametaconvert](./elements/gvametaconvert.md) | Converts the metadata structure to the JSON format. |
-  | [gvametapublish](./elements/gvametapublish.md) | Publishes the JSON metadata to MQTT or Kafka message brokers or files. |
-  | [gvamotiondetect](./elements/gvamotiondetect.md) | Performs lightweight motion detection on NV12 video frames and emits motion regions of interest (ROIs) as analytics metadata. |
-  | [gvapython](./elements/gvapython.md) | Provides a callback to execute user-defined Python functions on every frame. Can be used for metadata conversion, inference post-processing, and other tasks. |
-  | [gvarealsense](./elements/gvarealsense.md) | Provides integration with Intel RealSense cameras, enabling video and depth stream capture for use in GStreamer pipelines. |
-  | [gvastreammux](./elements/gvastreammux.md) | Multiplexes multiple input streams into a single pipeline with batch metadata support. |
-  | [gvatrack](./elements/gvatrack.md) | Performs object tracking using zero-term, or imageless tracking algorithms. Assigns unique object IDs to the tracked objects. |
-  | [gvawatermark](./elements/gvawatermark.md) | Overlays the metadata on the video frame to visualize the inference results. |
-  | [g3dinference](./elements/g3dinference.md) | Performs deep learning inference on 3D LiDAR sensor data. |
-  | [g3dlidarparse](./elements/g3dlidarparse.md) | Parses 3D LiDAR data for use in analytics pipelines. |
-  | [g3dlidarsrc](./elements/g3dlidarsrc.md) | Source element that feeds 3D LiDAR data directly into analytics pipelines. |
-  | [g3dobjectfuser](./elements/g3dobjectfuser.md) | Fuses 3D object detections across multiple sensors into a single coherent object set. |
-  | [g3drender](./elements/g3drender.md) | Renders 3D analytics results with configurable camera projection. |
-  | [g3dradarprocess](./elements/g3dradarprocess.md) | Processes 3D radar data for use in analytics pipelines. |
+  | [gvaanalytics](../elements/gvaanalytics.md) | Provides a framework for custom analytics logic on detected objects and metadata. |
+  | [gvaattachroi](../elements/gvaattachroi.md) | Adds user-defined regions of interest to perform inference on, instead of full frame. |
+  | [gvaaudiodetect](../elements/gvaaudiodetect.md) | Performs audio event detection using AclNet model. |
+  | [gvaaudiotranscribe](../elements/gvaaudiotranscribe.md) | Performs audio transcription using OpenVino GenAI Whisper model. |
+  | [gvaclassify](../elements/gvaclassify.md) | Performs object classification. Accepts the ROI as an input and outputs classification results with the ROI metadata. |
+  | [gvadetect](../elements/gvadetect.md) | Performs object detection on a full-frame or region of interest (ROI) using object detection models such as YOLOv4-v11, MobileNet SSD, Faster-RCNN etc. Outputs the ROI for detected objects. |
+  | [gvafpscounter](../elements/gvafpscounter.md) | Measures frames per second across multiple streams in a single process. |
+  | [gvafpsthrottle](../elements/gvafpsthrottle.md) | Throttles the frame rate of a pipeline to a specified FPS value. |
+  | [gvagenai](../elements/gvagenai.md) | Performs inference with Vision Language Models using OpenVINO™ GenAI, accepts video and text prompt as an input, and outputs text description. It can be used to generate text summarization from video. |
+  | [gvainference](../elements/gvainference.md) | Runs deep learning inference on a full-frame or ROI using any model with an RGB or BGR input. |
+  | [gvametaaggregate](../elements/gvametaaggregate.md) | Aggregates inference results from multiple pipeline branches. |
+  | [gvametaconvert](../elements/gvametaconvert.md) | Converts the metadata structure to the JSON format. |
+  | [gvametapublish](../elements/gvametapublish.md) | Publishes the JSON metadata to MQTT or Kafka message brokers or files. |
+  | [gvamotiondetect](../elements/gvamotiondetect.md) | Performs lightweight motion detection on NV12 video frames and emits motion regions of interest (ROIs) as analytics metadata. |
+  | [gvapython](../elements/gvapython.md) | Provides a callback to execute user-defined Python functions on every frame. Can be used for metadata conversion, inference post-processing, and other tasks. |
+  | [gvarealsense](../elements/gvarealsense.md) | Provides integration with Intel RealSense cameras, enabling video and depth stream capture for use in GStreamer pipelines. |
+  | [gvastreammux](../elements/gvastreammux.md) | Multiplexes multiple input streams into a single pipeline with batch metadata support. |
+  | [gvatrack](../elements/gvatrack.md) | Performs object tracking using zero-term, or imageless tracking algorithms. Assigns unique object IDs to the tracked objects. |
+  | [gvawatermark](../elements/gvawatermark.md) | Overlays the metadata on the video frame to visualize the inference results. |
+  | [g3dinference](../elements/g3dinference.md) | Performs deep learning inference on 3D LiDAR sensor data. |
+  | [g3dlidarparse](../elements/g3dlidarparse.md) | Parses 3D LiDAR data for use in analytics pipelines. |
+  | [g3dlidarsrc](../elements/g3dlidarsrc.md) | Source element that feeds 3D LiDAR data directly into analytics pipelines. |
+  | [g3dobjectfuser](../elements/g3dobjectfuser.md) | Fuses 3D object detections across multiple sensors into a single coherent object set. |
+  | [g3drender](../elements/g3drender.md) | Renders 3D analytics results with configurable camera projection. |
+  | [g3dradarprocess](../elements/g3dradarprocess.md) | Processes 3D radar data for use in analytics pipelines. |
 
-For the details on supported platforms, please refer to [System Requirements](./system_requirements.md).
-For installing Pipeline Framework with the prebuilt binaries or Docker* or to build the binaries from the open source, refer to [Intel® DL Streamer Pipeline Framework installation guide](./install/install_guide_index.md).
+For the details on supported platforms, please refer to [System Requirements](../system_requirements.md).
+For installing Pipeline Framework with the prebuilt binaries or Docker* or to build the binaries from the open source, refer to [Intel® DL Streamer Pipeline Framework installation guide](../install/install_guide_index.md).
 
 **New**:
 
@@ -156,7 +159,7 @@ For installing Pipeline Framework with the prebuilt binaries or Docker* or to bu
 List of the features and components to be deprecated in the future.
 
 | Feature | Target | Replacement |
-|---------|--------|-------------|
+| ------- | ------ | ----------- |
 | gvapython element | end of Q4'2026 | usage of regular GStreamer Python bindings |
 | GstVideoRegionOfInterest meta + Intel extensions | end of Q4'2026 | usage of GstAnalyticsMtd |
 | Architecture 2.0 elements | end of Q4'2026 | Preserve essential components and ideas |
@@ -202,28 +205,28 @@ The complete solution leverages:
 
   | Element | Description |
   | --- | --- |
-  | [gvaanalytics](./elements/gvaanalytics.md) | Provides a framework for custom analytics logic on detected objects and metadata. |
-  | [gvaattachroi](./elements/gvaattachroi.md) | Adds user-defined regions of interest to perform inference on,   instead of full frame. |
-  | [gvaaudiodetect](./elements/gvaaudiodetect.md) | Performs audio event detection using AclNet model. |
-  | [gvaaudiotranscribe](./elements/gvaaudiotranscribe.md) | Performs audio transcription using OpenVino GenAI Whisper model. |
-  | [gvaclassify](./elements/gvaclassify.md) | Performs object classification. Accepts the ROI as an input and   outputs classification results with the ROI metadata. |
-  | [gvadetect](./elements/gvadetect.md) | Performs object detection on a full-frame or region of interest (ROI)   using object detection models such as YOLOv4-v11, MobileNet SSD, Faster-RCNN etc. Outputs the ROI for detected objects. |
-  | [gvafpscounter](./elements/gvafpscounter.md) | Measures frames per second across multiple streams in a single   process. |
-  | [gvafpsthrottle](./elements/gvafpsthrottle.md) | Throttles the frame rate of a pipeline to a specified FPS value. |
-  | [gvagenai](./elements/gvagenai.md) | Performs inference with Vision Language Models using OpenVINO™ GenAI, accepts video and text prompt as an input, and outputs text description. It can be used to generate text summarization from video. |
-  | [gvainference](./elements/gvainference.md) | Runs deep learning inference on a full-frame or ROI using any model with an RGB or BGR input. |
-  | [gvametaaggregate](./elements/gvametaaggregate.md) | Aggregates inference results from multiple pipeline branches |
-  | [gvametaconvert](./elements/gvametaconvert.md) | Converts the metadata structure to the JSON format. |
-  | [gvametapublish](./elements/gvametapublish.md) | Publishes the JSON metadata to MQTT or Kafka message brokers or files. |
-  | [gvamotiondetect](./elements/gvamotiondetect.md) | Performs lightweight motion detection on NV12 video frames and emits motion regions of interest (ROIs) as analytics metadata. |
-  | [gvapython](./elements/gvapython.md) | Provides a callback to execute user-defined Python functions on every  frame. Can be used for metadata conversion, inference post-processing, and other tasks. |
-  | [gvarealsense](./elements/gvarealsense.md) | Provides integration with Intel RealSense cameras, enabling video and depth stream capture for use in GStreamer pipelines. |
-  | [gvastreammux](./elements/gvastreammux.md) | Multiplexes multiple input streams into a single pipeline with batch metadata support. |
-  | [gvatrack](./elements/gvatrack.md) | Performs object tracking using zero-term, or imageless tracking algorithms. Assigns unique object IDs to the tracked objects. |
-  | [gvawatermark](./elements/gvawatermark.md) | Overlays the metadata on the video frame to visualize the inference results. |
-  | [g3dinference](./elements/g3dinference.md) | Performs deep learning inference on 3D LiDAR sensor data. |
-  | [g3dlidarparse](./elements/g3dlidarparse.md) | Parses 3D LiDAR data for use in analytics pipelines. |
-  | [g3dradarprocess](./elements/g3dradarprocess.md) | Processes 3D radar data for use in analytics pipelines. |
+  | [gvaanalytics](../elements/gvaanalytics.md) | Provides a framework for custom analytics logic on detected objects and metadata. |
+  | [gvaattachroi](../elements/gvaattachroi.md) | Adds user-defined regions of interest to perform inference on,   instead of full frame. |
+  | [gvaaudiodetect](../elements/gvaaudiodetect.md) | Performs audio event detection using AclNet model. |
+  | [gvaaudiotranscribe](../elements/gvaaudiotranscribe.md) | Performs audio transcription using OpenVino GenAI Whisper model. |
+  | [gvaclassify](../elements/gvaclassify.md) | Performs object classification. Accepts the ROI as an input and   outputs classification results with the ROI metadata. |
+  | [gvadetect](../elements/gvadetect.md) | Performs object detection on a full-frame or region of interest (ROI)   using object detection models such as YOLOv4-v11, MobileNet SSD, Faster-RCNN etc. Outputs the ROI for detected objects. |
+  | [gvafpscounter](../elements/gvafpscounter.md) | Measures frames per second across multiple streams in a single   process. |
+  | [gvafpsthrottle](../elements/gvafpsthrottle.md) | Throttles the frame rate of a pipeline to a specified FPS value. |
+  | [gvagenai](../elements/gvagenai.md) | Performs inference with Vision Language Models using OpenVINO™ GenAI, accepts video and text prompt as an input, and outputs text description. It can be used to generate text summarization from video. |
+  | [gvainference](../elements/gvainference.md) | Runs deep learning inference on a full-frame or ROI using any model with an RGB or BGR input. |
+  | [gvametaaggregate](../elements/gvametaaggregate.md) | Aggregates inference results from multiple pipeline branches |
+  | [gvametaconvert](../elements/gvametaconvert.md) | Converts the metadata structure to the JSON format. |
+  | [gvametapublish](../elements/gvametapublish.md) | Publishes the JSON metadata to MQTT or Kafka message brokers or files. |
+  | [gvamotiondetect](../elements/gvamotiondetect.md) | Performs lightweight motion detection on NV12 video frames and emits motion regions of interest (ROIs) as analytics metadata. |
+  | [gvapython](../elements/gvapython.md) | Provides a callback to execute user-defined Python functions on every  frame. Can be used for metadata conversion, inference post-processing, and other tasks. |
+  | [gvarealsense](../elements/gvarealsense.md) | Provides integration with Intel RealSense cameras, enabling video and depth stream capture for use in GStreamer pipelines. |
+  | [gvastreammux](../elements/gvastreammux.md) | Multiplexes multiple input streams into a single pipeline with batch metadata support. |
+  | [gvatrack](../elements/gvatrack.md) | Performs object tracking using zero-term, or imageless tracking algorithms. Assigns unique object IDs to the tracked objects. |
+  | [gvawatermark](../elements/gvawatermark.md) | Overlays the metadata on the video frame to visualize the inference results. |
+  | [g3dinference](../elements/g3dinference.md) | Performs deep learning inference on 3D LiDAR sensor data. |
+  | [g3dlidarparse](../elements/g3dlidarparse.md) | Parses 3D LiDAR data for use in analytics pipelines. |
+  | [g3dradarprocess](../elements/g3dradarprocess.md) | Processes 3D radar data for use in analytics pipelines. |
 
 For the details on supported platforms, please refer to
 [System Requirements](https://github.com/open-edge-platform/dlstreamer/blob/v2026.1.0/docs/user-guide/get_started/system_requirements.md).
@@ -248,7 +251,7 @@ For installing Pipeline Framework with the prebuilt binaries or Docker* or to bu
 | CPU thread affinity parameter | Added affinity CPU thread affinity parameter to gvadetect/gvaclassify for performance tuning. |
 | Skip raw tensors property | Added skip-raw-tensors property to gvaclassify and related components to reduce metadata overhead. |
 | DepthConverter and pre-processing | Added DepthConverter and enhanced pre-processing capabilities for depth data. |
-| New D3D11 backend for inference elements  | New D3D11 GPU processing backend for inference elements including model sharing support. |
+| New D3D11 backend for inference elements | New D3D11 GPU processing backend for inference elements including model sharing support. |
 | Windows installer | Added Windows installer for simplified DL Streamer deployment. |
 | Windows samples expansion | Added new Windows samples including YOLO, metapublish Kafka/MQTT. |
 | Dynamic ONVIF camera discovery sample | New sample for dynamic ONVIF camera discovery with DLS pipeline startup. |
@@ -371,28 +374,28 @@ The complete solution leverages:
 
   | Element | Description |
   | --- | --- |
-  | [gvaattachroi](./elements/gvaattachroi.md) | Adds user-defined regions of interest to perform inference on, instead of full frame. |
-  | [gvaaudiodetect](./elements/gvaaudiodetect.md) | Performs audio event detection using AclNet model. |
-  | [gvaaudiotranscribe](./elements/gvaaudiotranscribe.md) | Performs audio transcription using OpenVino GenAI Whisper model. |
-  | [gvaclassify](./elements/gvaclassify.md) | Performs object classification. Accepts the ROI as an input and outputs classification results with the ROI metadata. |
-  | [gvadetect](./elements/gvadetect.md) | Performs object detection on a full-frame or region of interest (ROI) using object detection models such as YOLOv4-v11, MobileNet SSD, Faster-RCNN etc. Outputs the ROI for detected objects. |
-  | [gvafpscounter](./elements/gvafpscounter.md) | Measures frames per second across multiple streams in a single process. |
-  | [gvafpsthrottle](./elements/gvafpsthrottle.md) | Throttles the frame rate of a pipeline to a specified FPS value. |
-  | [gvagenai](./elements/gvagenai.md) | Performs inference with Vision Language Models using OpenVINO™ GenAI, accepts video and text prompt as an input, and outputs text description. It can be used to generate text summarization from video. |
-  | [gvainference](./elements/gvainference.md) | Runs deep learning inference on a full-frame or ROI using any model with an RGB or BGR input. |
-  | [gvametaaggregate](./elements/gvametaaggregate.md) | Aggregates inference results from multiple pipeline branches |
-  | [gvametaconvert](./elements/gvametaconvert.md) | Converts the metadata structure to the JSON format. |
-  | [gvametapublish](./elements/gvametapublish.md) | Publishes the JSON metadata to MQTT or Kafka message brokers or files. |
-  | [gvamotiondetect](./elements/gvamotiondetect.md) | Performs lightweight motion detection on NV12 video frames and emits motion regions of interest (ROIs) as analytics metadata. |
-  | [gvapython](./elements/gvapython.md) | Provides a callback to execute user-defined Python functions on every frame. Can be used for metadata conversion, inference post-processing, and other tasks. |
-  | [gvarealsense](./elements/gvarealsense.md) | Provides integration with Intel RealSense cameras, enabling video and depth stream capture for use in GStreamer pipelines. |
-  | [gvatrack](./elements/gvatrack.md) | Performs object tracking using zero-term, or imageless tracking algorithms. Assigns unique object IDs to the tracked objects. |
-  | [gvawatermark](./elements/gvawatermark.md) | Overlays the metadata on the video frame to visualize the inference results. |
-  | [g3dradarprocess](./elements/g3dradarprocess.md) | Processes 3D radar data for use in analytics pipelines. |
-  | [g3dlidarparse](./elements/g3dlidarparse.md) | Parses 3D lidar data for use in analytics pipelines. |
+  | [gvaattachroi](../elements/gvaattachroi.md) | Adds user-defined regions of interest to perform inference on, instead of full frame. |
+  | [gvaaudiodetect](../elements/gvaaudiodetect.md) | Performs audio event detection using AclNet model. |
+  | [gvaaudiotranscribe](../elements/gvaaudiotranscribe.md) | Performs audio transcription using OpenVino GenAI Whisper model. |
+  | [gvaclassify](../elements/gvaclassify.md) | Performs object classification. Accepts the ROI as an input and outputs classification results with the ROI metadata. |
+  | [gvadetect](../elements/gvadetect.md) | Performs object detection on a full-frame or region of interest (ROI) using object detection models such as YOLOv4-v11, MobileNet SSD, Faster-RCNN etc. Outputs the ROI for detected objects. |
+  | [gvafpscounter](../elements/gvafpscounter.md) | Measures frames per second across multiple streams in a single process. |
+  | [gvafpsthrottle](../elements/gvafpsthrottle.md) | Throttles the frame rate of a pipeline to a specified FPS value. |
+  | [gvagenai](../elements/gvagenai.md) | Performs inference with Vision Language Models using OpenVINO™ GenAI, accepts video and text prompt as an input, and outputs text description. It can be used to generate text summarization from video. |
+  | [gvainference](../elements/gvainference.md) | Runs deep learning inference on a full-frame or ROI using any model with an RGB or BGR input. |
+  | [gvametaaggregate](../elements/gvametaaggregate.md) | Aggregates inference results from multiple pipeline branches |
+  | [gvametaconvert](../elements/gvametaconvert.md) | Converts the metadata structure to the JSON format. |
+  | [gvametapublish](../elements/gvametapublish.md) | Publishes the JSON metadata to MQTT or Kafka message brokers or files. |
+  | [gvamotiondetect](../elements/gvamotiondetect.md) | Performs lightweight motion detection on NV12 video frames and emits motion regions of interest (ROIs) as analytics metadata. |
+  | [gvapython](../elements/gvapython.md) | Provides a callback to execute user-defined Python functions on every frame. Can be used for metadata conversion, inference post-processing, and other tasks. |
+  | [gvarealsense](../elements/gvarealsense.md) | Provides integration with Intel RealSense cameras, enabling video and depth stream capture for use in GStreamer pipelines. |
+  | [gvatrack](../elements/gvatrack.md) | Performs object tracking using zero-term, or imageless tracking algorithms. Assigns unique object IDs to the tracked objects. |
+  | [gvawatermark](../elements/gvawatermark.md) | Overlays the metadata on the video frame to visualize the inference results. |
+  | [g3dradarprocess](../elements/g3dradarprocess.md) | Processes 3D radar data for use in analytics pipelines. |
+  | [g3dlidarparse](../elements/g3dlidarparse.md) | Parses 3D lidar data for use in analytics pipelines. |
 
-For the details on supported platforms, please refer to [System Requirements](./system_requirements.md).
-For installing Pipeline Framework with the prebuilt binaries or Docker\* or to build the binaries from the open source, refer to [DL Streamer Pipeline Framework installation guide](./install/install_guide_index.md).
+For the details on supported platforms, please refer to [System Requirements](../system_requirements.md).
+For installing Pipeline Framework with the prebuilt binaries or Docker\* or to build the binaries from the open source, refer to [DL Streamer Pipeline Framework installation guide](../install/install_guide_index.md).
 
 **New**:
 
