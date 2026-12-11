@@ -39,7 +39,8 @@ do for every frame in video memory.
     gvawatermark device=GPU ! vapostproc ! autovideosink
   ```
 
-> **Note:** On Linux, the GPU renderer draws into the VA surface itself. A decoder
+> [!NOTE]
+> On Linux, the GPU renderer draws into the VA surface itself. A decoder
 > may still use that surface as a reference picture, and a `tee` shares it with
 > its other branches, so the watermark can show up in later frames and in the
 > other branches. The CPU renderer is not affected. To prevent it, copy the frame
@@ -194,7 +195,7 @@ Controls the size of text labels displayed on detected objects.
 **Small Font Scale (`font-scale=0.7`)**
 ![Text Scale 0.7](../_images/text-scale-0-7.png)
 
-**Large Font Scale (`font-scale=2.0`)**  
+**Large Font Scale (`font-scale=2.0`)**
 ![Text Scale 2.0](../_images/text-scale-2-0.png)
 
 ### Label Display
@@ -384,7 +385,7 @@ displ-cfg=show-labels=true,show-roi=false
 # Large text with background
 displ-cfg=font-scale=2.0,draw-txt-bg=true
 
-# Colored thin boxes with simple font  
+# Colored thin boxes with simple font
 displ-cfg=color-idx=0,thickness=1,font-type=simplex
 
 # Object colors from a custom color table
