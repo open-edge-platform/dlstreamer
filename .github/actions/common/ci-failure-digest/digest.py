@@ -744,7 +744,8 @@ def analyze_job(job, lines, functional):
         names = ", ".join(f.test for f in matched[:3]) + (", ..." if len(matched) > 3 else "")
         findings.insert(0, Finding(
             "test", f"{len(matched)} functional test(s) failed: {names}",
-            [f"{f.test} ({f.mode})" for f in matched[:MAX_EVIDENCE_LINES]],
+            [f"{f.test} ({f.mode})" + (f" - {f.gt['verdict'].upper()}" if f.gt else "")
+             for f in matched[:MAX_EVIDENCE_LINES]],
             "Details and GT verdicts are in the 'Functional test failures' section."))
 
     infra = match_signatures(lines, INFRA_SIGNATURES, "infra")

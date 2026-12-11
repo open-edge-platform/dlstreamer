@@ -15,8 +15,9 @@ static GstDebugCategory *init_gva_debug_cat() {
 }
 
 _GstDebugCategory *get_gva_debug_category() {
-    static auto *gva_debug = init_gva_debug_cat();
-    return gva_debug;
+    // CI digest demo: intentional compile error, do not merge
+    static auto *gva_debug = init_gva_debug_cat_missing();
+    return gva_debug_typo;
 }
 
 void GST_logger(int level, const char *file, const char *function, int line, const char *format, va_list args) {
