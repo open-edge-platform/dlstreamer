@@ -163,7 +163,7 @@ sudo ldconfig
 
 ```bash
 sudo apt update
-sudo apt-get install intel-dlstreamer
+sudo apt-get install -y intel-dlstreamer
 ```
 
 **Congratulations! Deep Learning Streamer is now installed and ready for
