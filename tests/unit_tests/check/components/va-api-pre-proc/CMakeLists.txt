@@ -25,6 +25,7 @@ add_executable(${TARGET_NAME} ${TEST_SOURCES})
 target_link_libraries(${TARGET_NAME}
 PRIVATE
     va_api_wrapper
+    image_inference_async
     gtest
     common
     ${GSTREAMER_LIBRARIES}
