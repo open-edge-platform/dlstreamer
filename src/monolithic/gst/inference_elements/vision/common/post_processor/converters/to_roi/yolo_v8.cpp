@@ -199,8 +199,8 @@ void YOLOv8PoseConverter::parseOutputBlob(const float *data, const std::vector<s
             }
 
             // create tensor with keypoints
-            GstStructure *gst_structure = gst_structure_copy(getModelProcOutputInfo().get());
-            GVA::Tensor tensor(gst_structure);
+            detected_object.tensors.push_back(gst_structure_copy(getModelProcOutputInfo().get()));
+            GVA::Tensor tensor(detected_object.tensors.back());
 
             tensor.set_name(GVA::GST_ANALYTICS_KEYPOINTS_2_TENSOR);
             tensor.set_type(GVA::GST_ANALYTICS_KEYPOINTS_2_TENSOR);
@@ -222,8 +222,7 @@ void YOLOv8PoseConverter::parseOutputBlob(const float *data, const std::vector<s
             tensor.set_vector<std::string>("point_names", names);
             tensor.set_vector<uint32_t>("point_connections", connections);
 
-            detected_object.tensors.push_back(tensor.gst_structure());
-            objects.push_back(detected_object);
+            objects.push_back(std::move(detected_object));
         }
         output_data += object_size;
 
@@ -296,8 +295,8 @@ void YOLOv8SegConverter::parseOutputBlob(const float *boxes_data, const std::vec
             });
 
             // create segmentation mask tensor
-            GstStructure *gst_structure = gst_structure_copy(getModelProcOutputInfo().get());
-            GVA::Tensor tensor(gst_structure);
+            detected_object.tensors.push_back(gst_structure_copy(getModelProcOutputInfo().get()));
+            GVA::Tensor tensor(detected_object.tensors.back());
             tensor.set_name("mask_yolov8");
             tensor.set_format(GVA::TENSOR_FORMAT_INSTANCE_SEGMENTATION);
             tensor.set_type(GVA::GST_ANALYTICS_SEGMENTATION_2_TENSOR);
@@ -308,9 +307,7 @@ void YOLOv8SegConverter::parseOutputBlob(const float *boxes_data, const std::vec
             tensor.set_data(reinterpret_cast<const void *>(cropped_mask.data),
                             cropped_mask.rows * cropped_mask.cols * sizeof(float));
 
-            // add tensor to the list of detected objects
-            detected_object.tensors.push_back(tensor.gst_structure());
-            objects.push_back(detected_object);
+            objects.push_back(std::move(detected_object));
         }
         output_data += object_size;
 

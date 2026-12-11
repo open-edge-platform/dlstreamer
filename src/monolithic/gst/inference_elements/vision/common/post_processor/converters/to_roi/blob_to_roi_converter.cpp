@@ -117,7 +117,7 @@ BlobToMetaConverter::Ptr BlobToROIConverter::create(BlobToMetaConverter::Initial
     throw std::runtime_error("ToROIConverter \"" + converter_name + "\" is not implemented.");
 }
 
-TensorsTable BlobToROIConverter::toTensorsTable(const DetectedObjectsTable &bboxes_table) const {
+TensorsTable BlobToROIConverter::toTensorsTable(DetectedObjectsTable &bboxes_table) const {
     size_t batch_size = getModelInputImageInfo().batch_size;
 
     if (bboxes_table.size() != batch_size)
@@ -127,8 +127,8 @@ TensorsTable BlobToROIConverter::toTensorsTable(const DetectedObjectsTable &bbox
 
     for (size_t image_id = 0; image_id < batch_size; ++image_id) {
         auto &tensors_batch = tensors_table[image_id];
-        const auto &bboxes = bboxes_table[image_id];
-        for (const DetectedObject &object : bboxes) {
+        auto &bboxes = bboxes_table[image_id];
+        for (DetectedObject &object : bboxes) {
             tensors_batch.emplace_back(object.toTensor(getModelProcOutputInfo()));
         }
     }
@@ -177,9 +177,6 @@ void BlobToROIConverter::runNms(std::vector<DetectedObject> &candidates) const {
             assert(union_area != 0 && "union_area is null. Both of the boxes have zero areas.");
             const double overlap = inter_area / union_area;
             if (overlap > iou_threshold) {
-                for (auto tensor : p_candidate->tensors) {
-                    gst_structure_free(tensor);
-                }
                 p_candidate = candidates.erase(p_candidate);
             } else
                 ++p_candidate;
