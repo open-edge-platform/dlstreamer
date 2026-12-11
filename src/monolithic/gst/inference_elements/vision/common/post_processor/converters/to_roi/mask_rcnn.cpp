@@ -147,7 +147,8 @@ TensorsTable MaskRCNNConverter::convert(const OutputBlobs &output_blobs) {
                                                       1.0f / input_width, 1.0f / input_height, false);
 
                 // create segmentation mask tensor
-                GstStructure *tensor = gst_structure_copy(getModelProcOutputInfo().get());
+                detected_object.tensors.push_back(gst_structure_copy(getModelProcOutputInfo().get()));
+                GstStructure *tensor = detected_object.tensors.back();
                 gst_structure_set_name(tensor, "mask_rcnn");
                 gst_structure_set(tensor, "precision", G_TYPE_INT, GVA_PRECISION_FP32, NULL);
                 gst_structure_set(tensor, "format", G_TYPE_STRING, GVA::TENSOR_FORMAT_INSTANCE_SEGMENTATION, NULL);
@@ -185,9 +186,8 @@ TensorsTable MaskRCNNConverter::convert(const OutputBlobs &output_blobs) {
 
                 copy_buffer_to_structure(tensor, reinterpret_cast<const void *>(mask),
                                          mask_out_height * mask_out_width * sizeof(float));
-                detected_object.tensors.push_back(tensor);
 
-                objects.push_back(detected_object);
+                objects.push_back(std::move(detected_object));
             }
         }
 
