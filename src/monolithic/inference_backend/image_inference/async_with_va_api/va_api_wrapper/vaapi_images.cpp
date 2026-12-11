@@ -271,19 +271,11 @@ void VaApiImagePool::ReleaseBuffer(VaApiImage *image) {
     if (!image)
         throw std::runtime_error("Received VA-API image is null");
 
-    image->completed = true;
-    _free_image_condition_variable.notify_one();
-}
-
-void VaApiImagePool::Flush() {
-    // Bounded for the same reason as AcquireBuffer(): a pre-processing task stuck behind inference requests that never
-    // complete must not hang the pipeline's state change.
-    constexpr std::chrono::seconds kFlushTimeout{30};
-    std::unique_lock<std::mutex> lock(_free_images_mutex);
-    for (auto &image : _images) {
-        if (!image->completed && image->sync.valid() &&
-            image->sync.wait_for(kFlushTimeout) == std::future_status::timeout)
-            GVA_ERROR("Flush: a VA-API pre-processing task did not finish in %ld s, giving up waiting for it",
-                      static_cast<long>(kFlushTimeout.count()));
+    {
+        // Under the mutex: a release between AcquireBuffer's check and its wait would otherwise notify nobody, and
+        // AcquireBuffer would sleep with a free image in the pool.
+        std::lock_guard<std::mutex> lock(_free_images_mutex);
+        image->completed = true;
     }
+    _free_image_condition_variable.notify_one();
 }

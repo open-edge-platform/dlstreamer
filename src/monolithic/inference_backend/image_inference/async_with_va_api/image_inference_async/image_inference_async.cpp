@@ -18,7 +18,9 @@
 #include "vaapi_images.h"
 
 #include "safe_arithmetic.hpp"
+#include "scope_guard.h"
 
+#include <chrono>
 #include <future>
 #include <string>
 #include <tuple>
@@ -180,7 +182,17 @@ void ImageInferenceAsync::SubmitImage(IFrameBase::Ptr frame,
         std::throw_with_nested(std::runtime_error("Unable to convert image using VA-API"));
     }
 
-    dst_image->sync = _thread_pool->schedule([this, dst_image, f = std::move(frame), input_preprocessors]() {
+    {
+        std::lock_guard<std::mutex> lock(_pending_submits_mutex);
+        ++_pending_submits;
+    }
+    _thread_pool->schedule([this, dst_image, f = std::move(frame), input_preprocessors]() {
+        // Counts the task as finished however it ends, and only after a failed frame has been reported.
+        auto finished = makeScopeGuard([this] {
+            std::lock_guard<std::mutex> lock(_pending_submits_mutex);
+            if (--_pending_submits == 0)
+                _pending_submits_done.notify_all();
+        });
         // Keep a reference: SubmitInference takes the frame, and a failed frame must still be reported downstream.
         IFrameBase::Ptr failed = f;
         try {
@@ -242,8 +254,15 @@ bool ImageInferenceAsync::IsQueueFull() {
 }
 
 void ImageInferenceAsync::Flush() {
-    if (_va_image_pool) {
-        _va_image_pool->Flush();
+    // Every frame scheduled so far must reach _inference before its Flush starts the last, partial batch. Wait without
+    // holding a lock that the tasks need. Bounded: a task stuck behind inference requests that never complete must not
+    // hang the pipeline's state change.
+    constexpr std::chrono::seconds kFlushTimeout{30};
+    {
+        std::unique_lock<std::mutex> lock(_pending_submits_mutex);
+        if (!_pending_submits_done.wait_for(lock, kFlushTimeout, [this] { return _pending_submits == 0; }))
+            GVA_ERROR("Flush: %zu VA-API pre-processing tasks did not finish in %ld s, giving up waiting for them",
+                      _pending_submits, static_cast<long>(kFlushTimeout.count()));
     }
     if (_inference) {
         _inference->Flush();

@@ -15,7 +15,9 @@
 #include "inference_backend/pre_proc.h"
 
 #include <atomic>
+#include <condition_variable>
 #include <map>
+#include <mutex>
 
 namespace InferenceBackend {
 
@@ -63,6 +65,12 @@ class ImageInferenceAsync : public ImageInference {
     ImageInference::Ptr _inference;
     ErrorHandlingFunc _error_handler;
     std::atomic<bool> _destroying{false};
+
+    // Submit tasks scheduled on _thread_pool that have not finished yet. Flush waits until there are none. Declared
+    // before _thread_pool so that they outlive it: its destructor waits for the running tasks, which update them.
+    size_t _pending_submits = 0;
+    std::mutex _pending_submits_mutex;
+    std::condition_variable _pending_submits_done;
 
     std::unique_ptr<ThreadPool> _thread_pool;
 
