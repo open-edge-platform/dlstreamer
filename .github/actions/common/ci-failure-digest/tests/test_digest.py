@@ -58,7 +58,7 @@ class DemoRunTest(unittest.TestCase):
         findings = self.job("make build").findings
         self.assertEqual(findings[0].title, "Compilation failed: 2 distinct error(s)")
         self.assertIn("gvadetect.cpp:128:17: error", findings[0].evidence[0])
-        self.assertTrue(any("Build tool reported failure" in f.title for f in findings))
+        self.assertFalse(any("Build tool reported failure" in f.title for f in findings))
 
     def test_unit_test_failure(self):
         finding = self.job("run unit tests").findings[0]
@@ -284,6 +284,60 @@ class ScopeTest(unittest.TestCase):
         functional.failures.append(digest.FailedTest("t", "ARL", "on_host", "ubuntu24", "1s"))
         self.assertIn("1/2 on_host platform(s)", digest.render([], functional, {}, 0) + "\n".join(
             digest._functional_section(functional)))  # pylint: disable=protected-access
+
+
+class DockerCompileFailureTest(unittest.TestCase):
+    SRC = "/home/dlstreamer/dlstreamer/src/monolithic/gst/common/logger_functions.cpp"
+    DOCKER_LOG = [
+        f"#61 18.58 {SRC}:19:30: error: 'x_missing' was not declared in this scope",
+        f"#61 18.59 {SRC}:20:12: error: 'y_typo' was not declared in this scope",
+        f"18.59 {SRC}:20:12: error: 'y_typo' was not declared in this scope",
+        "#61 18.59 cc1plus: all warnings being treated as errors",
+        "#61 19.05 make[1]: *** [CMakeFiles/Makefile2:2980: common/all] Error 2",
+        '#61 ERROR: process "/bin/bash -c cmake && make" did not complete successfully: exit code: 2',
+    ]
+
+    def job(self, name, steps=("Build",)):
+        return {"name": name, "html_url": f"https://x/{name}", "steps": [
+            {"name": step, "number": i + 1, "conclusion": "failure"} for i, step in enumerate(steps)]}
+
+    def test_buildkit_prefixes_are_stripped_and_duplicates_collapse(self):
+        report = digest.analyze_job(self.job("DLS BUILD: img"), self.DOCKER_LOG, digest.Functional())
+        compile_finding = report.findings[0]
+        self.assertEqual(compile_finding.title, "Compilation failed: 2 distinct error(s)")
+        self.assertTrue(compile_finding.evidence[0].startswith("/home/dlstreamer"))
+
+    def test_wrappers_do_not_repeat_the_compiler_output(self):
+        report = digest.analyze_job(self.job("DLS BUILD: img"), self.DOCKER_LOG, digest.Functional())
+        titles = [f.title for f in report.findings]
+        self.assertFalse(any(t.startswith("Build tool reported failure") for t in titles))
+        docker = next(f for f in report.findings if f.title.startswith("Docker build step failed"))
+        self.assertEqual(len(docker.evidence), 1)
+        self.assertTrue(docker.evidence[0].startswith("ERROR: process"))
+
+    def test_same_error_in_several_jobs_is_reported_once(self):
+        msvc = ["C:\\repo\\src\\monolithic\\gst\\common\\logger_functions.cpp(19,30): error C3861: 'x_missing': not found"]
+        reports = [
+            digest.analyze_job(self.job("Img A", ("Build", "Install", "Run tests")), self.DOCKER_LOG,
+                               digest.Functional()),
+            digest.analyze_job(self.job("Img B"), [line.replace("#61 ", "#64 ") for line in self.DOCKER_LOG],
+                               digest.Functional()),
+            digest.analyze_job(self.job("Windows"), msvc, digest.Functional()),
+        ]
+        markdown = digest.render(reports, digest.Functional(), {"run_id": "1", "run_url": "u"}, 0)
+        self.assertEqual(markdown.count("### Same root cause in"), 1)
+        self.assertIn("### Same root cause in 3 jobs: Compilation failed", markdown)
+        self.assertIn("2 later step(s) also failed (likely consequences): `Install`, `Run tests`", markdown)
+        self.assertEqual(markdown.count("logger_functions.cpp"), 2)
+
+    def test_different_errors_stay_in_separate_sections(self):
+        other = ["/a/src/other/file.cpp:5:1: error: boom"]
+        reports = [digest.analyze_job(self.job("Img A"), self.DOCKER_LOG, digest.Functional()),
+                   digest.analyze_job(self.job("Img B"), other, digest.Functional())]
+        markdown = digest.render(reports, digest.Functional(), {"run_id": "1", "run_url": "u"}, 0)
+        self.assertNotIn("Same root cause", markdown)
+        self.assertIn("### Img A", markdown)
+        self.assertIn("### Img B", markdown)
 
 
 class RealLogRegressionTest(unittest.TestCase):

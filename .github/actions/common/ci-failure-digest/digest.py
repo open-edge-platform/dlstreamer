@@ -72,6 +72,7 @@ class JobReport:
     cause: str
     findings: list = field(default_factory=list)
     later_failed: int = 0
+    later_steps: list = field(default_factory=list)
 
 
 @dataclass
@@ -142,8 +143,12 @@ def _plain(line):
     return _CMD_RE.sub("", line)
 
 
+# Docker BuildKit prefixes every output line with "#<step> <seconds> " (and repeats it without "#<step>" in its summary).
+_BUILDKIT_RE = re.compile(r"^(?:#\d+ (?:\d+\.\d+ )?|\d+\.\d+ )")
+
+
 def _trim(line, limit=MAX_LINE_LEN):
-    line = _plain(line)
+    line = _BUILDKIT_RE.sub("", _plain(line))
     return line if len(line) <= limit else line[: limit - 3] + "..."
 
 
@@ -347,7 +352,7 @@ BUILD_SIGNATURES = [
      r"Unable to find a match", "Package not found in the distro repository",
      "Check the package name/version for this distro release (or a mirror outage if it worked before).", 1),
     (r"ERROR: failed to solve|did not complete successfully", "Docker build step failed",
-     "The failing RUN command and its output are right above this line in the log.", 6),
+     "The failing RUN command and its output are right above this line in the log.", 0),
     (r"vcpkg.*(?:error|failed)|error: building .* failed", "vcpkg dependency build failed",
      "Open the vcpkg log mentioned near this line; usually a port/triplet or network issue.", 2),
     (r"ninja: build stopped|make(?:\[\d+\])?: \*\*\* .* Error \d+", "Build tool reported failure",
@@ -760,6 +765,8 @@ def analyze_job(job, lines, functional):
             finding.hint = "Probably a consequence of the repository outage above, not a wrong package name."
 
     code_findings = [f for f in findings if f.kind in ("build", "test", "scan") and not _is_demoted(f, bool(infra))]
+    if any(f.title.startswith("Compilation failed") for f in findings):
+        findings = [f for f in findings if f.title.split(" (x")[0] != "Build tool reported failure"]
     if not findings:
         findings.append(generic_failure(lines))
 
@@ -783,7 +790,7 @@ def analyze_job(job, lines, functional):
     url = job.get("html_url", "")
     step_url = f"{url}#step:{step['number']}:1" if url and step.get("number") else url
     return JobReport(name, url, step.get("name", ""), step_url, exit_code, cause, findings[:MAX_FINDINGS_PER_JOB],
-                     max(len(failed_steps) - 1, 0))
+                     max(len(failed_steps) - 1, 0), [s.get("name", "?") for s in failed_steps[1:]])
 
 
 # --------------------------------------------------------------------------- rendering
@@ -867,20 +874,68 @@ def render(reports, functional, info, omitted):
 
     out += _functional_section(functional)
 
+    groups = {}
     for rep in reports:
-        out += [SECTION, f"### {_cell(rep.name)}", "",
-                f"Failed step: [{_cell(rep.step or 'unknown')}]({rep.step_url})"
-                + (f" · exit code {rep.exit_code}" if rep.exit_code else "")
-                + (f" · {rep.later_failed} later step(s) also failed (likely consequences)" if rep.later_failed else "")
-                + f" · {_cell(rep.cause)}", ""]
-        for finding in rep.findings:
-            out.append(f"**{finding.kind}: {_cell(finding.title)}**")
-            if finding.evidence:
-                out += ["", _fence(finding.evidence)]
-            if finding.hint:
-                out += ["", f"_Next step:_ {finding.hint}"]
-            out.append("")
+        key = _group_key(rep)
+        if key:
+            groups.setdefault(key, []).append(rep)
+    done = set()
+    for rep in reports:
+        key = _group_key(rep)
+        members = groups.get(key, []) if key else []
+        if len(members) < 2:
+            out += [SECTION, f"### {_cell(rep.name)}", "", _job_line(rep), ""]
+            out += _render_findings(rep.findings)
+        elif key not in done:
+            done.add(key)
+            title = members[0].findings[0].title.split(" (x")[0]
+            out += [SECTION, f"### Same root cause in {len(members)} jobs: {_cell(title)}", ""]
+            out += [f"- [{_cell(m.name)}]({m.step_url}) - {_job_line(m, link=False)}" for m in members]
+            out += [""] + _render_findings(members[0].findings)
     return "\n".join(out) + "\n"
+
+
+_SRC_LOC_RE = re.compile(r"((?:src|include|tests|samples|python)/[^\s:()]+?)[:(](\d+)")
+
+
+def _group_key(report):
+    """Jobs with the same compiler error location or the same repository outage share one section."""
+    if not report.findings:
+        return None
+    first = report.findings[0]
+    if first.title.startswith("Compilation failed") and first.evidence:
+        match = _SRC_LOC_RE.search(first.evidence[0].replace("\\", "/"))
+        return f"compile:{match[1]}:{match[2]}" if match else None
+    if first.kind == "infra":
+        return "infra:" + first.title.split(" (x")[0]
+    return None
+
+
+def _job_line(rep, link=True):
+    parts = []
+    if link:
+        parts.append(f"Failed step: [{_cell(rep.step or 'unknown')}]({rep.step_url})")
+    else:
+        parts.append(f"failed step `{_cell(rep.step or 'unknown')}`")
+    if rep.exit_code:
+        parts.append(f"exit code {rep.exit_code}")
+    if rep.later_failed:
+        shown = ", ".join(f"`{_cell(s)}`" for s in rep.later_steps[:4]) + (", ..." if len(rep.later_steps) > 4 else "")
+        parts.append(f"{rep.later_failed} later step(s) also failed (likely consequences)" + (f": {shown}" if shown else ""))
+    parts.append(_cell(rep.cause))
+    return " · ".join(parts)
+
+
+def _render_findings(findings):
+    out = []
+    for finding in findings:
+        out.append(f"**{finding.kind}: {_cell(finding.title)}**")
+        if finding.evidence:
+            out += ["", _fence(finding.evidence)]
+        if finding.hint:
+            out += ["", f"_Next step:_ {finding.hint}"]
+        out.append("")
+    return out
 
 
 def cap_for_comment(markdown, run_url):
