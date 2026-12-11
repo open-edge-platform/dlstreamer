@@ -13,6 +13,7 @@
 #include "common/post_processor.h"
 
 #include <memory>
+#include <mutex>
 
 // Channel (GvaBaseInference) specific information. Contains C++ objects
 struct GvaBaseInferencePrivate {
@@ -22,6 +23,11 @@ struct GvaBaseInferencePrivate {
     dlstreamer::ContextPtr d3d11_device;
     // Decoder D3D12Device, if present
     dlstreamer::ContextPtr d3d12_device;
+
+    // GstVulkanInstance and GstVulkanDevice created to answer the Vulkan device context query of a decoder
+    GstObject *vk_instance = nullptr;
+    GstObject *vk_device = nullptr;
+    std::recursive_mutex vk_mutex;
 
     std::unique_ptr<InferenceBackend::BufferToImageMapper> buffer_mapper;
     // DRM format modifier of DMA-BUF input (from DMA_DRM caps), 0 (linear) otherwise
@@ -35,6 +41,13 @@ struct GvaBaseInferencePrivate {
     // Frames skipped in a row because their decoded surface could not be synchronised (see
     // InferenceImpl::SubmitImages). Only touched by the element's streaming thread.
     unsigned consecutive_frame_sync_failures = 0;
+
+    ~GvaBaseInferencePrivate() {
+        if (vk_device)
+            gst_object_unref(vk_device);
+        if (vk_instance)
+            gst_object_unref(vk_instance);
+    }
 };
 
 #endif // __cplusplus

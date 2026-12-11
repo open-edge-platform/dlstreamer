@@ -32,7 +32,16 @@ struct fourcc {
 
 namespace InferenceBackend {
 
-enum class MemoryType { ANY = 0, SYSTEM = 1, DMA_BUFFER = 2, VAAPI = 3, USM_DEVICE_POINTER = 4, D3D11 = 5, D3D12 = 6 };
+enum class MemoryType {
+    ANY = 0,
+    SYSTEM = 1,
+    DMA_BUFFER = 2,
+    VAAPI = 3,
+    USM_DEVICE_POINTER = 4,
+    D3D11 = 5,
+    D3D12 = 6,
+    VULKAN = 7
+};
 
 enum FourCC {
     FOURCC_RGBP_F32 = 0x07282024,
@@ -93,6 +102,9 @@ struct Image {
             uint32_t d3d12_subresource_index; // Subresource index of plane 0
             void *gst_d3d12_device;           // GstD3D12Device* from source pipeline
             void *gst_d3d12_memory;           // GstMemory* (carries the producer's fence)
+        };
+        struct {                     // if type==VULKAN
+            void *gst_vulkan_buffer; // GstBuffer* of GstVulkanImageMemory, referenced by the Image owner
         };
     };
     int dma_fd = -1; // if type==DMA_BUFFER

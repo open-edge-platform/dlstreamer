@@ -66,6 +66,10 @@ void EnableNpuDmabufStrides(ov::AnyMap &ov_params, const PreparedModel &prepared
 
 dlstreamer::OpenVINOContextPtr CreateRemoteContext(const std::string &device, MemoryType memory_type,
                                                    const dlstreamer::ContextPtr &app_context) {
+    // vulkan-surface-sharing: the caller made the context, its OpenCL context imports the pre-processing outputs
+    if (memory_type == MemoryType::VULKAN)
+        return std::dynamic_pointer_cast<dlstreamer::OpenVINOContext>(app_context);
+
     dlstreamer::OpenVINOContextPtr openvino_context;
     // FIXME: invert to reduce nesting
     if (IsDeviceGpu(device) && !IsDeviceMulti(device)) {
