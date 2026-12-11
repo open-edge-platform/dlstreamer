@@ -127,7 +127,7 @@ A good prompt should include:
 
 #### Example Prompts
 
-See the [example prompts in the DL Streamer Coding Agent repository](https://github.com/open-edge-platform/dlstreamer/tree/v2026.3.0/.github/skills/dlstreamer-coding-agent/example-prompt) for ready-to-use prompt templates, including:
+See the [example prompts in the DL Streamer Coding Agent repository](https://github.com/open-edge-platform/dlstreamer/tree/v2026.3.0/.github/skills/dlstreamer-coding-agent/example-prompts) for ready-to-use prompt templates, including:
 
 - **License Plate Recognition** — Detection + OCR pipeline with JSON and annotated video output
 - **Event-Based Smart NVR** — Person detection with triggered video recording
