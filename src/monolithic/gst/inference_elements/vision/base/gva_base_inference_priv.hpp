@@ -24,11 +24,17 @@ struct GvaBaseInferencePrivate {
     dlstreamer::ContextPtr d3d12_device;
 
     std::unique_ptr<InferenceBackend::BufferToImageMapper> buffer_mapper;
+    // DRM format modifier of DMA-BUF input (from DMA_DRM caps), 0 (linear) otherwise
+    uint64_t drm_modifier = 0;
 
     // Owner of the post-processor. GvaBaseInference::post_proc points to it. It is replaced when caps are renegotiated,
     // frames that are still being processed keep the one they started with until they are done.
     // Guarded by the object lock of the element.
     std::shared_ptr<post_processing::PostProcessor> post_proc;
+
+    // Frames skipped in a row because their decoded surface could not be synchronised (see
+    // InferenceImpl::SubmitImages). Only touched by the element's streaming thread.
+    unsigned consecutive_frame_sync_failures = 0;
 };
 
 #endif // __cplusplus
