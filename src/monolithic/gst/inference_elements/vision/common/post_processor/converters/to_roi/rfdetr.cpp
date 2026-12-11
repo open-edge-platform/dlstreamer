@@ -293,7 +293,8 @@ TensorsTable RFDETRSegConverter::convert(const OutputBlobs &output_blobs) {
                             dst[col] = sigmoid(src[col]);
                     }
 
-                    GstStructure *tensor = gst_structure_copy(getModelProcOutputInfo().get());
+                    detected_object.tensors.push_back(gst_structure_copy(getModelProcOutputInfo().get()));
+                    GstStructure *tensor = detected_object.tensors.back();
                     gst_structure_set_name(tensor, "rfdetr_seg");
                     gst_structure_set(tensor, "precision", G_TYPE_INT, GVA_PRECISION_FP32, NULL);
                     gst_structure_set(tensor, "format", G_TYPE_STRING, GVA::TENSOR_FORMAT_INSTANCE_SEGMENTATION, NULL);
@@ -311,10 +312,9 @@ TensorsTable RFDETRSegConverter::convert(const OutputBlobs &output_blobs) {
 
                     copy_buffer_to_structure(tensor, reinterpret_cast<const void *>(cropped.data()),
                                              crop_size * sizeof(float));
-                    detected_object.tensors.push_back(tensor);
                 }
 
-                objects.push_back(detected_object);
+                objects.push_back(std::move(detected_object));
             }
         }
 
