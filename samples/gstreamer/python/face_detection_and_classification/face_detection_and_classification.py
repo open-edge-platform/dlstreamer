@@ -12,23 +12,12 @@ from pathlib import Path
 
 import gi
 
-sys.path.insert(
-    0,
-    os.path.dirname(
-        os.path.dirname(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        )
-    ),
-)
 # pylint: disable-next=wrong-import-position
-from shared_utils import download_https
-
 gi.require_version("Gst", "1.0")
 gi.require_version("GstAnalytics", "1.0")
 # pylint: disable-next=no-name-in-module, wrong-import-position
 from gi.repository import Gst
 
-DEFAULT_VIDEO_URL = "https://videos.pexels.com/video-files/18553046/18553046-hd_1280_720_30fps.mp4"
 DEFAULT_DETECTION_MODEL_REL = (
     "public/arnabdhar_YOLOv8-Face-Detection/FP16/"
     "arnabdhar_YOLOv8-Face-Detection.xml"
@@ -58,7 +47,7 @@ def parse_args(args):
     parser = argparse.ArgumentParser(
         description="Run face detection + classification using pre-exported OpenVINO models."
     )
-    parser.add_argument("--input", default=None, help="Path to input video file")
+    parser.add_argument("--input", required=True, help="Path to input video file")
     parser.add_argument("--device", default="GPU", help="Inference device: CPU, GPU or NPU")
     parser.add_argument("--output", default="file", help="Output mode: file or json")
     parser.add_argument(
@@ -71,26 +60,17 @@ def parse_args(args):
         default=None,
         help="Path to the age/gender/classification OpenVINO model XML (default: $MODELS_PATH/" + DEFAULT_CLASSIFICATION_MODEL_REL + ")",
     )
+    parser.add_argument("eos_frame", nargs="?", type=int, default=0, help="Stop after N decoded buffers (default: disabled)")
     parsed = parser.parse_args(args[1:])
-    return parsed.input, parsed.device, parsed.output, parsed.det_model, parsed.cls_model
+    return parsed.input, parsed.device, parsed.output, parsed.det_model, parsed.cls_model, parsed.eos_frame
 
 
 def prepare_input_video(input_arg):
-    """Prepare the input video, downloading the default clip if needed."""
-    runtime_dir = get_runtime_dir()
-
-    if input_arg:
-        if not os.path.isfile(input_arg):
-            sys.stderr.write("Input video file does not exist\n")
-            sys.exit(1)
-        return input_arg
-
-    input_video = os.path.join(runtime_dir, "default_video.mp4")
-    if not os.path.isfile(input_video):
-        print("\nNo input provided. Downloading default video...\n")
-        download_https(DEFAULT_VIDEO_URL, input_video, {"videos.pexels.com"})
-
-    return input_video
+    """Validate the required local input video file."""
+    if not input_arg or not os.path.isfile(input_arg):
+        sys.stderr.write(f"Input video file does not exist: {input_arg}\n")
+        sys.exit(1)
+    return input_arg
 
 
 def pipeline_loop(pipeline):
@@ -115,7 +95,7 @@ def pipeline_loop(pipeline):
     pipeline.set_state(Gst.State.NULL)
 
 
-def main(input_video, device, output, detection_model_path, classification_model_path):
+def main(input_video, device, output, detection_model_path, classification_model_path, eos_frame):
     """Build and run the DL Streamer GStreamer pipeline."""
     models_path = os.environ.get("MODELS_PATH", "./models")
     runtime_dir = get_runtime_dir()
@@ -150,9 +130,10 @@ def main(input_video, device, output, detection_model_path, classification_model
             f"filesink location={output_file}"
         )
 
+    eos_element = f"identity eos-after={eos_frame} ! " if eos_frame > 0 else ""
     pipeline_string = (
         f"filesrc location={input_video} ! decodebin3 ! "
-        f"gvadetect model={ov_detection_model_path} device={device} batch-size=4 ! queue ! "
+        f"{eos_element}gvadetect model={ov_detection_model_path} device={device} batch-size=4 ! queue ! "
         f"gvaclassify model={ov_classification_model_path} device={device} batch-size=4 ! queue ! "
         f"{sink}"
     )
@@ -165,6 +146,6 @@ def main(input_video, device, output, detection_model_path, classification_model
 
 
 if __name__ == "__main__":
-    input_argument, device_argument, output_argument, det_model, cls_model = parse_args(sys.argv)
+    input_argument, device_argument, output_argument, det_model, cls_model, eos_frame = parse_args(sys.argv)
     video_path = prepare_input_video(input_argument)
-    sys.exit(main(video_path, device_argument, output_argument, det_model, cls_model))
+    sys.exit(main(video_path, device_argument, output_argument, det_model, cls_model, eos_frame))

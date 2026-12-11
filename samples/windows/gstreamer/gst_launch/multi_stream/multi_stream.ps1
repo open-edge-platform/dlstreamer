@@ -5,7 +5,7 @@
 # ==============================================================================
 
 param(
-    [string]$InputSource = "DEFAULT",
+    [string]$InputSource = "",
     [string]$DeviceStream12 = "",
     [string]$DeviceStream34 = "",
     [string]$Model1 = "",
@@ -24,8 +24,7 @@ if ($InputSource -eq "--help" -or $InputSource -eq "-h") {
     Write-Host "Usage: multi_stream.ps1 [-InputSource <path>] [-DeviceStream12 <device>] [-DeviceStream34 <device>] [-Model1 <model>] [-Model2 <model>] [-Precision <precision>] [-OutputType <type>] [-FrameLimiter <element>]"
     Write-Host ""
     Write-Host "Parameters:"
-    Write-Host "  -InputSource     Input source (default: Pexels video URL)"
-    Write-Host "                   Use 'DEFAULT' for default video"
+    Write-Host "  -InputSource     Required local video path or URI"
     Write-Host "  -DeviceStream12  Device for stream 1 & 2 (default: CPU). Supported: CPU, GPU, NPU"
     Write-Host "  -DeviceStream34  Device for stream 3 & 4 (default: GPU). Supported: CPU, GPU, NPU"
     Write-Host "  -Model1          Model for stream 1 & 2 (default: yolov8s)"
@@ -59,9 +58,9 @@ if (-not $env:MODELS_PATH) {
 }
 Write-Host "MODELS_PATH: $env:MODELS_PATH"
 
-# Handle default input source
-if ($InputSource -eq "DEFAULT" -or $InputSource -eq ".") {
-    $InputSource = "https://videos.pexels.com/video-files/1192116/1192116-sd_640_360_30fps.mp4"
+if ([string]::IsNullOrWhiteSpace($InputSource)) {
+    Write-Host "ERROR: Input source is required. Pass -InputSource with a local video path or URL." -ForegroundColor Red
+    exit 1
 }
 
 # Determine operation mode: new (dual-device) or legacy (single-device)
@@ -142,8 +141,11 @@ function Get-DeviceConfig {
 
     if ($DeviceName -eq "CPU") {
         $PreprocBackend = "opencv"
+    } elseif ($DeviceName -like "GPU*") {
+        # GPU passes the pre-processed frame to OpenVINO in GPU memory; NPU does not support it
+        $PreprocBackend = "d3d12-surface-sharing"
     } else {
-        $PreprocBackend = "d3d11"
+        $PreprocBackend = "d3d12"
     }
 
     # Set sink element based on output type and device
@@ -158,7 +160,11 @@ function Get-DeviceConfig {
             if ($DeviceName -eq "CPU") {
                 $SinkBase = "gvawatermark ! videoconvert ! x264enc ! h264parse ! mp4mux"
             } else {
-                $SinkBase = "d3d11convert ! gvawatermark ! mfh264enc ! h264parse ! mp4mux"
+                # d3d12h264enc only exists on GPUs with D3D12 video encode; its default rate control
+                # (vbr) produces broken streams on some drivers, so constant QP is used.
+                gst-inspect-1.0 d3d12h264enc *> $null
+                $Encoder = if ($LASTEXITCODE -eq 0) { "d3d12h264enc rate-control=cqp" } else { "d3d12download ! mfh264enc" }
+                $SinkBase = "d3d12convert ! gvawatermark ! $Encoder ! h264parse ! mp4mux"
             }
         }
         default {

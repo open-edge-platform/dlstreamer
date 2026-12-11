@@ -59,11 +59,14 @@ std::vector<vas::ot::DetectedObject> convertRoisToDetectedObjects(std::vector<GV
 }
 
 void append(GVA::VideoFrame &video_frame, const vas::ot::Object &tracked_object, const std::string &label,
-            double confidence) {
+            const VasWrapper::TrackState &state, const TrackHistory::Timestamps &times) {
     auto roi = video_frame.add_region(tracked_object.rect.x, tracked_object.rect.y, tracked_object.rect.width,
-                                      tracked_object.rect.height, label, confidence);
+                                      tracked_object.rect.height, label, state.confidence);
     roi.detection().set_int("label_id", tracked_object.class_label);
-    roi.set_object_id(tracked_object.tracking_id);
+    // add_tensor takes ownership of the structure, so attach a copy and keep the original for later frames
+    for (const auto &tensor : state.tensors)
+        roi.add_tensor(GVA::Tensor(gst_structure_copy(tensor.get())));
+    roi.set_object_id(tracked_object.tracking_id, times.first_seen, times.last_seen);
 }
 
 } // namespace
@@ -174,9 +177,11 @@ Tracker::Tracker(const std::string &device, vas::ot::TrackingType tracking_type,
     _impl->init(std::move(builder), tracking_type);
 }
 
-void Tracker::track(dls::FramePtr buffer, GVA::VideoFrame &frame_meta) {
+void Tracker::track(dls::FramePtr buffer, GVA::VideoFrame &frame_meta, GstBuffer *gst_buffer) {
     if (!buffer)
         throw std::invalid_argument("buffer is nullptr");
+    if (!gst_buffer)
+        throw std::invalid_argument("gst_buffer is nullptr");
 
     std::vector<vas::ot::Object> tracked_objects;
     auto regions = frame_meta.regions();
@@ -188,33 +193,46 @@ void Tracker::track(dls::FramePtr buffer, GVA::VideoFrame &frame_meta) {
         throw std::runtime_error("Track: error while tracking objects");
     }
 
-    // Tracker itself does not produce confidence, so for objects without associated detection on this frame
-    // the confidence of the last detection associated with the same track is carried forward.
-    std::unordered_map<uint64_t, double> alive_confidences;
+    // Tracker itself only produces bounding boxes, so for objects without associated detection on this frame
+    // the confidence and tensors (e.g. keypoints) of the last detection associated with the same track are
+    // carried forward.
+    const GstClockTime pts = GST_BUFFER_PTS(gst_buffer);
+    std::unordered_map<uint64_t, TrackState> alive_states;
     for (const auto &tracked_object : tracked_objects) {
         const bool associated = tracked_object.association_idx != NO_ASSOCIATION;
-        double confidence = 0.0;
+        TrackState state;
         if (associated) {
-            confidence = regions[tracked_object.association_idx].confidence();
+            GVA::RegionOfInterest &region = regions[tracked_object.association_idx];
+            state.confidence = region.confidence();
+            for (const GVA::Tensor &tensor : region.tensors()) {
+                if (!tensor.is_detection())
+                    state.tensors.emplace_back(gst_structure_copy(tensor.gst_structure()));
+            }
         } else {
-            auto it = confidences.find(tracked_object.tracking_id);
-            if (it != confidences.end())
-                confidence = it->second;
+            auto it = track_states.find(tracked_object.tracking_id);
+            if (it != track_states.end())
+                state = std::move(it->second);
         }
-        alive_confidences[tracked_object.tracking_id] = confidence;
 
-        if (tracked_object.status == vas::ot::TrackingStatus::LOST)
-            continue;
-        if (associated) {
-            regions[tracked_object.association_idx].set_object_id(tracked_object.tracking_id);
+        if (tracked_object.status != vas::ot::TrackingStatus::LOST) {
+            const auto times = history.touch(tracked_object.tracking_id, pts);
+            if (associated) {
+                regions[tracked_object.association_idx].set_object_id(tracked_object.tracking_id, times.first_seen,
+                                                                      times.last_seen);
+            } else {
+                auto it = labels.find(tracked_object.class_label);
+                std::string label = it != labels.end() ? it->second : std::string();
+                append(frame_meta, tracked_object, label, state, times);
+            }
         } else {
-            auto it = labels.find(tracked_object.class_label);
-            std::string label = it != labels.end() ? it->second : std::string();
-            append(frame_meta, tracked_object, label, confidence);
+            // VAS does not reuse ids of lost objects
+            history.report_lost(gst_buffer, tracked_object.tracking_id);
+            history.forget(tracked_object.tracking_id);
         }
+        alive_states[tracked_object.tracking_id] = std::move(state);
     }
     // Drop entries of tracks that are no longer reported by the tracker
-    confidences = std::move(alive_confidences);
+    track_states = std::move(alive_states);
 }
 
 } // namespace VasWrapper

@@ -5,7 +5,7 @@
 # ==============================================================================
 
 param(
-    [string]$InputSource = "DEFAULT",
+    [string]$InputSource = "",
     [string]$Device = "CPU",
     [string]$OutputType = "display",
     [string]$RoiCoords = "",
@@ -19,15 +19,14 @@ if ($InputSource -eq "--help" -or $InputSource -eq "-h") {
     Write-Host "Usage: gvaattachroi_sample.ps1 [-InputSource <path>] [-Device <device>] [-OutputType <type>] [-RoiCoords <coords>] [-Model <model>] [-Precision <precision>] [-FrameLimiter <element>]"
     Write-Host ""
     Write-Host "Parameters:"
-    Write-Host "  -InputSource    Input source (default: Pexels video URL)"
-    Write-Host "                  Use 'DEFAULT' for default video"
+    Write-Host "  -InputSource    Required local file path or URI"
     Write-Host "  -Device         Device (default: CPU). Supported: CPU, GPU, NPU"
     Write-Host "  -OutputType     Output type (default: display). Supported: display, json, fps, display-and-json"
     Write-Host "  -RoiCoords      ROI coordinates in format: x_top_left,y_top_left,x_bottom_right,y_bottom_right"
     Write-Host "                  Example: '100,150,200,300'"
     Write-Host "                  If not specified, uses roi_list.json file"
     Write-Host "  -Model          Model name (default: yolov8s)"
-    Write-Host "  -Precision      Model precision (default: FP16). Supported: FP16, FP16, INT8"
+    Write-Host "  -Precision      Model precision (default: FP16). Supported: FP32, FP16, INT8"
     Write-Host "  -FrameLimiter   Optional GStreamer element to add after decode (e.g., ' ! identity eos-after=1000')"
     Write-Host ""
     exit 0
@@ -40,9 +39,9 @@ if (-not $env:MODELS_PATH) {
 }
 Write-Host "MODELS_PATH: $env:MODELS_PATH"
 
-# Handle default input source
-if ($InputSource -eq "DEFAULT" -or $InputSource -eq ".") {
-    $InputSource = "https://videos.pexels.com/video-files/1192116/1192116-sd_640_360_30fps.mp4"
+if ([string]::IsNullOrWhiteSpace($InputSource)) {
+    Write-Host "ERROR: Input source is required. Pass -InputSource with a local video path or URL." -ForegroundColor Red
+    exit 1
 }
 
 # Set model path
@@ -67,7 +66,8 @@ if ($InputSource -match "://") {
 if ($Device -eq "CPU") {
     $PREPROC_BACKEND = "opencv"
 } else {
-    $PREPROC_BACKEND = "d3d11"
+    # GPU passes the pre-processed frame to OpenVINO in GPU memory; NPU and AUTO do not support it
+    $PREPROC_BACKEND = if ($Device -like "GPU*") { "d3d12-surface-sharing" } else { "d3d12" }
 }
 
 # Set sink element based on output type
@@ -83,7 +83,7 @@ switch ($OutputType) {
         if ($Device -eq "CPU") {
             $SINK_STR = "gvawatermark ! videoconvert ! gvafpscounter ! autovideosink sync=false"
         } else {
-            $SINK_STR = "d3d11convert ! gvawatermark ! videoconvert ! gvafpscounter ! d3d11videosink sync=false"
+            $SINK_STR = "d3d12convert ! gvawatermark ! gvafpscounter ! d3d12videosink sync=false"
         }
     }
     "display-and-json" {
@@ -91,7 +91,7 @@ switch ($OutputType) {
         if ($Device -eq "CPU") {
             $SINK_STR = "gvawatermark ! gvametaconvert add-tensor-data=true ! gvametapublish file-format=json-lines file-path=output.json ! videoconvert ! gvafpscounter ! autovideosink sync=false"
         } else {
-            $SINK_STR = "d3d11convert ! gvawatermark ! gvametaconvert add-tensor-data=true ! gvametapublish file-format=json-lines file-path=output.json ! videoconvert ! gvafpscounter ! d3d11videosink sync=false"
+            $SINK_STR = "d3d12convert ! gvawatermark ! gvametaconvert add-tensor-data=true ! gvametapublish file-format=json-lines file-path=output.json ! gvafpscounter ! d3d12videosink sync=false"
         }
     }
     default {

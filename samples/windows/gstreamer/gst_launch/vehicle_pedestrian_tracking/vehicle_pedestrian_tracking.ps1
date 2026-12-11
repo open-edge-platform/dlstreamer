@@ -5,7 +5,7 @@
 # ==============================================================================
 
 param(
-    [string]$InputSource = "https://github.com/intel-iot-devkit/sample-videos/raw/master/person-bicycle-car-detection.mp4",
+    [string]$InputSource = "",
     [int]$DetectionInterval = 3,
     [string]$Device = "AUTO",
     [string]$OutputType = "display",
@@ -19,7 +19,7 @@ if ($InputSource -eq "--help" -or $InputSource -eq "-h") {
     Write-Host "Usage: vehicle_pedestrian_tracking.ps1 [-InputSource <path>] [-DetectionInterval <interval>] [-Device <device>] [-OutputType <type>] [-TrackingType <type>] [-JsonFile <file>] [-FrameLimiter <element>]"
     Write-Host ""
     Write-Host "Parameters:"
-    Write-Host "  -InputSource        Input source (default: GitHub sample video URL)"
+    Write-Host "  -InputSource        Required input video file path or URL"
     Write-Host "  -DetectionInterval  Object detection interval (default: 3). 1 means detection every frame, 2 means every second frame, etc."
     Write-Host "  -Device             Device (default: AUTO). Supported: AUTO, CPU, GPU, NPU"
     Write-Host "  -OutputType         Output type (default: display). Supported: display, display-async, fps, json, display-and-json, file"
@@ -28,6 +28,11 @@ if ($InputSource -eq "--help" -or $InputSource -eq "-h") {
     Write-Host "  -FrameLimiter       Optional GStreamer element to add after decode (e.g., ' ! identity eos-after=1000')"
     Write-Host ""
     exit 0
+}
+
+if ([string]::IsNullOrWhiteSpace($InputSource)) {
+    Write-Host "ERROR: Input source is required. Pass -InputSource with a local video path or URL." -ForegroundColor Red
+    exit 1
 }
 
 # Check MODELS_PATH
@@ -59,8 +64,14 @@ if ($Device -eq "CPU") {
     $PREPROC_BACKEND = "opencv"
 } else {
     $DECODE_ELEMENT = "decodebin3"
-    $PREPROC_BACKEND = "d3d11"
+    # GPU passes the pre-processed frame to OpenVINO in GPU memory; NPU and AUTO do not support it
+    $PREPROC_BACKEND = if ($Device -like "GPU*") { "d3d12-surface-sharing" } else { "d3d12" }
 }
+
+# d3d12h264enc only exists on GPUs with D3D12 video encode; its default rate control (vbr)
+# produces broken streams on some drivers, so constant QP is used.
+gst-inspect-1.0 d3d12h264enc *> $null
+$ENCODER = if ($LASTEXITCODE -eq 0) { "d3d12h264enc rate-control=cqp" } else { "d3d12download ! mfh264enc" }
 
 # Set sink element based on output type
 switch ($OutputType) {
@@ -72,21 +83,21 @@ switch ($OutputType) {
         if ($Device -eq "CPU") {
             $SINK_ELEMENT = "videoconvert ! gvawatermark ! gvafpscounter ! openh264enc ! h264parse ! mp4mux ! filesink location=$OUTPUT_FILE"
         } else {
-            $SINK_ELEMENT = "d3d11convert ! gvawatermark ! gvafpscounter ! mfh264enc ! h264parse ! mp4mux ! filesink location=$OUTPUT_FILE"
+            $SINK_ELEMENT = "d3d12convert ! gvawatermark ! gvafpscounter ! $ENCODER ! h264parse ! mp4mux ! filesink location=$OUTPUT_FILE"
         }
     }
     "display" {
         if ($Device -eq "CPU") {
             $SINK_ELEMENT = "gvawatermark ! videoconvert ! gvafpscounter ! autovideosink"
         } else {
-            $SINK_ELEMENT = "d3d11convert ! gvawatermark ! videoconvert ! gvafpscounter ! d3d11videosink"
+            $SINK_ELEMENT = "d3d12convert ! gvawatermark ! gvafpscounter ! d3d12videosink"
         }
     }
     "display-async" {
         if ($Device -eq "CPU") {
             $SINK_ELEMENT = "gvawatermark ! videoconvert ! gvafpscounter ! autovideosink sync=false"
         } else {
-            $SINK_ELEMENT = "d3d11convert ! gvawatermark ! videoconvert ! gvafpscounter ! d3d11videosink sync=false"
+            $SINK_ELEMENT = "d3d12convert ! gvawatermark ! gvafpscounter ! d3d12videosink sync=false"
         }
     }
     "fps" {
@@ -101,7 +112,7 @@ switch ($OutputType) {
         if ($Device -eq "CPU") {
             $SINK_ELEMENT = "gvawatermark ! gvametaconvert ! gvametapublish file-format=json-lines file-path=$JsonFile ! videoconvert ! gvafpscounter ! autovideosink sync=false"
         } else {
-            $SINK_ELEMENT = "d3d11convert ! gvawatermark ! gvametaconvert ! gvametapublish file-format=json-lines file-path=$JsonFile ! videoconvert ! gvafpscounter ! d3d11videosink sync=false"
+            $SINK_ELEMENT = "d3d12convert ! gvawatermark ! gvametaconvert ! gvametapublish file-format=json-lines file-path=$JsonFile ! gvafpscounter ! d3d12videosink sync=false"
         }
     }
     default {

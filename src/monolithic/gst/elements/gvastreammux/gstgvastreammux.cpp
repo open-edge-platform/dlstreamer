@@ -5,6 +5,7 @@
  ******************************************************************************/
 
 #include "gstgvastreammux.h"
+#include "gva_caps.h"
 #include <gst/analytics/gstanalyticsbatchmeta.h>
 
 #include <cstdlib>
@@ -67,8 +68,7 @@ GType gst_gva_streammux_output_mode_get_type(void) {
 /* Pad templates */
 #define STREAMMUX_VIDEO_CAPS                                                                                           \
     GST_VIDEO_CAPS_MAKE("{ BGRx, BGRA, BGR, NV12, I420, RGB, RGBA, RGBx }")                                            \
-    "; " GST_VIDEO_CAPS_MAKE_WITH_FEATURES("memory:VAMemory", "{ NV12 }") "; " GST_VIDEO_CAPS_MAKE_WITH_FEATURES(      \
-        "memory:DMABuf", "{ DMA_DRM }") "; "
+    "; " DMA_BUFFER_CAPS VAMEMORY_CAPS D3D11MEMORY_CAPS D3D12MEMORY_CAPS
 
 /* Non-video sources accepted on sink pads (e.g. lidar from g3dlidarparse,
  * processed radar). */
@@ -270,6 +270,7 @@ static void gst_gva_streammux_init(GstGvaStreammux *mux) {
     mux->current_caps = NULL;
     mux->caps_negotiated = FALSE;
     mux->events_pushed = FALSE;
+    mux->eos_forwarded = FALSE;
     mux->caps_change_error_posted = FALSE;
     mux->anchor_regression_warned = FALSE;
     mux->segment_sent = FALSE;
@@ -712,6 +713,7 @@ static GstStateChangeReturn gst_gva_streammux_change_state(GstElement *element, 
         mux->segment_adopted = FALSE;
         mux->caps_negotiated = FALSE;
         mux->events_pushed = FALSE;
+        mux->eos_forwarded = FALSE;
         mux->flushing = FALSE;
         mux->last_output_time = GST_CLOCK_TIME_NONE;
         mux->batch_anchor_pts = GST_CLOCK_TIME_NONE;
@@ -993,16 +995,52 @@ static gboolean gst_gva_streammux_sink_event(GstPad *pad, GstObject *parent, Gst
         ret = TRUE;
         break;
     }
-    case GST_EVENT_STREAM_START:
+    case GST_EVENT_STREAM_START: {
         /* Consume it. The muxer presents one stream assembled from several, and
          * sends its own stream-start with its own id when it negotiates.
          * Letting the default handler forward each sink pad's as well stacks
          * them on the source pad -- four of them for two sources -- and leaves
          * downstream with whichever id happened to arrive last. */
         GST_DEBUG_OBJECT(mux, "Consuming stream-start from %s", GST_PAD_NAME(pad));
+
+        /* After EOS, a stream-start begins a new stream on this pad: an
+         * upstream that was restarted, a source that reconnected. GStreamer
+         * clears the pad's EOS flag on it and lets data through again, so the
+         * pad has to be live again here too. Left marked EOS, its buffers were
+         * batched only when they happened to be queued, no batch waited for
+         * it, a stall went unnoticed, and once every other source finished the
+         * stream was ended underneath it.
+         *
+         * Not once EOS has gone downstream, though: that output is over. */
+        gboolean restarted = FALSE;
+        gboolean too_late = FALSE;
+        guint pad_index = 0;
+        g_mutex_lock(&mux->lock);
+        GvaStreammuxPadData *pdata = get_pad_data(mux, pad);
+        if (pdata && pdata->eos) {
+            pad_index = pdata->pad_index;
+            if (mux->eos_forwarded) {
+                too_late = TRUE;
+            } else {
+                pdata->eos = FALSE;
+                pdata->idle_windows = 0;
+                restarted = TRUE;
+                g_cond_broadcast(&mux->cond);
+            }
+        }
+        g_mutex_unlock(&mux->lock);
+
+        if (restarted)
+            GST_INFO_OBJECT(mux, "Pad sink_%u started a new stream after EOS; batching it again", pad_index);
+        if (too_late)
+            GST_WARNING_OBJECT(mux,
+                               "Pad sink_%u started a new stream after the output had already ended; "
+                               "flush or restart the pipeline to batch it",
+                               pad_index);
         gst_event_unref(event);
         ret = TRUE;
         break;
+    }
     case GST_EVENT_SEGMENT: {
         GstSegment seg;
         GstSegment src_segment;
@@ -1166,6 +1204,7 @@ static gboolean gst_gva_streammux_sink_event(GstPad *pad, GstObject *parent, Gst
             }
             mux->batch_anchor_pts = GST_CLOCK_TIME_NONE;
             mux->last_pushed_batch_pts = GST_CLOCK_TIME_NONE;
+            mux->eos_forwarded = FALSE;
             mux->segment_adopted = FALSE;
             gst_segment_init(&mux->segment, GST_FORMAT_TIME);
             flushed_segment = mux->segment;
@@ -1238,6 +1277,15 @@ static GstFlowReturn gst_gva_streammux_chain(GstPad *pad, GstObject *parent, Gst
         return GST_FLOW_FLUSHING;
     }
 
+    /* The output has ended, so nothing would ever take this buffer off the
+     * queue: a source that started a new stream afterwards would fill it and
+     * then block on back-pressure for good. Tell it the stream is over. */
+    if (mux->eos_forwarded) {
+        g_mutex_unlock(&mux->lock);
+        gst_buffer_unref(buf);
+        return GST_FLOW_EOS;
+    }
+
     if (sync_mode != GVA_STREAMMUX_SYNC_MODE_NONE)
         normalize_buffer_pts(mux, pdata, buf);
 
@@ -1246,7 +1294,8 @@ static GstFlowReturn gst_gva_streammux_chain(GstPad *pad, GstObject *parent, Gst
      * The lock is dropped while waiting, so the pad data has to be looked up
      * again on every wake-up: release_pad can free it in the meantime, and
      * this loop would otherwise go straight back to reading the freed queue. */
-    while (g_queue_get_length(&pdata->buffer_queue) >= mux->max_queue_size && !mux->flushing && !pdata->released) {
+    while (g_queue_get_length(&pdata->buffer_queue) >= mux->max_queue_size && !mux->flushing && !pdata->released &&
+           !mux->eos_forwarded) {
         g_cond_wait(&mux->cond, &mux->lock);
         pdata = get_pad_data(mux, pad);
         if (!pdata) {
@@ -1261,6 +1310,11 @@ static GstFlowReturn gst_gva_streammux_chain(GstPad *pad, GstObject *parent, Gst
         g_mutex_unlock(&mux->lock);
         gst_buffer_unref(buf);
         return GST_FLOW_FLUSHING;
+    }
+    if (mux->eos_forwarded) {
+        g_mutex_unlock(&mux->lock);
+        gst_buffer_unref(buf);
+        return GST_FLOW_EOS;
     }
 
     /* Late buffers are not discarded here. The batching loop discards the
@@ -1697,6 +1751,7 @@ static void gst_gva_streammux_output_loop(gpointer user_data) {
                 caps = gst_caps_from_string(STREAMMUX_BATCH_CAPS);
             mux->send_stream_start = FALSE;
             mux->segment_sent = TRUE;
+            mux->eos_forwarded = TRUE;
             g_mutex_unlock(&mux->lock);
 
             GST_INFO_OBJECT(mux, "All pads reached EOS before any caps; ending the stream");
@@ -1784,6 +1839,7 @@ static void gst_gva_streammux_output_loop(gpointer user_data) {
         if (!any_buffer) {
             /* All pads EOS and no remaining buffers -> send EOS downstream */
             if (mux->num_sink_pads > 0 && count_eos_pads(mux) >= mux->num_sink_pads) {
+                mux->eos_forwarded = TRUE;
                 g_mutex_unlock(&mux->lock);
                 gst_pad_push_event(mux->srcpad, gst_event_new_eos());
                 gst_pad_pause_task(mux->srcpad);
@@ -1799,40 +1855,66 @@ static void gst_gva_streammux_output_loop(gpointer user_data) {
         mux->batch_start_real_time = g_get_monotonic_time();
     }
 
-    /* Phase 2: Wait for other pads to contribute within timeout */
+    /* Phase 2: Wait, up to max-wait-time, for the pads that have nothing queued.
+     *
+     * An empty queue is the only thing worth waiting for. A pad that already
+     * has a head buffer either matches the anchor or cannot join this batch at
+     * all: the wait only adds buffers behind the head, and only the head is
+     * collected. Waiting for such a pad used to cost the full max-wait-time for
+     * nothing, on every batch once sources sit further apart in time than
+     * pts-tolerance. Free-running cameras do, since their frame phases are
+     * arbitrary, and every source was then held to about one frame per
+     * max-wait-time.
+     *
+     * What arrives during the wait can also move the anchor back. A pad that
+     * had nothing queued when the anchor was chosen may deliver a buffer from
+     * before it. That buffer cannot join a batch built around the later
+     * anchor, and once that batch is pushed it is behind the batch and is
+     * discarded as stale. So it becomes the anchor instead, as if it had
+     * arrived in time, provided it is not stale already. */
     gint64 deadline = mux->batch_start_real_time + (gint64)(mux->max_wait_time / 1000);
 
-    guint contributing_count = 0;
     guint eligible_pads = 0;
     gboolean timed_out = FALSE;
 
     while (!mux->flushing) {
-        contributing_count = 0;
         eligible_pads = 0;
+        guint empty_pads = 0;
+        GstClockTime earliest = GST_CLOCK_TIME_NONE;
 
         for (guint i = 0; i < mux->pad_data->len; i++) {
             GvaStreammuxPadData *pdata = (GvaStreammuxPadData *)g_ptr_array_index(mux->pad_data, i);
             /* A drained EOS pad is no longer eligible; an EOS pad that still has
-             * queued buffers must be waited on like any live pad. */
+             * queued buffers is, like any live pad. */
             if (!pdata || (pdata->eos && g_queue_is_empty(&pdata->buffer_queue)))
                 continue;
+            /* The earliest head is taken across every pad, as in Phase 1. */
+            GvaStreammuxQueueItem *head = (GvaStreammuxQueueItem *)g_queue_peek_head(&pdata->buffer_queue);
+            if (head) {
+                GstClockTime pts = GST_BUFFER_PTS(head->buffer);
+                if (GST_CLOCK_TIME_IS_VALID(pts) &&
+                    (!GST_CLOCK_TIME_IS_VALID(mux->last_pushed_batch_pts) || pts >= mux->last_pushed_batch_pts) &&
+                    (!GST_CLOCK_TIME_IS_VALID(earliest) || pts < earliest))
+                    earliest = pts;
+            }
             /* A pad that is not delivering, or is delivering only arrears, is
              * still collected below whenever it has something that matches --
              * it just stops the batch waiting on it. */
             if (pdata->state != GVA_STREAMMUX_PAD_ACTIVE)
                 continue;
             eligible_pads++;
-            GvaStreammuxQueueItem *head = (GvaStreammuxQueueItem *)g_queue_peek_head(&pdata->buffer_queue);
-            if (head) {
-                GstClockTime pts = GST_BUFFER_PTS(head->buffer);
-                if (!GST_CLOCK_TIME_IS_VALID(pts) || !GST_CLOCK_TIME_IS_VALID(mux->batch_anchor_pts) ||
-                    pts_abs_diff(pts, mux->batch_anchor_pts) <= mux->pts_tolerance) {
-                    contributing_count++;
-                }
-            }
+            if (!head)
+                empty_pads++;
         }
 
-        if (contributing_count >= eligible_pads) {
+        if (GST_CLOCK_TIME_IS_VALID(earliest) && GST_CLOCK_TIME_IS_VALID(mux->batch_anchor_pts) &&
+            earliest + mux->pts_tolerance < mux->batch_anchor_pts) {
+            GST_LOG_OBJECT(mux, "Re-anchoring from %" GST_TIME_FORMAT " to %" GST_TIME_FORMAT ", which arrived later",
+                           GST_TIME_ARGS(mux->batch_anchor_pts), GST_TIME_ARGS(earliest));
+            mux->batch_anchor_pts = earliest;
+        }
+
+        if (empty_pads == 0) {
             break;
         }
 
@@ -1890,9 +1972,10 @@ static void gst_gva_streammux_output_loop(gpointer user_data) {
      * way it does: the anchor the batch was built around, how many of the
      * eligible pads actually made it in, and how many sink pads exist at all.
      * A partial batch is the interesting case -- it means a pad was eligible
-     * but had nothing within pts-tolerance of the anchor before the wait ran
-     * out -- so say so explicitly rather than leaving it to be inferred from
-     * two numbers differing. */
+     * but had nothing within pts-tolerance of the anchor: either its head was
+     * too far from the anchor, or it had nothing queued when the wait ran out
+     * (TIMEOUT) -- so say so explicitly rather than leaving it to be inferred
+     * from two numbers differing. */
     GST_DEBUG_OBJECT(mux, "Batch anchor=%" GST_TIME_FORMAT " size=%u/%u eligible, %u pad(s) total%s%s",
                      GST_TIME_ARGS(batch_pts), batch_size, eligible_pads, mux->num_sink_pads,
                      batch_size < eligible_pads ? " [PARTIAL]" : "", timed_out ? " [TIMEOUT]" : "");
@@ -2064,6 +2147,12 @@ static void gst_gva_streammux_output_loop(gpointer user_data) {
      * messages. This mirrors what gstbasesrc does with its loop function. */
     GST_INFO_OBJECT(mux, "Pausing output task due to flow return: %s", gst_flow_get_name(ret));
 
+    if (ret == GST_FLOW_EOS || ret == GST_FLOW_NOT_LINKED || ret < GST_FLOW_EOS) {
+        g_mutex_lock(&mux->lock);
+        mux->eos_forwarded = TRUE;
+        g_cond_broadcast(&mux->cond); /* release chain calls blocked on back-pressure */
+        g_mutex_unlock(&mux->lock);
+    }
     if (ret == GST_FLOW_EOS) {
         gst_pad_push_event(mux->srcpad, gst_event_new_eos());
     } else if (ret == GST_FLOW_NOT_LINKED || ret < GST_FLOW_EOS) {

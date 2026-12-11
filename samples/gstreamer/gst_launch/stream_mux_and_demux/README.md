@@ -105,7 +105,7 @@ The sample script supports two source types:
 
 ### 3. Prepare an Inference Model
 
-Provide an OpenVINO IR model (`.xml` + `.bin`).
+Provide a compatible OpenVINO IR object-detection model (`.xml` + `.bin`) and pass it with `--model`. Use the general helpers in [`scripts/download_models`](../../../../scripts/download_models/README.md) to prepare one. The models used to validate this sample are listed in [Validation](#validation).
 
 ## Running the Sample
 
@@ -117,8 +117,8 @@ Provide an OpenVINO IR model (`.xml` + `.bin`).
 **Options:**
 - `-m, --model PATH`: Path to inference model XML file (required for video-only mode; ignored with `--lidar`)
 - `-s, --source TYPE`: Source type: `file` or `rtsp` (default: `rtsp`)
-- `-i, --input1 URI`: First input source URI
-- `-j, --input2 URI`: Second input source URI
+- `-i, --input1 URI`: First input source URI (required)
+- `-j, --input2 URI`: Second input source URI (required)
 - `--demux`: Enable `gvastreamdemux` for per-source output
 - `--max-fps FPS`: Output rate cap (only for `file` sources; default `0` = unlimited)
 - `--sync-mode MODE`: PTS normalization (`none|first-pts|segment|pipeline|ntp`, default `none`)
@@ -134,13 +134,16 @@ Heterogeneous (video + lidar) mode — sets the mux to CONTAINER output (`output
 
 **Examples:**
 
+Provide two accessible input URIs for each run. The RTSP examples below use shell variables;
+set them to the streams you want to process.
+
 1. **Two RTSP streams, shared inference**
    ```bash
    ./stream_mux_demux_sample.sh \
      --model /path/to/model.xml \
      --source rtsp \
-     --input1 rtsp://localhost:8554/stream \
-     --input2 rtsp://localhost:8555/stream
+    --input1 "$RTSP_INPUT_1" \
+    --input2 "$RTSP_INPUT_2"
    ```
 
 2. **Two RTSP streams with per-source demux output**
@@ -148,8 +151,8 @@ Heterogeneous (video + lidar) mode — sets the mux to CONTAINER output (`output
    ./stream_mux_demux_sample.sh \
      --model /path/to/model.xml \
      --source rtsp \
-     --input1 rtsp://localhost:8554/stream \
-     --input2 rtsp://localhost:8555/stream \
+    --input1 "$RTSP_INPUT_1" \
+    --input2 "$RTSP_INPUT_2" \
      --demux
    ```
 
@@ -252,3 +255,10 @@ Heterogeneous (video + lidar) mode — sets the mux to CONTAINER output (`output
 | Low FPS with GPU inference | Set `pre-process-backend=va-surface-sharing` and increase `nireq` on `gvadetect`. |
 | `could not link ... gvadetect` with a lidar source | In CONTAINER mode the mux outputs a batch container, not raw video. Put `gvastreamdemux` directly after the mux and attach `gvadetect`/`g3dinference` on the demuxed branches instead. |
 | Lidar branch produces only one frame / never pairs | A single static file yields one frame then EOS. Use a multi-file sequence (`%06d.pcd` or `%06d.bin`) with `start-index`, set `g3dlidarparse frame-rate=...`, and choose a `sync-mode` so lidar PTS align with video. |
+
+## Validation
+
+This sample was validated with:
+
+- Model: OpenVINO IR detection model passed with `--model`
+- Input: two H.265 RTSP streams

@@ -9,6 +9,7 @@
 #include "latency_tracer_meta.h"
 #include <algorithm>
 #include <array>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <tuple>
@@ -266,17 +267,20 @@ struct BranchKeyHash {
     }
 };
 
+// Branches are shared so that a push which looked one up can keep using it after release_element() has erased it
+using BranchStatsMap = unordered_map<BranchKey, shared_ptr<BranchStats>, BranchKeyHash>;
+
 // Helper function to create a branch key using pointers (optimized)
 static inline BranchKey create_branch_key(GstElement *source, GstElement *sink, GstElement *pipeline) {
     return std::make_tuple(source, sink, pipeline);
 }
 
 // Type-safe accessors for C++ objects stored in C struct
-static unordered_map<BranchKey, BranchStats, BranchKeyHash> *get_branch_stats_map(LatencyTracer *lt) {
+static BranchStatsMap *get_branch_stats_map(LatencyTracer *lt) {
     if (!lt->branch_stats) {
-        lt->branch_stats = new unordered_map<BranchKey, BranchStats, BranchKeyHash>();
+        lt->branch_stats = new BranchStatsMap();
     }
-    return static_cast<unordered_map<BranchKey, BranchStats, BranchKeyHash> *>(lt->branch_stats);
+    return static_cast<BranchStatsMap *>(lt->branch_stats);
 }
 
 static vector<GstElement *> *get_sources_list(LatencyTracer *lt) {
@@ -317,6 +321,54 @@ static GMutex *get_tracer_mutex(LatencyTracer *lt) {
 static gboolean is_source_element(GstElement *element);
 static gboolean is_sink_element(GstElement *element);
 
+// The caches, the source/sink lists and the branch map are keyed by raw element pointers. Drop an element's
+// entries when it is finalized, so that an element allocated later at the same address does not inherit them.
+static GQuark watch_quark = g_quark_from_static_string("latency_tracer_watch");
+
+struct ElementWatch {
+    LatencyTracer *lt;
+    GstElement *elem;
+};
+
+static void release_element(gpointer data) {
+    auto *watch = static_cast<ElementWatch *>(data);
+    LatencyTracer *lt = watch->lt;
+    GstElement *elem = watch->elem;
+    delete watch;
+
+    {
+        GMutexLockGuard lock(get_tracer_mutex(lt));
+        get_element_type_cache(lt)->erase(elem);
+        auto *topology = get_topology_cache(lt);
+        for (auto it = topology->begin(); it != topology->end();)
+            it = (it->first == elem || it->second == elem) ? topology->erase(it) : std::next(it);
+        for (auto *list : {get_sources_list(lt), get_sinks_list(lt)})
+            list->erase(std::remove(list->begin(), list->end(), elem), list->end());
+        auto *branches = get_branch_stats_map(lt);
+        for (auto it = branches->begin(); it != branches->end();) {
+            const auto &[source, sink, pipeline] = it->first;
+            it = (source == elem || sink == elem || pipeline == elem) ? branches->erase(it) : std::next(it);
+        }
+    }
+    gst_object_unref(lt);
+}
+
+// Caller must hold the tracer mutex, so that two threads cannot both attach a watch (replacing the qdata would
+// run release_element on a live element). The watch keeps the tracer alive until the element is finalized.
+static void watch_element(LatencyTracer *lt, GstElement *elem) {
+    if (elem && !g_object_get_qdata(G_OBJECT(elem), watch_quark))
+        g_object_set_qdata_full(G_OBJECT(elem), watch_quark,
+                                new ElementWatch{static_cast<LatencyTracer *>(gst_object_ref(lt)), elem},
+                                release_element);
+}
+
+// The topology cache does not hold references, so a source taken from it may have been finalized since. Caller
+// must hold the tracer mutex; release_element() removes a source from the list under it.
+static gboolean is_tracked_source(LatencyTracer *lt, GstElement *elem) {
+    auto *sources = get_sources_list(lt);
+    return std::find(sources->begin(), sources->end(), elem) != sources->end();
+}
+
 // Helper function to get cached element type with O(1) lookup
 static ElementType get_cached_element_type(LatencyTracer *lt, GstElement *elem) {
     if (!elem)
@@ -353,6 +405,7 @@ static ElementType get_cached_element_type(LatencyTracer *lt, GstElement *elem) 
             return it->second;
         }
         (*cache)[elem] = type;
+        watch_element(lt, elem);
     }
     return type;
 }
@@ -430,7 +483,7 @@ static void latency_tracer_finalize(GObject *object) {
 
     // Clean up C++ objects
     if (lt->branch_stats) {
-        delete static_cast<unordered_map<BranchKey, BranchStats, BranchKeyHash> *>(lt->branch_stats);
+        delete static_cast<BranchStatsMap *>(lt->branch_stats);
         lt->branch_stats = nullptr;
     }
     if (lt->sources_list) {
@@ -578,6 +631,14 @@ static GstElement *get_real_pad_parent(GstPad *pad) {
     }
     return GST_ELEMENT_CAST(parent);
 }
+
+// Releases the reference returned by get_real_pad_parent().
+struct GstObjectDeleter {
+    void operator()(GstElement *elem) const {
+        gst_object_unref(elem);
+    }
+};
+using ElementRef = std::unique_ptr<GstElement, GstObjectDeleter>;
 
 struct ElementStats {
     gboolean is_bin;
@@ -817,6 +878,7 @@ static GstElement *find_upstream_source(LatencyTracer *lt, GstElement *elem) {
                 if (src == elem) {
                     // Cache and return while we still hold the lock
                     (*topo_cache)[elem] = src;
+                    watch_element(lt, elem);
                     return src;
                 }
             }
@@ -835,10 +897,10 @@ static GstElement *find_upstream_source(LatencyTracer *lt, GstElement *elem) {
             GstPad *peer_pad = gst_pad_get_peer(sink_pad);
 
             if (peer_pad) {
-                GstElement *upstream = get_real_pad_parent(peer_pad);
+                ElementRef upstream(get_real_pad_parent(peer_pad));
                 gst_object_unref(peer_pad);
 
-                found_source = find_upstream_source(lt, upstream);
+                found_source = find_upstream_source(lt, upstream.get());
                 if (found_source) {
                     g_value_unset(&val);
                     done = TRUE;
@@ -872,7 +934,10 @@ static GstElement *find_upstream_source(LatencyTracer *lt, GstElement *elem) {
     // Cache the result for future O(1) lookups (only cache valid results)
     if (found_source) {
         GMutexLockGuard lock(mtx);
+        if (!is_tracked_source(lt, found_source))
+            return nullptr;
         (*topo_cache)[elem] = found_source;
+        watch_element(lt, elem);
     }
 
     return found_source;
@@ -902,7 +967,8 @@ static void do_push_buffer_pre(LatencyTracer *lt, guint64 ts, GstPad *pad, GstBu
         return;
     }
 
-    GstElement *elem = get_real_pad_parent(pad);
+    ElementRef elem_ref(get_real_pad_parent(pad));
+    GstElement *elem = elem_ref.get();
     if (!is_in_pipeline(lt, elem))
         return;
     LatencyTracerMeta *meta = LATENCY_TRACER_META_GET(buffer);
@@ -934,7 +1000,8 @@ static void do_push_buffer_pre(LatencyTracer *lt, guint64 ts, GstPad *pad, GstBu
 
     // Check if the peer of this pad is a sink element
     GstPad *peer_pad = GST_PAD_PEER(pad);
-    GstElement *peer_element = peer_pad ? get_real_pad_parent(peer_pad) : nullptr;
+    ElementRef peer_ref(peer_pad ? get_real_pad_parent(peer_pad) : nullptr);
+    GstElement *peer_element = peer_ref.get();
 
     // OPTIMIZATION: Use cached element type check instead of expensive is_sink_element()
     if (lt->flags & LATENCY_TRACER_FLAG_PIPELINE && peer_element && is_sink_element_cached(lt, peer_element)) {
@@ -958,14 +1025,19 @@ static void do_push_buffer_pre(LatencyTracer *lt, guint64 ts, GstPad *pad, GstBu
             auto *stats_map = get_branch_stats_map(lt);
             auto *mtx = get_tracer_mutex(lt);
 
-            BranchStats *branch_ptr;
+            shared_ptr<BranchStats> branch_ptr;
             {
                 GMutexLockGuard lock(mtx);
-                auto result = stats_map->try_emplace(branch_key);
-                branch_ptr = &result.first->second;
-
-                // Initialize only if this is a newly inserted branch
-                if (result.second) {
+                auto it = stats_map->find(branch_key);
+                if (it != stats_map->end()) {
+                    branch_ptr = it->second;
+                } else if (is_tracked_source(lt, source)) {
+                    // Initialize a newly inserted branch
+                    branch_ptr = make_shared<BranchStats>();
+                    (*stats_map)[branch_key] = branch_ptr;
+                    watch_element(lt, source);
+                    watch_element(lt, sink);
+                    watch_element(lt, pipeline);
                     branch_ptr->pipeline_name = GST_ELEMENT_NAME(pipeline);
                     branch_ptr->source_name = GST_ELEMENT_NAME(source);
                     branch_ptr->sink_name = GST_ELEMENT_NAME(sink);
@@ -978,7 +1050,8 @@ static void do_push_buffer_pre(LatencyTracer *lt, guint64 ts, GstPad *pad, GstBu
                 }
             }
 
-            branch_ptr->cal_log_pipeline_latency(ts, meta->init_ts, lt->interval);
+            if (branch_ptr)
+                branch_ptr->cal_log_pipeline_latency(ts, meta->init_ts, lt->interval);
         }
     }
 }
@@ -987,11 +1060,11 @@ static void do_pull_range_post(LatencyTracer *lt, guint64 ts, GstPad *pad, GstBu
     // EOS
     if (!buffer)
         return;
-    GstElement *elem = get_real_pad_parent(pad);
-    if (!is_in_pipeline(lt, elem))
+    ElementRef elem(get_real_pad_parent(pad));
+    if (!is_in_pipeline(lt, elem.get()))
         return;
     LatencyTracerMeta *meta = nullptr;
-    add_latency_meta(lt, meta, ts, buffer, elem);
+    add_latency_meta(lt, meta, ts, buffer, elem.get());
 }
 
 static void do_push_buffer_list_pre(LatencyTracer *lt, guint64 ts, GstPad *pad, GstBufferList *list) {
@@ -1019,17 +1092,17 @@ static void do_push_event_pre(LatencyTracer *lt, guint64 ts, GstPad *pad, GstEve
     if (!sink)
         return;
 
-    vector<BranchStats *> branches;
+    vector<shared_ptr<BranchStats>> branches;
     if (is_sink_element_cached(lt, sink)) {
         GMutexLockGuard lock(get_tracer_mutex(lt));
         for (auto &entry : *get_branch_stats_map(lt)) {
             if (std::get<1>(entry.first) == sink)
-                branches.push_back(&entry.second);
+                branches.push_back(entry.second);
         }
     }
-    gst_object_unref(sink);
-    for (auto *branch : branches)
+    for (auto &branch : branches)
         branch->flush_window(ts);
+    gst_object_unref(sink);
 }
 
 static void on_element_change_state_post(LatencyTracer *lt, guint64 ts, GstElement *elem, GstStateChange change,
@@ -1080,6 +1153,7 @@ static void on_element_change_state_post(LatencyTracer *lt, guint64 ts, GstEleme
                 } else {
                     (*type_cache)[element] = ElementType::PROCESSING;
                 }
+                watch_element(lt, element);
             }
 
             if (elem_type == ElementType::PROCESSING && !ElementStats::from_element(element)) {
@@ -1094,11 +1168,6 @@ static void on_element_change_state_post(LatencyTracer *lt, guint64 ts, GstEleme
             GMutexLockGuard lock(mtx);
             GST_INFO_OBJECT(lt, "Found %zu source(s) and %zu sink(s)", sources->size(), sinks->size());
         }
-
-        GstTracer *tracer = GST_TRACER(lt);
-        gst_tracing_register_hook(tracer, "pad-push-pre", G_CALLBACK(do_push_buffer_pre));
-        gst_tracing_register_hook(tracer, "pad-push-list-pre", G_CALLBACK(do_push_buffer_list_pre));
-        gst_tracing_register_hook(tracer, "pad-pull-range-post", G_CALLBACK(do_pull_range_post));
     }
 }
 // GStreamer tracer hook for element creation
@@ -1124,12 +1193,12 @@ static void latency_tracer_init(LatencyTracer *lt) {
     lt->interval = 1000;
     lt->post_metrics = FALSE;
 
-    lt->branch_stats = new unordered_map<BranchKey, BranchStats, BranchKeyHash>();
+    lt->branch_stats = new BranchStatsMap();
     lt->sources_list = new vector<GstElement *>();
     lt->sinks_list = new vector<GstElement *>();
     lt->element_type_cache = new unordered_map<GstElement *, ElementType>();
     lt->topology_cache = new unordered_map<GstElement *, GstElement *>();
-    static_cast<unordered_map<BranchKey, BranchStats, BranchKeyHash> *>(lt->branch_stats)->reserve(64);
+    static_cast<BranchStatsMap *>(lt->branch_stats)->reserve(64);
 
     // Create the per-tracer mutex that serialises all shared-map writes.
     g_mutex_init(&lt->tracer_mutex);
@@ -1137,6 +1206,12 @@ static void latency_tracer_init(LatencyTracer *lt) {
     GstTracer *tracer = GST_TRACER(lt);
     gst_tracing_register_hook(tracer, "element-new", G_CALLBACK(on_element_new));
     gst_tracing_register_hook(tracer, "element-change-state-post", G_CALLBACK(on_element_change_state_post));
+    // Register every hook exactly once: GStreamer keeps hooks in a process-wide list without
+    // de-duplication, so registering again (e.g. per pipeline state change) runs the callback
+    // once per registration and counts each buffer several times.
+    gst_tracing_register_hook(tracer, "pad-push-pre", G_CALLBACK(do_push_buffer_pre));
+    gst_tracing_register_hook(tracer, "pad-push-list-pre", G_CALLBACK(do_push_buffer_list_pre));
+    gst_tracing_register_hook(tracer, "pad-pull-range-post", G_CALLBACK(do_pull_range_post));
     gst_tracing_register_hook(tracer, "pad-push-event-pre", G_CALLBACK(do_push_event_pre));
     GST_OBJECT_UNLOCK(lt);
 }

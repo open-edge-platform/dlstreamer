@@ -1,7 +1,6 @@
 # Model-proc File (legacy)
 
-> **WARNING**:
->
+> [!WARNING]
 > The functionality described here has been **deprecated**. Avoid using it
 > to prevent dealing with a legacy solution. It will be maintained for
 > some time to ensure backwards compatibility, but you should not use it
@@ -19,6 +18,11 @@
   - [Example](#example-of-output-post-processing)
 
 ## model-proc Overview
+
+> **Upgrade note (behavior change):** the model-proc file path is now rejected if it resolves
+> to a symlink (mitigates symlink-planting attacks on shared model directories). If you
+> intentionally point the `model-proc` property at a symlink, replace it with a bind mount or
+> a copy of the real file.
 
 A model-proc file is a regular JSON file with pre- and post-processing
 configuration.
@@ -84,7 +88,7 @@ described in a key-value format. Valid keys for `input_preproc` are
 presented in the table below.
 
 | Key |  | Possible values or example | Description | Supported by backend |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | layer_name |  | string | Neural network’s input layer name. | All |
 | format |  | <br>image,<br>image_info,<br>sequence_index<br><br> | Input format for the layer with the specified name. In other words: “What to pre-process?”. Can be one of the following:<br><br>image - pre-process images;<br>image_info - pre-process additional layer with image info;<br>sequence_index - additional layer which is filled with ones<br><br> | All |
 | params | resize | <br>no,<br>no-aspect-ratio,<br>aspect-ratio<br><br> | Resize an image to match input model layer dimensions. | <br>opencv,<br>va,<br>va-surface-sharing<br><br> |
@@ -140,7 +144,7 @@ Below is an example of `input_preproc` and its parameters:
 ], ...
 ```
 
-## Post-processing description (`output_postproc`)
+## Post-processing description (output_postproc)
 
 ### Post-processing configuration
 
@@ -162,18 +166,18 @@ applicable with `gvaclassify`). This can be done with the following
 fields:
 
 - `layer_name` or `layer_names` - define for which layer
-    the transformation is applicable. Should be defined for one of them.
+  the transformation is applicable. Should be defined for one of them.
 - `attribute_name` - the name of the output tensor for post-processing result.
 
 **Default behavior**: The default output transformation method depends on
 the used element. If the behavior described by the table is suitable,
 model-proc can be ignored.
 
-| Element        | Default converter                                             |
-|----------------|---------------------------------------------------------------|
-| `gvaclassify`  | raw_data_copy                                                 |
-| `gvadetect `   | detection_output and boxes_labels_scores (depends on model’s output) |
-| `gvainference` | raw_data_copy                                                 |
+| Element | Default converter |
+| ------- | ----------------- |
+| `gvaclassify` | raw_data_copy |
+| `gvadetect` | detection_output and boxes_labels_scores (depends on model’s output) |
+| `gvainference` | raw_data_copy |
 
 The table below contains currently supported converters. Values in the
 *Converter* column contain a link to a `model-proc` file with this
@@ -181,14 +185,14 @@ converter. The last column contains a link to a model for which this
 converter can be applied.
 
 | Converter | Description | Applied to output layer like |
-|---|---|---|
+| --- | --- | --- |
 | **For gvainference:** |  |  |
 | raw_data_copy | Attach tensor data from all output layers in raw binary format and optionally tag the data format. | Basically any inference model |
 | **For gvadetect:** |  |  |
 | [detection_output](https://github.com/open-edge-platform/dlstreamer/blob/main/samples/gstreamer/model_proc/intel/face-detection-retail-0004.json) | Parse the output blob produced by an object detection neural network with the DetectionOutput IR output layer’s type. Output is RegionOfInterest.<br>- labels - an array of strings representing labels or a path to a file with each label per line.<br> | [ssdlite_mobilenet_v2](https://github.com/openvinotoolkit/open_model_zoo/tree/master/models/public/ssdlite_mobilenet_v2#output)<br>[person-vehicle-bike-detection-crossroad-0078](https://github.com/openvinotoolkit/open_model_zoo/tree/master/models/intel/person-vehicle-bike-detection-crossroad-0078#outputs)<br> |
 | [boxes_labels_scores](https://github.com/open-edge-platform/dlstreamer/blob/main/samples/gstreamer/model_proc/intel/face-detection-0205.json) | Parse the output blobs produced by an object detection neural network with a box layer (`boxes` in model input pixels or `bboxes` normalized, `[N,4\|5]` or `[B,N,4\|5]`) and optional per-box `labels` and `scores` layers. Output is RegionOfInterest. Replaces the deprecated `boxes` and `boxes_labels` names.<br>- labels - an array of strings representing labels or a path to a file with each label per line.<br> | [face-detection-0205](https://github.com/openvinotoolkit/open_model_zoo/tree/master/models/intel/face-detection-0205#outputs)<br>[person-vehicle-bike-detection-2004](https://github.com/openvinotoolkit/open_model_zoo/tree/master/models/intel/person-vehicle-bike-detection-2004#outputs)<br> |
 | [yolo_v2](https://github.com/open-edge-platform/dlstreamer/blob/main/samples/gstreamer/model_proc/public/yolo-v2-tf.json) | Parse the output blob produced by an object detection neural network with the YOLO v2 architecture. Output is RegionOfInterest.<br><br>- labels - an array of strings representing labels or a path to a file with each label per line;<br>- classes - an integer number of classes;<br>- `bbox_number_on_cell` - the box count that can be predicted in each cell;<br>- anchors - box size (x, y) is multiplied by this value. len(anchors) == `bbox_number_on_cell * 2 * number_of_outputs`;<br>- `cells_number` - an image is split on cells with this number (if model’s input layer has non-square form set cells_number_x &amp; cells_number_y instead `cells_number`);<br>- `iou_threshold` - the parameter for NMS.<br><br> | [yolo-v2-tf](https://github.com/openvinotoolkit/open_model_zoo/tree/master/models/public/yolo-v2-tf#output)<br>[yolo-v2-tiny-tf](https://github.com/openvinotoolkit/open_model_zoo/tree/master/models/public/yolo-v2-tiny-tf#output)<br> |
-| [yolo_v3](https://github.com/open-edge-platform/dlstreamer/blob/main/samples/gstreamer/model_proc/public/yolo-v3-tf.json) | Parse the output blob produced by an object detection neural network with the YOLO v3 architecture.<br><br>- labels - an array of strings representing labels or a path to a file with each label per line;<br>- classes - an integer number of classes;<br>- `bbox_number_on_cell` - the box count that can be predicted in each cell;<br>- anchors - the box size (x, y) is multiplied by this value. `len(anchors) == bbox_number_on_cell * 2 * number_of_outputs`;<br>- `cells_number` - an image is split on cells with this number (if model’s input layer has non-square form set `cells_number_x` &amp; `cells_number_y` instead `cells_number`);<br>- `iou_threshold` - the parameter for NMS;<br>- `masks`- determines which anchors are related to which output layer;<br>- `output_sigmoid_activation` - performs a sigmoid operation for coordinates and confidence.<br><br>See more details [there](./how_to_create_model_proc_file.md#build-model-proc-for-detection-model-with-advance-post-processing).<br> | [yolo-v3-tf](https://github.com/openvinotoolkit/open_model_zoo/tree/master/models/public/yolo-v3-tf#output)<br>[yolo-v4-tf](https://github.com/openvinotoolkit/open_model_zoo/tree/master/models/public/yolo-v4-tf#output)<br> |
+| [yolo_v3](https://github.com/open-edge-platform/dlstreamer/blob/main/samples/gstreamer/model_proc/public/yolo-v3-tf.json) | Parse the output blob produced by an object detection neural network with the YOLO v3 architecture.<br><br>- labels - an array of strings representing labels or a path to a file with each label per line;<br>- classes - an integer number of classes;<br>- `bbox_number_on_cell` - the box count that can be predicted in each cell;<br>- anchors - the box size (x, y) is multiplied by this value. `len(anchors) == bbox_number_on_cell * 2 * number_of_outputs`;<br>- `cells_number` - an image is split on cells with this number (if model’s input layer has non-square form set `cells_number_x` &amp; `cells_number_y` instead `cells_number`);<br>- `iou_threshold` - the parameter for NMS;<br>- `masks`- determines which anchors are related to which output layer;<br>- `output_sigmoid_activation` - performs a sigmoid operation for coordinates and confidence.<br><br>See more details [there](./how_to_create_model_proc_file.md#build-model-proc-for-detection-model-with-advanced-post-processing).<br> | [yolo-v3-tf](https://github.com/openvinotoolkit/open_model_zoo/tree/master/models/public/yolo-v3-tf#output)<br>[yolo-v4-tf](https://github.com/openvinotoolkit/open_model_zoo/tree/master/models/public/yolo-v4-tf#output)<br> |
 | heatmap_boxes | Parse the output blob produced by a network with DBNet architecture which is in the form of a probability heatmap. Output is RegionOfInterest.<br><br>- `minimum_side` - Any detected box with its smallest side &lt; `minimum_side` will be dropped;<br>- `binarize_threshold` - a threshold value for OpenCV binary image thresholding, expected in the [0.0, 255.0] range ;<br><br> |  |
 | **For gvaclassify:** |  |  |
 | [text](https://github.com/open-edge-platform/dlstreamer/blob/main/samples/gstreamer/model_proc/intel/age-gender-recognition-retail-0013.json) | Transform the output tensor to text.<br><br>- `text_scale` - scales data by this number;<br>- `text_precision` - sets precision for textual representation.<br><br> | [age-gender-recognition-retail-0013](https://github.com/openvinotoolkit/open_model_zoo/tree/master/models/intel/age-gender-recognition-retail-0013#outputs) |
@@ -203,7 +207,8 @@ converter can be applied.
 
 Below is an example of `output_postproc` and its parameters:
 
-> **NOTE:** This configuration cannot be used for any model.
+> [!NOTE]
+> This configuration cannot be used for any model.
 
 ```javascript
 ...
@@ -299,6 +304,7 @@ Below is an example of `output_postproc` and its parameters:
 <!--hide_directive
 :::{toctree}
 :maxdepth: 2
+:hidden:
 
 how_to_create_model_proc_file
 :::

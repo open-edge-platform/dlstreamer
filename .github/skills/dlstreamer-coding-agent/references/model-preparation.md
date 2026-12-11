@@ -47,7 +47,7 @@ result = subprocess.run(
 )
 ```
 
-Source: `samples/gstreamer/python/vlm_self_checkout/vlm_self_checkout.py`
+Source: `samples/auto_generated_samples/smart_nvr/smart_nvr.py`
 
 **Open-vocabulary detection (YOLOE) — prompt-based class selection:**
 
@@ -169,7 +169,7 @@ main_export(
 )
 ```
 
-Source: `samples/gstreamer/python/vlm_alerts/vlm_alerts.py`
+Source: `samples/auto_generated_samples/safety_compliance/export_models.py`
 
 Recommended small models for edge: `OpenGVLab/InternVL3_5-2B`, `openbmb/MiniCPM-V-4_5`,
 `Qwen/Qwen2.5-VL-3B-Instruct`, `HuggingFaceTB/SmolVLM2-2.2B-Instruct`.
@@ -336,9 +336,7 @@ Typical `requirements.txt` entries by model source:
 # CPU-only PyTorch — must appear before torch-dependent packages
 --extra-index-url https://download.pytorch.org/whl/cpu
 
-# OpenVINO extra index needed when using nightly OpenVINO builds
---extra-index-url https://storage.openvinotoolkit.org/simple/wheels/nightly
-openvino==2026.5.0.dev20261027
+openvino==2026.5.0
 nncf==3.0.0  # required for int8=True quantization (query with: pip show nncf | grep Version)
 
 # Ultralytics YOLO (query with: pip show ultralytics | grep Version)
@@ -360,7 +358,11 @@ onnx_graphsurgeon   # required by paddle2onnx for ONNX graph optimization
 # Custom elements with pixel access
 numpy
 opencv-python
-PyGObject==3.50.0  # 3.50.2 breaks backward-compatibility
+# PyGObject must match the version libgstpython.so was built against, otherwise loading the
+# GStreamer 'python' plugin from a Python process segfaults. 3.50.2 breaks backward-compatibility,
+# and 3.50.0 predates Python 3.14 support, which Ubuntu 26 requires.
+PyGObject==3.50.0; python_version < "3.14"
+PyGObject==3.56.2; python_version >= "3.14"
 ```
 
 ---

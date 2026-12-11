@@ -28,6 +28,10 @@ Key operations:
 
 ## Configuration
 
+> **Upgrade note (behavior change):** `config` is now rejected if it resolves to a symlink
+> (mitigates symlink-planting attacks on shared config directories). If you intentionally point
+> `config` at a symlink, replace it with a bind mount or a copy of the real file.
+
 The `config` property points to a JSON file with a deliberately layered structure so that adding a new vendor or a new transport is a localized change. There are three layers: **vendor identity**, **transport** (how data arrives, vendor-neutral), and an open **passthrough** object for vendor-specific extras.
 
 A key principle: `transport` only carries fields whose meaning is vendor-neutral (for UDP today, that is just the bind address). Anything that uses **vendor-specific terminology** — for example RoboSense's `dense_points` or `wait_for_difop` SDK options — belongs in `params`, not in `transport`.
@@ -155,10 +159,14 @@ The `ntp-sync` property selects which clock the per-frame timestamp comes from:
 
 | `ntp-sync` | Source clock           | Characteristics                                                                                  |
 |------------|------------------------|--------------------------------------------------------------------------------------------------|
-| `false` (default) | GStreamer pipeline clock | Nanosecond precision, shared by all elements, starts from 0 in `PLAYING`. Best for single-sensor pipelines and time alignment. |
+| `false` (default) | GStreamer pipeline clock | Pipeline running time of the frame **capture** (starts from 0 in `PLAYING`), shared by all elements. Best for single-host pipelines and aligning with other live sources (e.g. cameras). |
 | `true`     | LiDAR hardware clock (from the per-MSOP-packet timestamp field) | Absolute device time. Useful for multi-LiDAR fusion where sensors share a synchronized hardware clock. |
 
 The chosen value is written to both `LidarMeta.exit_source_timestamp` and `GST_BUFFER_PTS` on every output buffer; `GST_BUFFER_DTS` is set to `GST_CLOCK_TIME_NONE`.
+
+With `ntp-sync=false` the PTS marks when the frame was **captured**, not when it left the element. A frame is only complete after its whole scan period (e.g. 100 ms at 10 Hz) plus decode and queueing, so using the dequeue time would place the LiDAR roughly one frame period later than a camera frame captured at the same instant. The backend reports the capture time on the host wall clock (see the `use_lidar_clock` contract in [g3d_lidar_backend_api.h](../../../include/dlstreamer/lidar/g3d_lidar_backend_api.h)) and the element converts it to running time. Which instant within the frame is reported depends on the backend (RoboSense: last point by default, first point with `params.ts_first_point=true`). If a backend reports a value that is not a recent host time, the element logs a warning once and falls back to the dequeue time.
+
+The LiDAR starts streaming when the element starts, but frames are only pushed once the pipeline is in `PLAYING`, which can take a while if another source is slow to open its device. With `ntp-sync=false`, frames captured before the pipeline reached `PLAYING` have no running time, so the element drops them rather than pushing a burst of stale frames. The first buffer is the first frame captured after `PLAYING`.
 
 
 
@@ -233,9 +241,9 @@ The element needs **no changes** — a config with `"vendor": "<vendor>"` will l
 Backends are loaded by bare name (`libg3dlidar_<vendor>.so` on Linux, `g3dlidar_<vendor>.dll` on Windows), so the install directory must be on the dynamic loader's search path at runtime:
 
 - **Linux** — on `LD_LIBRARY_PATH`. A standard install places the backend under `lib/`, which `scripts/setup_dls_env.sh` already adds to `LD_LIBRARY_PATH`.
-- **Windows** — on `PATH` (Windows searches `PATH`, not `LD_LIBRARY_PATH`). A standard install / `setup_dls_env.ps1` sets this up; building from the tree with `build_dlstreamer_dlls.ps1 -setEnv` also adds the build output to `PATH`.
+- **Windows** — the backend DLL must sit in the **same directory as `gst3delements.dll`** (the standard install / `setup_dls_env.ps1` / `build_dlstreamer_dlls.ps1 -setEnv` layout already satisfies this).
 
-If the element fails at start with *"Failed to load backend '…'"*, the backend is either not built (its `ENABLE_LIDAR_<VENDOR>` option was OFF) or not on the library path.
+If the element fails at start with *"Failed to load backend '…'"*, the backend is either not built (its `ENABLE_LIDAR_<VENDOR>` option was OFF) or not installed alongside `gst3delements.dll`.
 
 ## Element Details (gst-inspect-1.0)
 
@@ -251,7 +259,7 @@ Plugin Details:
   Name                     3delements
   Description              DL Streamer 3D Elements
   Filename                 /home/kpi/dlstreamer/build/intel64/Release/lib/libgst3delements.so
-  Version                  2026.2.0
+  Version                  2026.3.0
   License                  MIT/X11
   Source module            dlstreamer
   Binary package           Deep Learning Streamer elements
@@ -303,7 +311,7 @@ Element Properties:
                         flags: readable, writable
                         String. Default: "g3dlidarsrc0"
 
-  ntp-sync            : Timestamp source for buffer PTS (TRUE = LiDAR clock from DIFOP, FALSE = pipeline running time, starts from 0 at PLAYING)
+  ntp-sync            : Timestamp source for buffer PTS (TRUE = LiDAR clock from DIFOP, FALSE = pipeline running time of the frame capture, starts from 0 at PLAYING)
                         flags: readable, writable
                         Boolean. Default: false
 

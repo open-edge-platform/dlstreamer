@@ -5,7 +5,7 @@
 # ==============================================================================
 
 param(
-    [string]$InputSource = "https://github.com/intel-iot-devkit/sample-videos/raw/master/face-demographics-walking.mp4",
+    [string]$InputSource = "",
     [string]$Device = "CPU",
     [string]$OutputType = "display",
     [string]$JsonFile = "output.json",
@@ -17,13 +17,18 @@ if ($InputSource -eq "--help" -or $InputSource -eq "-h") {
     Write-Host "Usage: human_pose_estimation.ps1 [-InputSource <path>] [-Device <device>] [-OutputType <type>] [-JsonFile <file>] [-FrameLimiter <element>]"
     Write-Host ""
     Write-Host "Parameters:"
-    Write-Host "  -InputSource    Input source (default: GitHub sample video URL)"
+    Write-Host "  -InputSource    Required input video file path or URL"
     Write-Host "  -Device         Device (default: CPU). Supported: CPU, GPU, NPU"
     Write-Host "  -OutputType     Output type (default: display). Supported: file, display, fps, json, display-and-json"
     Write-Host "  -JsonFile       JSON output file name (default: output.json)"
     Write-Host "  -FrameLimiter   Optional GStreamer element to add after decode (e.g., ' ! identity eos-after=1000')"
     Write-Host ""
     exit 0
+}
+
+if ([string]::IsNullOrWhiteSpace($InputSource)) {
+    Write-Host "ERROR: Input source is required. Pass -InputSource with a local video path or URL." -ForegroundColor Red
+    exit 1
 }
 
 # Check MODELS_PATH
@@ -46,9 +51,15 @@ if ($Device -eq "CPU") {
     $PREPROC_BACKEND = "opencv"
     $DECODE_ELEMENT = "decodebin3"
 } else {
-    $PREPROC_BACKEND = "d3d11"
+    # GPU passes the pre-processed frame to OpenVINO in GPU memory; NPU and AUTO do not support it
+    $PREPROC_BACKEND = if ($Device -like "GPU*") { "d3d12-surface-sharing" } else { "d3d12" }
     $DECODE_ELEMENT = "decodebin3"
 }
+
+# d3d12h264enc only exists on GPUs with D3D12 video encode; its default rate control (vbr)
+# produces broken streams on some drivers, so constant QP is used.
+gst-inspect-1.0 d3d12h264enc *> $null
+$ENCODER = if ($LASTEXITCODE -eq 0) { "d3d12h264enc rate-control=cqp" } else { "d3d12download ! mfh264enc" }
 
 # Set sink element based on output type
 switch ($OutputType) {
@@ -60,14 +71,14 @@ switch ($OutputType) {
         if ($Device -eq "CPU") {
             $SINK_ELEMENT = "queue ! videoconvert ! gvawatermark ! gvafpscounter ! openh264enc ! h264parse ! mp4mux ! filesink location=$OUTPUT_FILE"
         } else {
-            $SINK_ELEMENT = "queue ! d3d11convert ! gvawatermark ! gvafpscounter ! mfh264enc ! h264parse ! mp4mux ! filesink location=$OUTPUT_FILE"
+            $SINK_ELEMENT = "queue ! d3d12convert ! gvawatermark ! gvafpscounter ! $ENCODER ! h264parse ! mp4mux ! filesink location=$OUTPUT_FILE"
         }
     }
     "display" {
         if ($Device -eq "CPU") {
             $SINK_ELEMENT = "queue ! gvawatermark ! videoconvert ! gvafpscounter ! autovideosink sync=false"
         } else {
-            $SINK_ELEMENT = "queue ! d3d11convert ! gvawatermark ! videoconvert ! gvafpscounter ! d3d11videosink sync=false"
+            $SINK_ELEMENT = "queue ! d3d12convert ! gvawatermark ! gvafpscounter ! d3d12videosink sync=false"
         }
     }
     "fps" {
@@ -82,7 +93,7 @@ switch ($OutputType) {
         if ($Device -eq "CPU") {
             $SINK_ELEMENT = "queue ! gvawatermark ! gvametaconvert add-tensor-data=true ! gvametapublish file-format=json-lines file-path=$JsonFile ! videoconvert ! gvafpscounter ! autovideosink sync=false"
         } else {
-            $SINK_ELEMENT = "queue ! d3d11convert ! gvawatermark ! gvametaconvert add-tensor-data=true ! gvametapublish file-format=json-lines file-path=$JsonFile ! videoconvert ! gvafpscounter ! d3d11videosink sync=false"
+            $SINK_ELEMENT = "queue ! d3d12convert ! gvawatermark ! gvametaconvert add-tensor-data=true ! gvametapublish file-format=json-lines file-path=$JsonFile ! gvafpscounter ! d3d12videosink sync=false"
         }
     }
     default {
