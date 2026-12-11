@@ -69,7 +69,7 @@ void CenterfaceConverter::decode(const float *heatmap, int heatmap_height, int h
             scaled_landmarks[2 * j + 1] = landmarks[(2 * j) * spacial_size + index] * s0 / h;
         }
         addLandmarksTensor(detected_object, scaled_landmarks, NUMBER_OF_LANDMARK_POINTS);
-        faces.push_back(detected_object);
+        faces.push_back(std::move(detected_object));
     }
 }
 
@@ -94,7 +94,8 @@ const float *CenterfaceConverter::parseOutputBlob(const OutputBlobs &output_blob
 
 void CenterfaceConverter::addLandmarksTensor(DetectedObject &detected_object, const float *landmarks,
                                              int num_of_landmarks) const {
-    GstStructure *tensor = gst_structure_copy(getModelProcOutputInfo().get());
+    detected_object.tensors.push_back(gst_structure_copy(getModelProcOutputInfo().get()));
+    GstStructure *tensor = detected_object.tensors.back();
     gst_structure_set_name(tensor, GVA::GST_ANALYTICS_KEYPOINTS_2_TENSOR);
     gst_structure_set(tensor, "type", G_TYPE_STRING, GVA::GST_ANALYTICS_KEYPOINTS_2_TENSOR, NULL);
     gst_structure_set(tensor, "precision", G_TYPE_INT, GVA_PRECISION_FP32, NULL);
@@ -126,8 +127,6 @@ void CenterfaceConverter::addLandmarksTensor(DetectedObject &detected_object, co
     g_value_array_free(data);
 
     copy_buffer_to_structure(tensor, reinterpret_cast<const void *>(landmarks), 2 * num_of_landmarks * sizeof(float));
-
-    detected_object.tensors.push_back(tensor);
 }
 
 TensorsTable CenterfaceConverter::convert(const OutputBlobs &output_blobs) {
