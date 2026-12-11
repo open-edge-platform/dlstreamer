@@ -119,6 +119,10 @@ the OpenVINO™ C++ runtime and Python bindings provided by the
 regardless of whether you plan to use the
 [gvagenai element](https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/dlstreamer/elements/gvagenai.html).
 
+```bash
+sudo mkdir -p /opt/intel
+```
+
 - **Ubuntu 22**
 
   ```bash
@@ -159,7 +163,7 @@ sudo ldconfig
 
 ```bash
 sudo apt update
-sudo apt-get install intel-dlstreamer
+sudo apt-get install -y intel-dlstreamer
 ```
 
 **Congratulations! Deep Learning Streamer is now installed and ready for
