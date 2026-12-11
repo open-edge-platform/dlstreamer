@@ -19,7 +19,7 @@ The sample has three scripts:
 ## Prepare
 
 ```bash
-./g3dinference_prepare_model.sh 2026.5.0
+./g3dinference_prepare_model.sh <openvino-version>
 ./g3dinference_prepare_data.sh
 ```
 
@@ -42,7 +42,81 @@ pointpillars_demo_data/
 
 The virtual environment, the sources, the checkpoint and the build tree are temporary and removed at the end. Both directories can be moved anywhere. A script does nothing if its directory already exists; remove the directory to prepare it again.
 
-The point cloud range, the capacities (300000 points, 256 detections), the score threshold (0.1) and the NMS threshold are fixed when the model is exported, from `ov_config.toml` in openvino_contrib. The element's `score-threshold` filters on top of that.
+The point cloud range, the capacities (300000 points, 256 detections), the score threshold (0.1) and the NMS threshold are fixed when the model is exported, from `ov_config.toml` in openvino_contrib. The element's `score-threshold` filters on top of that. See [Custom Detection Range](#custom-detection-range).
+
+## Custom Detection Range
+
+`g3dinference` detects objects only inside the point cloud range the model was exported with. The range cannot be changed at run time; to use another range, edit `ov_config.toml` and export the model again.
+
+### Edit ov_config.toml
+
+Check out the PointPillars module at the commit set as `OPENVINO_CONTRIB_REF` in `g3dinference_prepare_model.sh`:
+
+```bash
+git clone --filter=blob:none --sparse https://github.com/openvinotoolkit/openvino_contrib.git
+cd openvino_contrib
+git sparse-checkout set modules/3d/pointPillars
+git checkout <OPENVINO_CONTRIB_REF>
+```
+
+Edit the parameters in `modules/3d/pointPillars/ov_config.toml` as needed:
+
+| Parameter | Description |
+|---|---|
+| `point_cloud_range` | The point cloud region, as `[min_x, min_y, min_z, max_x, max_y, max_z]` |
+| `max_pillars` | Maximum number of non-empty pillars processed per frame. Default: 16000 |
+| `max_points` | Should be larger than the number of points in a frame. Default: 300000 |
+| `score_threshold`, `nms_threshold` | Score threshold and NMS threshold built into the model. The element's `score-threshold` can only raise the score threshold |
+
+Notes:
+
+1. `point_cloud_range` is in meters. The length on x and y (max − min) must be a **multiple of 1.28 m**, or the export fails. The length on z must equal the z value of `voxel_size` in `ov_config.toml` (4 m by default).
+2. Pillars beyond `max_pillars` are **dropped silently**. Which pillars are dropped depends on the order in which the LiDAR outputs its points. Points beyond `max_points` are truncated.
+
+Examples:
+
+| Scenario | `point_cloud_range` | Coverage | Description |
+|---|---|---|---|
+| Default | `[0.0, -39.68, -3.0, 69.12, 39.68, 1.0]` | 69 m ahead, 40 m to each side | Same as the training data range |
+| Narrow (short range) | `[0.0, -20.48, -3.0, 40.96, 20.48, 1.0]` | 41 m ahead, 20 m to each side | Narrow front field of view |
+| Wide (long range) | `[0.0, -40.96, -3.0, 81.92, 40.96, 1.0]` | 82 m ahead, 41 m to each side | Wide front field of view |
+| 360° | `[-40.96, -40.96, -3.0, 40.96, 40.96, 1.0]` | 41 m in every direction | All around the vehicle |
+
+Adjust `max_pillars` up or down for each scenario as appropriate.
+
+### Export
+
+```bash
+POINTPILLARS_ROOT=<openvino_contrib>/modules/3d/pointPillars \
+POINTPILLARS_MODEL_DIR=$PWD/pointpillars_custom_range \
+  ./g3dinference_prepare_model.sh <openvino-version>
+```
+
+Do not start the directory name with `pointpillars_ov_model_`: `g3dinference.sh` and the g3dobjectfuser sample use the most recent `pointpillars_ov_model_*` directory by default, and would pick up the custom model. The script does nothing if the directory already exists, so use a new directory for each range.
+
+### Run
+
+```bash
+POINTPILLARS_CONFIG=pointpillars_custom_range/pointpillars_ov_config.json ./g3dinference.sh
+```
+
+In your own pipeline, set `config` of `g3dinference` to that file. Nothing else changes.
+
+### Impact on performance and accuracy
+
+**Performance**: compute and device memory grow roughly with two things: the grid area (the area of the range) and `max_pillars`.
+
+- **Smaller range**: noticeably faster, uses less memory.
+- **Larger range**: slower, uses more device memory.
+
+**Accuracy**: the model was trained on KITTI. Its labels cover only 0 to 69 m in front of the vehicle and ±40 m to the sides, with the LiDAR about 1.73 m above the ground.
+
+- **Inside the training range**: not affected by the range setting.
+- **Outside the training range**:
+  - Objects are still detected, with accurate positions and sizes.
+  - More objects are missed.
+  - The heading of objects behind the vehicle is unreliable.
+- **With a different LiDAR mounting height or LiDAR model than KITTI**, accuracy may also drop. Validate on data from the target setup, and fine-tune the model if needed.
 
 ## Run
 
@@ -65,7 +139,7 @@ The pipeline is:
 gst-launch-1.0 -e \
 	multifilesrc location="pointpillars_demo_data/%06d.bin" start-index=2 stop-index=2 caps=application/octet-stream ! \
 	g3dlidarparse ! \
-	g3dinference config="pointpillars_ov_model_2026.5.0/pointpillars_ov_config.json" device=CPU score-threshold=0.7 ! \
+	g3dinference config="pointpillars_ov_model_<openvino-version>/pointpillars_ov_config.json" device=CPU score-threshold=0.7 ! \
 	gvametaconvert format=json json-indent=2 ! \
 	gvametapublish file-format=2 file-path="g3dinference_output.json" ! \
 	fakesink
