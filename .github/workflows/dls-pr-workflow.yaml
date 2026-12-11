@@ -777,10 +777,10 @@ jobs:
             exit 1
           fi
 
-# -------------------------------------------------------- FAILURE DIGEST ---------------------------------------------------------
+# -------------------------------------------------------- FAILURE TRIAGE ---------------------------------------------------------
   # Experimental: summarises failed jobs (root cause lines, where to look, GT-diff verdict). Never fails the workflow.
-  dls-ci-failure-digest:
-    name: "CI failure digest"
+  dls-ci-failure-triage:
+    name: "CI failure triage"
     needs:
       - dls-code-style
       - dls-check-license-headers
@@ -811,7 +811,7 @@ jobs:
     timeout-minutes: 15
     continue-on-error: true
     steps:
-      - name: Check out digest tooling
+      - name: Check out triage tooling
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #7.0.1
         with:
           persist-credentials: false
@@ -823,7 +823,7 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: "DLS_functional_tests_*_results"
-          path: digest-input/artifacts
+          path: triage-input/artifacts
 
       - name: Download diff reports
         if: contains(needs.*.result, 'failure')
@@ -831,34 +831,94 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: DIFF_REPORTS_DLS_functional_tests
-          path: digest-input/artifacts/DIFF_REPORTS_DLS_functional_tests
+          path: triage-input/artifacts/DIFF_REPORTS_DLS_functional_tests
 
-      - name: Build failure digest
+      - name: Build failure triage
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python3 .github/actions/common/ci-failure-triage/triage.py \
+            --repo "$REPO" --run-id "$RUN_ID" --sha "$SHA" \
+            --artifacts-dir triage-input/artifacts --out-dir triage-out
+
+      # Fork PRs get a read-only token and no secrets: they only get the run summary.
+      - name: Post triage comment
+        id: post
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           IS_FORK_PR: ${{ github.event.pull_request.head.repo.fork == true }}
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
         run: |
-          args=(--repo "$REPO" --run-id "$RUN_ID" --sha "$SHA" --artifacts-dir digest-input/artifacts --out-dir digest-out)
-          # Fork PRs get a read-only token: they only get the run summary, no comment.
-          if [ -n "$PR_NUMBER" ] && [ "$IS_FORK_PR" != "true" ]; then
-            args+=(--pr "$PR_NUMBER")
+          if [ -z "$PR_NUMBER" ] || [ "$IS_FORK_PR" = "true" ]; then
+            exit 0
           fi
-          python3 .github/actions/common/ci-failure-digest/digest.py "${args[@]}"
-          if grep -q 'No failed jobs' digest-out/digest.md; then
-            echo "No failed jobs - nothing to add to the summary."
-          else
-            cat digest-out/digest.md >> "$GITHUB_STEP_SUMMARY"
+          python3 .github/actions/common/ci-failure-triage/triage.py \
+            --repo "$REPO" --out-dir triage-out --pr "$PR_NUMBER" --post-only
+          if [ -n "$COPILOT_GITHUB_TOKEN" ] && ! grep -q 'No failed jobs' triage-out/triage.md; then
+            echo "ai=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Upload digest
+      - name: Set up Node.js for the AI assessment
+        if: steps.post.outputs.ai == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+
+      - name: Install Copilot CLI
+        if: steps.post.outputs.ai == 'true'
+        working-directory: .github/actions/common/pr-descriptor
+        run: npm ci
+
+      - name: AI assessment (advisory)
+        id: ai
+        if: steps.post.outputs.ai == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+          COPILOT_ALLOW_PROCESS_SPAWN: "0"
+          MODEL: ${{ vars.CI_TRIAGE_AI_MODEL || vars.PR_DESCRIPTOR_MODEL }}
+        run: |
+          mkdir -p triage-input
+          gh pr diff "$PR_NUMBER" --repo "$REPO" | bash .github/actions/common/pr-descriptor/filter_diff.sh \
+            | head -c 30000 > triage-input/pr.diff
+          python3 .github/actions/common/ci-failure-triage/ai_assess.py \
+            --triage triage-out/triage.json --diff triage-input/pr.diff --out triage-out/ai.md \
+            --copilot-bin .github/actions/common/pr-descriptor/node_modules/.bin/copilot ${MODEL:+--model "$MODEL"}
+
+      - name: Publish AI assessment
+        if: steps.post.outputs.ai == 'true' && hashFiles('triage-out/ai.md') != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          python3 .github/actions/common/ci-failure-triage/triage.py \
+            --repo "$REPO" --out-dir triage-out --pr "$PR_NUMBER" --post-only --ai-file triage-out/ai.md
+
+      - name: Write job summary
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          python3 .github/actions/common/ci-failure-triage/triage.py \
+            --out-dir triage-out --summary --ai-file triage-out/ai.md
+          if [ -s triage-out/summary.md ]; then
+            cat triage-out/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload triage report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ci-failure-digest
-          path: digest-out
+          name: ci-failure-triage
+          path: triage-out
           if-no-files-found: ignore
           retention-days: 7

@@ -3,12 +3,12 @@
 #
 # SPDX-License-Identifier: MIT
 # ==============================================================================
-"""Build a short Markdown digest of the failed jobs of a GitHub Actions run.
+"""Build a short Markdown triage report of the failed jobs of a GitHub Actions run.
 
 Deterministic extraction only (no LLM): job logs and test reports are reduced to the
 root-cause lines, a category, a hint where to look next and, for functional tests, a
-verdict on how big the difference to the groundtruth (GT) is. Output: digest.md,
-comment.md (size-capped copy for a PR comment) and digest.json.
+verdict on how big the difference to the groundtruth (GT) is. Output: triage.md,
+comment.md (size-capped copy for a PR comment) and triage.json.
 """
 from __future__ import annotations
 
@@ -23,13 +23,13 @@ import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 
-MARKER = "<!-- dls-ci-failure-digest -->"
-SECTION = "<!--digest-section-->"
+MARKER = "<!-- dls-ci-failure-triage -->"
+SECTION = "<!--triage-section-->"
 BOT_LOGIN = "github-actions[bot]"
 
 FAILED_CONCLUSIONS = ("failure", "timed_out")
 DERIVED_JOB_RE = re.compile(r"(?:^|/ )Check .+ Status$")
-SELF_JOB_RE = re.compile(r"(?:^|/ )CI failure digest$")
+SELF_JOB_RE = re.compile(r"(?:^|/ )CI failure triage$")
 
 MAX_EVIDENCE_LINES = 12
 MAX_LINE_LEN = 300
@@ -841,7 +841,7 @@ def _functional_section(functional):
             out.append(f"| `{_cell(test)}` | {_cell(failure.platform)} | {verdict} | {scope} |")
             rows += 1
     if len(functional.failures) > rows:
-        out.append(f"\n...and {len(functional.failures) - rows} more row(s) in digest.json.")
+        out.append(f"\n...and {len(functional.failures) - rows} more row(s) in triage.json.")
 
     explained = {}
     for failure in functional.failures:
@@ -859,7 +859,7 @@ def _functional_section(functional):
 
 
 def render(reports, functional, info, omitted):
-    out = [MARKER, "## CI failure digest", "", _run_header(info, len(reports), omitted), "",
+    out = [MARKER, "## CI failure triage", "", _run_header(info, len(reports), omitted), "",
            "_Generated automatically from job logs and test reports (no AI model involved). "
            "Verify before acting; the job log remains the source of truth._", ""]
     if not reports:
@@ -876,12 +876,12 @@ def render(reports, functional, info, omitted):
 
     groups = {}
     for rep in reports:
-        key = _group_key(rep)
+        key = group_key(rep)
         if key:
             groups.setdefault(key, []).append(rep)
     done = set()
     for rep in reports:
-        key = _group_key(rep)
+        key = group_key(rep)
         members = groups.get(key, []) if key else []
         if len(members) < 2:
             out += [SECTION, f"### {_cell(rep.name)}", "", _job_line(rep), ""]
@@ -898,7 +898,7 @@ def render(reports, functional, info, omitted):
 _SRC_LOC_RE = re.compile(r"((?:src|include|tests|samples|python)/[^\s:()]+?)[:(](\d+)")
 
 
-def _group_key(report):
+def group_key(report):
     """Jobs with the same compiler error location or the same repository outage share one section."""
     if not report.findings:
         return None
@@ -943,8 +943,8 @@ def cap_for_comment(markdown, run_url):
         return markdown
     cut = markdown.rfind(SECTION, 0, MAX_COMMENT_CHARS - 400)
     cut = cut if cut > 0 else MAX_COMMENT_CHARS - 400
-    note = "\n_Digest truncated to fit the comment limit; the full version is in the run summary" \
-           + (f" ({run_url})" if run_url else "") + " and in the `ci-failure-digest` artifact._\n"
+    note = "\n_Triage report truncated to fit the comment limit; the full version is in the run summary" \
+           + (f" ({run_url})" if run_url else "") + " and in the `ci-failure-triage` artifact._\n"
     return markdown[:cut] + note
 
 
@@ -1036,22 +1036,95 @@ def build(source, artifacts_dir):
     return reports, functional, len(derived)
 
 
+def insert_ai(comment, ai_markdown):
+    """Put the AI section right below the intro line, above the job table."""
+    anchor = "the job log remains the source of truth._\n"
+    pos = comment.find(anchor)
+    if pos < 0:
+        return comment.rstrip("\n") + "\n\n" + ai_markdown
+    pos += len(anchor)
+    return comment[:pos] + "\n" + ai_markdown.strip("\n") + "\n" + comment[pos:]
+
+
+def post_only(args, run_url):
+    """Publish already built triage-out files (optionally with an AI section) as the sticky PR comment."""
+    try:
+        with open(os.path.join(args.out_dir, "comment.md"), encoding="utf-8") as handle:
+            comment = handle.read()
+        with open(os.path.join(args.out_dir, "triage.json"), encoding="utf-8") as handle:
+            has_failures = bool(json.load(handle).get("jobs"))
+    except (OSError, ValueError) as exc:
+        print(f"warning: nothing to post: {exc}", file=sys.stderr)
+        return 0
+    if args.ai_file and has_failures and os.path.isfile(args.ai_file):
+        with open(args.ai_file, encoding="utf-8") as handle:
+            ai_markdown = handle.read()
+        if ai_markdown.strip():
+            comment = cap_for_comment(insert_ai(comment, ai_markdown), run_url)
+    final_path = os.path.join(args.out_dir, "comment_final.md")
+    with open(final_path, "w", encoding="utf-8") as handle:
+        handle.write(comment)
+    if args.pr and args.repo:
+        try:
+            post_comment(args.repo, args.pr, final_path, update_only=not has_failures)
+        except RuntimeError as exc:
+            print(f"warning: could not post PR comment: {exc}", file=sys.stderr)
+    return 0
+
+
+def build_summary(triage_md, ai_md, failed_jobs):
+    """Job summary: the AI assessment first, the full triage report collapsed below (open when it is the only content)."""
+    ai_md = (ai_md or "").strip("\n")
+    tag = "<details>" if ai_md else "<details open>"
+    details = (f"{tag}\n<summary>CI failure triage details ({failed_jobs} failed job(s))</summary>\n\n"
+               f"{triage_md.strip(chr(10))}\n\n</details>\n")
+    return (ai_md + "\n\n" if ai_md else "") + details
+
+
+def write_summary(args):
+    """Write triage-out/summary.md; nothing when the run has no failed jobs."""
+    try:
+        with open(os.path.join(args.out_dir, "triage.md"), encoding="utf-8") as handle:
+            triage_md = handle.read()
+        with open(os.path.join(args.out_dir, "triage.json"), encoding="utf-8") as handle:
+            failed_jobs = len(json.load(handle).get("jobs") or [])
+    except (OSError, ValueError) as exc:
+        print(f"warning: no summary: {exc}", file=sys.stderr)
+        return 0
+    if not failed_jobs:
+        return 0
+    ai_md = ""
+    if args.ai_file and os.path.isfile(args.ai_file):
+        with open(args.ai_file, encoding="utf-8") as handle:
+            ai_md = handle.read()
+    with open(os.path.join(args.out_dir, "summary.md"), "w", encoding="utf-8") as handle:
+        handle.write(build_summary(triage_md, ai_md, failed_jobs))
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     parser.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID", ""))
     parser.add_argument("--sha", default="")
     parser.add_argument("--artifacts-dir", default="")
-    parser.add_argument("--out-dir", default="digest-out")
+    parser.add_argument("--out-dir", default="triage-out")
     parser.add_argument("--source-dir", default="", help="read jobs.json/logs/ from a directory instead of the API")
     parser.add_argument("--pr", default="", help="PR number: post/update the sticky comment")
+    parser.add_argument("--post-only", action="store_true", help="skip the analysis, post the files in --out-dir")
+    parser.add_argument("--ai-file", default="", help="AI assessment markdown for --post-only or --summary")
+    parser.add_argument("--summary", action="store_true", help="skip the analysis, write triage-out/summary.md")
     args = parser.parse_args(argv)
 
     if args.pr and not args.pr.isdigit():
         parser.error("--pr must be a number")
 
+    if args.summary:
+        return write_summary(args)
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     run_url = f"{server}/{args.repo}/actions/runs/{args.run_id}" if args.repo and args.run_id else ""
+    if args.post_only:
+        return post_only(args, run_url)
     info = {"run_id": args.run_id, "run_url": run_url, "sha": args.sha}
 
     source = DirSource(args.source_dir) if args.source_dir else GhSource(args.repo, args.run_id)
@@ -1061,18 +1134,18 @@ def main(argv=None):
     markdown = render(reports, functional, info, omitted)
     comment = cap_for_comment(markdown, run_url)
     if not reports:
-        comment = (f"{MARKER}\n## CI failure digest\n\nNo failed jobs in the latest run"
+        comment = (f"{MARKER}\n## CI failure triage\n\nNo failed jobs in the latest run"
                    + (f" ([run {args.run_id}]({run_url}))" if run_url else "") + ". Earlier failures are resolved.\n")
-    outputs = {"digest.md": markdown, "comment.md": comment}
+    outputs = {"triage.md": markdown, "comment.md": comment}
     for name, content in outputs.items():
         with open(os.path.join(args.out_dir, name), "w", encoding="utf-8") as handle:
             handle.write(content)
-    with open(os.path.join(args.out_dir, "digest.json"), "w", encoding="utf-8") as handle:
+    with open(os.path.join(args.out_dir, "triage.json"), "w", encoding="utf-8") as handle:
         json.dump({"run": info, "omitted_derived_jobs": omitted, "jobs": [asdict(r) for r in reports],
                    "functional": {"platforms": sorted(functional.platforms), "flaky": functional.flaky,
                                   "failures": [asdict(f) for f in functional.failures]}}, handle, indent=2)
 
-    print(f"digest: {len(reports)} failed job(s), {len(functional.failures)} failed functional test(s)")
+    print(f"triage: {len(reports)} failed job(s), {len(functional.failures)} failed functional test(s)")
     if args.pr and args.repo:
         try:
             post_comment(args.repo, args.pr, os.path.join(args.out_dir, "comment.md"), update_only=not reports)

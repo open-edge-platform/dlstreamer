@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: MIT
 # ==============================================================================
-"""Run: python -m unittest discover -s .github/actions/common/ci-failure-digest/tests"""
+"""Run: python -m unittest discover -s .github/actions/common/ci-failure-triage/tests"""
 import os
 import sys
 import tempfile
@@ -12,7 +12,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
-import digest  # noqa: E402  pylint: disable=wrong-import-position,import-error
+import triage  # noqa: E402  pylint: disable=wrong-import-position,import-error
 
 DEMO = os.path.join(HERE, "fixtures", "demo_run")
 
@@ -20,8 +20,8 @@ DEMO = os.path.join(HERE, "fixtures", "demo_run")
 class DemoRunTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.reports, cls.functional, cls.omitted = digest.build(
-            digest.DirSource(DEMO), os.path.join(DEMO, "artifacts"))
+        cls.reports, cls.functional, cls.omitted = triage.build(
+            triage.DirSource(DEMO), os.path.join(DEMO, "artifacts"))
         cls.by_name = {r.name: r for r in cls.reports}
 
     def job(self, fragment):
@@ -91,9 +91,9 @@ class DemoRunTest(unittest.TestCase):
         self.assertIn("/opt/intel/dlstreamer/gstreamer/lib/gstreamer-1.0/libgstpython.so", crash[0].evidence)
 
     def test_render_contains_sections_and_marker(self):
-        markdown = digest.render(self.reports, self.functional, {"run_id": "9", "run_url": "u", "sha": "abcdef12345"},
+        markdown = triage.render(self.reports, self.functional, {"run_id": "9", "run_url": "u", "sha": "abcdef12345"},
                                  self.omitted)
-        self.assertTrue(markdown.startswith(digest.MARKER))
+        self.assertTrue(markdown.startswith(triage.MARKER))
         self.assertIn("### Functional test failures", markdown)
         self.assertIn("**COSMETIC**", markdown)
         self.assertIn("1 derived status-check job(s) omitted", markdown)
@@ -104,57 +104,57 @@ class ClassifyGtTest(unittest.TestCase):
         return {"severity": severity, "unmatched_gt": missed, "unmatched_pred": extra, "pairs": list(pairs)}
 
     def test_no_diff(self):
-        self.assertEqual(digest.classify_gt([self.frame()])["verdict"], "no-diff")
+        self.assertEqual(triage.classify_gt([self.frame()])["verdict"], "no-diff")
 
     def test_cosmetic_boundary(self):
         pair = {"label": "a", "gt_prob": 0.9, "pred_prob": 0.86, "iou": 0.9}
-        self.assertEqual(digest.classify_gt([self.frame(0.1, pairs=[pair])])["verdict"], "cosmetic")
+        self.assertEqual(triage.classify_gt([self.frame(0.1, pairs=[pair])])["verdict"], "cosmetic")
 
     def test_confidence_drift_above_threshold_is_not_cosmetic(self):
         pair = {"label": "a", "gt_prob": 0.9, "pred_prob": 0.7, "iou": 0.95}
-        self.assertEqual(digest.classify_gt([self.frame(0.2, pairs=[pair])])["verdict"], "borderline")
+        self.assertEqual(triage.classify_gt([self.frame(0.2, pairs=[pair])])["verdict"], "borderline")
 
     def test_many_missing_boxes_are_significant(self):
         pair = {"label": "a", "gt_prob": 0.9, "pred_prob": 0.9, "iou": 1.0}
         frames = [self.frame(1.5, missed=1, pairs=[pair]) for _ in range(10)]
-        self.assertEqual(digest.classify_gt(frames)["verdict"], "significant")
+        self.assertEqual(triage.classify_gt(frames)["verdict"], "significant")
 
     def test_no_output_when_nothing_matches(self):
         frames = [self.frame(1.5 * 3, missed=3) for _ in range(10)]
-        self.assertEqual(digest.classify_gt(frames)["verdict"], "no-output")
+        self.assertEqual(triage.classify_gt(frames)["verdict"], "no-output")
 
     def test_rare_unmatched_boxes_do_not_block_cosmetic(self):
         pair = {"label": "a", "gt_prob": 0.9, "pred_prob": 0.9, "iou": 0.85}
         frames = [self.frame(0.2, pairs=[pair]) for _ in range(199)] + [self.frame(1.7, missed=1, pairs=[pair])]
-        self.assertEqual(digest.classify_gt(frames)["verdict"], "cosmetic")
+        self.assertEqual(triage.classify_gt(frames)["verdict"], "cosmetic")
 
     def test_negative_confidence_is_ignored(self):
         pair = {"label": "a", "gt_prob": -1, "pred_prob": 0.9, "iou": 0.99}
-        result = digest.classify_gt([self.frame(0.01, pairs=[pair])])
+        result = triage.classify_gt([self.frame(0.01, pairs=[pair])])
         self.assertEqual(result["verdict"], "cosmetic")
         self.assertIsNone(result["metrics"]["max_conf_delta"])
 
 
 class RenderingSafetyTest(unittest.TestCase):
     def test_fence_is_longer_than_backticks_in_evidence(self):
-        fenced = digest._fence(["a ``` b", "c"])  # pylint: disable=protected-access
+        fenced = triage._fence(["a ``` b", "c"])  # pylint: disable=protected-access
         self.assertTrue(fenced.startswith("````\n"))
         self.assertTrue(fenced.endswith("\n````"))
 
     def test_cell_escapes_table_and_html(self):
-        self.assertEqual(digest._cell("a|b <i>`x`"), "a\\|b &lt;i&gt;'x'")  # pylint: disable=protected-access
+        self.assertEqual(triage._cell("a|b <i>`x`"), "a\\|b &lt;i&gt;'x'")  # pylint: disable=protected-access
 
     def test_cap_cuts_at_section_boundary(self):
-        body = digest.MARKER + "\n" + (digest.SECTION + "\n" + "x" * 1000 + "\n") * 100
-        capped = digest.cap_for_comment(body, "http://run")
-        self.assertLessEqual(len(capped), digest.MAX_COMMENT_CHARS)
+        body = triage.MARKER + "\n" + (triage.SECTION + "\n" + "x" * 1000 + "\n") * 100
+        capped = triage.cap_for_comment(body, "http://run")
+        self.assertLessEqual(len(capped), triage.MAX_COMMENT_CHARS)
         self.assertIn("truncated", capped)
 
     def test_cap_keeps_short_documents(self):
-        self.assertEqual(digest.cap_for_comment("short", ""), "short")
+        self.assertEqual(triage.cap_for_comment("short", ""), "short")
 
     def test_clean_log_removes_timestamp_and_ansi(self):
-        lines = digest.clean_log("2026-12-09T10:00:00.1234567Z \x1b[31mred\x1b[0m\n")
+        lines = triage.clean_log("2026-12-09T10:00:00.1234567Z \x1b[31mred\x1b[0m\n")
         self.assertEqual(lines, ["red"])
 
 
@@ -172,7 +172,7 @@ class FrameworkXmlTest(unittest.TestCase):
         return [{"gt": 0.9, "pred": 0.9, "iou": iou, "iou_ok": 0, "prob_ok": "True"}] * count
 
     def test_parses_framework_numbers_and_rows(self):
-        fw = digest.parse_framework_failure(self.message(self.geometry_rows(0.854599)))
+        fw = triage.parse_framework_failure(self.message(self.geometry_rows(0.854599)))
         self.assertEqual((fw["kind"], fw["frames_failed"], fw["frames_total"]), ("comparison", 195, 389))
         self.assertEqual((fw["pairs_failed"], fw["pairs_total"]), (620, 1245))
         self.assertEqual(len(fw["rows"]), 3)
@@ -181,11 +181,11 @@ class FrameworkXmlTest(unittest.TestCase):
 
     def test_attribute_normalised_to_one_line_still_parses(self):
         flat = self.message(self.geometry_rows(0.76)).replace("\n", " ")
-        self.assertEqual(len(digest.parse_framework_failure(flat)["rows"]), 3)
+        self.assertEqual(len(triage.parse_framework_failure(flat)["rows"]), 3)
 
     def verdict(self, rows, **kwargs):
-        fw = digest.parse_framework_failure(self.message(rows, **kwargs))
-        return digest.classify_framework(fw)
+        fw = triage.parse_framework_failure(self.message(rows, **kwargs))
+        return triage.classify_framework(fw)
 
     def test_geometry_only_drift_is_cosmetic(self):
         result = self.verdict(self.geometry_rows(0.854599))
@@ -207,20 +207,20 @@ class FrameworkXmlTest(unittest.TestCase):
         self.assertEqual(self.verdict(rows, ff=13, ft=389, pf=13, pt=1245)["verdict"], "borderline")
 
     def test_diff_report_refines_min_iou(self):
-        fw = digest.parse_framework_failure(self.message(self.geometry_rows(0.854599)))
-        refined = digest.classify_framework(fw, {"metrics": {"min_iou": 0.5, "max_conf_delta": None}})
+        fw = triage.parse_framework_failure(self.message(self.geometry_rows(0.854599)))
+        refined = triage.classify_framework(fw, {"metrics": {"min_iou": 0.5, "max_conf_delta": None}})
         self.assertEqual(refined["verdict"], "significant")
 
     def test_pipeline_error_names_the_missing_file(self):
         message = ("Process return code 255ERROR: from element /GstPipeline:pipeline0/GstFileSrc:filesrc0: Resource "
                    'not found.\nAdditional debug info:\n../gstfilesrc.c(585): gst_file_src_start (): No such file '
                    '"/tmp/video-examples/Pexels_Videos_4786_missing.mp4"\nERROR: pipeline doesn\'t want to preroll.')
-        result = digest.classify_framework(digest.parse_framework_failure(message))
+        result = triage.classify_framework(triage.parse_framework_failure(message))
         self.assertEqual(result["verdict"], "pipeline-error")
         self.assertEqual(result["details"], "input file not found: /tmp/video-examples/Pexels_Videos_4786_missing.mp4")
 
     def test_unknown_message_is_a_framework_error(self):
-        result = digest.classify_framework(digest.parse_framework_failure("FileExistsError: file is empty"))
+        result = triage.classify_framework(triage.parse_framework_failure("FileExistsError: file is empty"))
         self.assertEqual(result["verdict"], "framework-error")
 
     def write_run(self, directory, xml_text):
@@ -241,7 +241,7 @@ class FrameworkXmlTest(unittest.TestCase):
                       '</testcase></testsuite></testsuites>')
         with tempfile.TemporaryDirectory() as directory:
             self.write_run(directory, xml_text)
-            result = digest.collect_functional(directory)
+            result = triage.collect_functional(directory)
         verdicts = {f.test: f.gt["verdict"] for f in result.failures}
         self.assertEqual(verdicts, {"yolo11s_CPU": "cosmetic", "yolov10s_CPU": "pipeline-error"})
         self.assertEqual(result.failures[0].framework["frames_failed"], 195)
@@ -250,7 +250,7 @@ class FrameworkXmlTest(unittest.TestCase):
         for xml_text in (None, "<testsuites><oops"):
             with tempfile.TemporaryDirectory() as directory:
                 self.write_run(directory, xml_text)
-                result = digest.collect_functional(directory)
+                result = triage.collect_functional(directory)
             self.assertEqual(len(result.failures), 2)
             self.assertTrue(all(f.gt is None and f.framework is None for f in result.failures))
 
@@ -265,25 +265,25 @@ class StepWindowTest(unittest.TestCase):
 
     def test_keeps_only_the_failed_step_window(self):
         step = {"started_at": "2026-12-11T10:00:09Z", "completed_at": "2026-12-11T10:00:11.000Z"}
-        self.assertEqual(digest.step_lines(self.LOG, step),
+        self.assertEqual(triage.step_lines(self.LOG, step),
                          ["failing step output", "##[error]Process completed with exit code 1."])
 
     def test_handles_utc_offsets(self):
         step = {"started_at": "2026-12-11T11:00:09.000+01:00", "completed_at": "2026-12-11T11:00:11.000+01:00"}
-        self.assertEqual(len(digest.step_lines(self.LOG, step)), 2)
+        self.assertEqual(len(triage.step_lines(self.LOG, step)), 2)
 
     def test_falls_back_to_whole_log_without_window(self):
-        self.assertEqual(len(digest.step_lines(self.LOG, {})), 4)
+        self.assertEqual(len(triage.step_lines(self.LOG, {})), 4)
         far = {"started_at": "2020-01-01T00:00:00Z", "completed_at": "2020-01-01T00:00:01Z"}
-        self.assertEqual(len(digest.step_lines(self.LOG, far)), 4)
+        self.assertEqual(len(triage.step_lines(self.LOG, far)), 4)
 
 
 class ScopeTest(unittest.TestCase):
     def test_scope_counts_only_platforms_of_the_same_mode(self):
-        functional = digest.Functional(platforms={"ARL_docker_ubuntu24", "ARL_on_host_ubuntu24", "PTL_on_host_ubuntu26"})
-        functional.failures.append(digest.FailedTest("t", "ARL", "on_host", "ubuntu24", "1s"))
-        self.assertIn("1/2 on_host platform(s)", digest.render([], functional, {}, 0) + "\n".join(
-            digest._functional_section(functional)))  # pylint: disable=protected-access
+        functional = triage.Functional(platforms={"ARL_docker_ubuntu24", "ARL_on_host_ubuntu24", "PTL_on_host_ubuntu26"})
+        functional.failures.append(triage.FailedTest("t", "ARL", "on_host", "ubuntu24", "1s"))
+        self.assertIn("1/2 on_host platform(s)", triage.render([], functional, {}, 0) + "\n".join(
+            triage._functional_section(functional)))  # pylint: disable=protected-access
 
 
 class DockerCompileFailureTest(unittest.TestCase):
@@ -302,13 +302,13 @@ class DockerCompileFailureTest(unittest.TestCase):
             {"name": step, "number": i + 1, "conclusion": "failure"} for i, step in enumerate(steps)]}
 
     def test_buildkit_prefixes_are_stripped_and_duplicates_collapse(self):
-        report = digest.analyze_job(self.job("DLS BUILD: img"), self.DOCKER_LOG, digest.Functional())
+        report = triage.analyze_job(self.job("DLS BUILD: img"), self.DOCKER_LOG, triage.Functional())
         compile_finding = report.findings[0]
         self.assertEqual(compile_finding.title, "Compilation failed: 2 distinct error(s)")
         self.assertTrue(compile_finding.evidence[0].startswith("/home/dlstreamer"))
 
     def test_wrappers_do_not_repeat_the_compiler_output(self):
-        report = digest.analyze_job(self.job("DLS BUILD: img"), self.DOCKER_LOG, digest.Functional())
+        report = triage.analyze_job(self.job("DLS BUILD: img"), self.DOCKER_LOG, triage.Functional())
         titles = [f.title for f in report.findings]
         self.assertFalse(any(t.startswith("Build tool reported failure") for t in titles))
         docker = next(f for f in report.findings if f.title.startswith("Docker build step failed"))
@@ -318,13 +318,13 @@ class DockerCompileFailureTest(unittest.TestCase):
     def test_same_error_in_several_jobs_is_reported_once(self):
         msvc = ["C:\\repo\\src\\monolithic\\gst\\common\\logger_functions.cpp(19,30): error C3861: 'x_missing': not found"]
         reports = [
-            digest.analyze_job(self.job("Img A", ("Build", "Install", "Run tests")), self.DOCKER_LOG,
-                               digest.Functional()),
-            digest.analyze_job(self.job("Img B"), [line.replace("#61 ", "#64 ") for line in self.DOCKER_LOG],
-                               digest.Functional()),
-            digest.analyze_job(self.job("Windows"), msvc, digest.Functional()),
+            triage.analyze_job(self.job("Img A", ("Build", "Install", "Run tests")), self.DOCKER_LOG,
+                               triage.Functional()),
+            triage.analyze_job(self.job("Img B"), [line.replace("#61 ", "#64 ") for line in self.DOCKER_LOG],
+                               triage.Functional()),
+            triage.analyze_job(self.job("Windows"), msvc, triage.Functional()),
         ]
-        markdown = digest.render(reports, digest.Functional(), {"run_id": "1", "run_url": "u"}, 0)
+        markdown = triage.render(reports, triage.Functional(), {"run_id": "1", "run_url": "u"}, 0)
         self.assertEqual(markdown.count("### Same root cause in"), 1)
         self.assertIn("### Same root cause in 3 jobs: Compilation failed", markdown)
         self.assertIn("2 later step(s) also failed (likely consequences): `Install`, `Run tests`", markdown)
@@ -332,9 +332,9 @@ class DockerCompileFailureTest(unittest.TestCase):
 
     def test_different_errors_stay_in_separate_sections(self):
         other = ["/a/src/other/file.cpp:5:1: error: boom"]
-        reports = [digest.analyze_job(self.job("Img A"), self.DOCKER_LOG, digest.Functional()),
-                   digest.analyze_job(self.job("Img B"), other, digest.Functional())]
-        markdown = digest.render(reports, digest.Functional(), {"run_id": "1", "run_url": "u"}, 0)
+        reports = [triage.analyze_job(self.job("Img A"), self.DOCKER_LOG, triage.Functional()),
+                   triage.analyze_job(self.job("Img B"), other, triage.Functional())]
+        markdown = triage.render(reports, triage.Functional(), {"run_id": "1", "run_url": "u"}, 0)
         self.assertNotIn("Same root cause", markdown)
         self.assertIn("### Img A", markdown)
         self.assertIn("### Img B", markdown)
@@ -353,14 +353,14 @@ class RealLogRegressionTest(unittest.TestCase):
         ]
         job = {"name": "DLS TEST: Optimizer / [ARL] Build", "steps": [
             {"name": "Install DL Streamer on-host", "number": 17, "conclusion": "failure"}]}
-        report = digest.analyze_job(job, lines, digest.Functional())
+        report = triage.analyze_job(job, lines, triage.Functional())
         self.assertEqual(report.cause, "Likely infrastructure / flaky - rerun the job")
         self.assertEqual(report.findings[0].kind, "infra")
         self.assertEqual(report.findings[-1].title, "Package not found in the distro repository")
 
     def test_missing_package_without_outage_is_a_code_problem(self):
         job = {"name": "DLS BUILD: x", "steps": [{"name": "Install", "number": 1, "conclusion": "failure"}]}
-        report = digest.analyze_job(job, ["E: Unable to locate package foo"], digest.Functional())
+        report = triage.analyze_job(job, ["E: Unable to locate package foo"], triage.Functional())
         self.assertEqual(report.cause, "Problem in the change or its tests")
 
     def test_yamllint_github_format(self):
@@ -368,32 +368,32 @@ class RealLogRegressionTest(unittest.TestCase):
                  "##[endgroup]", "##[group]./tests/demo.yaml",
                  "##[error]3:2 syntax error: expected <block end>, but found '<block mapping start>' (syntax)",
                  "##[endgroup]"]
-        finding = digest.scan_yamllint(lines)[0]
+        finding = triage.scan_yamllint(lines)[0]
         self.assertEqual(finding.title, "yamllint: 1 error(s), 1 warning(s)")
         self.assertTrue(finding.evidence[0].startswith("tests/demo.yaml:3:2 error syntax error"))
 
     def test_yamllint_lists_only_errors_when_present(self):
         lines = ["##[group]./a.yaml", "##[warning]1:1 [document-start] x", "##[error]3:2 syntax error: y (syntax)"]
-        finding = digest.scan_yamllint(lines)[0]
+        finding = triage.scan_yamllint(lines)[0]
         self.assertEqual(len(finding.evidence), 1)
-        self.assertEqual(digest.scan_yamllint(lines[:2])[0].evidence, ["a.yaml:1:1 warning [document-start] x"])
+        self.assertEqual(triage.scan_yamllint(lines[:2])[0].evidence, ["a.yaml:1:1 warning [document-start] x"])
 
     def test_image_size_evidence_from_step_env(self):
         lines = ["env:", "  CURRENT_IMAGE_SIZE_U24: 5400", "  CURRENT_IMAGE_SIZE_U26: 5000",
                  "  EXPECTED_SIZE_MB_DEV_U24: 5100", "  EXPECTED_SIZE_MB_DEV_U26: 5000", '  THRESHOLD_SIZE_MB: "100"']
-        self.assertEqual(digest.size_check_evidence(lines), [
+        self.assertEqual(triage.size_check_evidence(lines), [
             "U24: current 5400 MB, expected 5100 MB, diff +300 MB, allowed +/-100 MB <-- outside range",
             "U26: current 5000 MB, expected 5000 MB, diff +0 MB, allowed +/-100 MB"])
         job = {"name": "Check DEV Image Size", "steps": [{"name": "Validate", "number": 2, "conclusion": "failure"}]}
-        report = digest.analyze_job(job, lines + ["\u274c Docker image size check failed"], digest.Functional())
+        report = triage.analyze_job(job, lines + ["\u274c Docker image size check failed"], triage.Functional())
         self.assertIn("U24: current 5400 MB", report.findings[0].evidence[0])
 
     def test_image_size_signature_ignores_echoed_script(self):
         job = {"name": "Check DEV Image Size", "steps": [{"name": "Validate", "number": 2, "conclusion": "failure"}]}
         script_only = ['  echo "\u274c Docker image size check failed"', "  exit 1"]
-        self.assertEqual(digest.analyze_job(job, script_only, digest.Functional()).cause, "Unknown - see log")
+        self.assertEqual(triage.analyze_job(job, script_only, triage.Functional()).cause, "Unknown - see log")
         output = script_only + ["\u274c Docker image size check failed"]
-        report = digest.analyze_job(job, output, digest.Functional())
+        report = triage.analyze_job(job, output, triage.Functional())
         self.assertEqual(report.cause, "Check against expected values - see next step")
 
 
@@ -412,7 +412,7 @@ class AptRepositoryFailureTest(unittest.TestCase):
                "steps": [{"name": "Build", "number": 3, "conclusion": "failure"},
                          {"name": "Install", "number": 4, "conclusion": "failure"},
                          {"name": "Run tests", "number": 5, "conclusion": "failure"}]}
-        report = digest.analyze_job(job, digest.clean_log(self.LOG), digest.Functional())
+        report = triage.analyze_job(job, triage.clean_log(self.LOG), triage.Functional())
         self.assertEqual(report.cause, "Likely infrastructure / flaky - rerun the job")
         self.assertEqual(report.findings[0].title, "Package repository unavailable: snapshot.ppa.launchpadcontent.net")
         self.assertEqual(report.findings[-1].title, "Docker build step failed")
@@ -421,19 +421,19 @@ class AptRepositoryFailureTest(unittest.TestCase):
     def test_compile_error_still_wins_over_wrapper_and_infra(self):
         lines = ["/a/b.cpp:1:2: error: boom", "make: *** [all] Error 2", "Could not resolve host: x"]
         job = {"name": "DLS BUILD: make build", "steps": [{"name": "Build", "number": 1, "conclusion": "failure"}]}
-        report = digest.analyze_job(job, lines, digest.Functional())
+        report = triage.analyze_job(job, lines, triage.Functional())
         self.assertEqual(report.cause, "Problem in the change or its tests")
         self.assertTrue(report.findings[0].title.startswith("Compilation failed"))
 
 
 class GhSourceLogTest(unittest.TestCase):
     def run_log(self, fake_gh):
-        original = digest._gh  # pylint: disable=protected-access
-        digest._gh = fake_gh  # pylint: disable=protected-access
+        original = triage._gh  # pylint: disable=protected-access
+        triage._gh = fake_gh  # pylint: disable=protected-access
         try:
-            return digest.GhSource("o/r", "1").log(7)
+            return triage.GhSource("o/r", "1").log(7)
         finally:
-            digest._gh = original  # pylint: disable=protected-access
+            triage._gh = original  # pylint: disable=protected-access
 
     def test_uses_allow_escape_sequences(self):
         calls = []
@@ -463,15 +463,15 @@ class GhSourceLogTest(unittest.TestCase):
 class MainTest(unittest.TestCase):
     def test_writes_outputs_without_posting(self):
         with tempfile.TemporaryDirectory() as out:
-            code = digest.main(["--source-dir", DEMO, "--artifacts-dir", os.path.join(DEMO, "artifacts"),
+            code = triage.main(["--source-dir", DEMO, "--artifacts-dir", os.path.join(DEMO, "artifacts"),
                                 "--out-dir", out, "--repo", "o/r", "--run-id", "9"])
             self.assertEqual(code, 0)
-            for name in ("digest.md", "comment.md", "digest.json"):
+            for name in ("triage.md", "comment.md", "triage.json"):
                 self.assertTrue(os.path.getsize(os.path.join(out, name)) > 0)
 
     def test_rejects_non_numeric_pr(self):
         with self.assertRaises(SystemExit):
-            digest.main(["--source-dir", DEMO, "--pr", "1; rm -rf /"])
+            triage.main(["--source-dir", DEMO, "--pr", "1; rm -rf /"])
 
 
 if __name__ == "__main__":
