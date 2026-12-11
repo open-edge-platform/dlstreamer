@@ -119,6 +119,10 @@ the OpenVINO™ C++ runtime and Python bindings provided by the
 regardless of whether you plan to use the
 [gvagenai element](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/dlstreamer/elements/gvagenai.html).
 
+```bash
+sudo mkdir -p /opt/intel
+```
+
 - **Ubuntu 22**
 
   ```bash
