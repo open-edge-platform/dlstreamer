@@ -37,7 +37,7 @@ bool isNpuZeroCopyInputSupported(const InferenceConfig &config) {
     try {
         const auto &base_config = config.at(KEY_BASE);
 
-        const int batch_size = OpenVino::ResolveBatchSettings(OpenVino::ConfigHelper(config)).batch_size;
+        const int batch_size = OpenVino::ResolveBatchSize(OpenVino::ConfigHelper(config));
         if (batch_size > 1) {
             GVA_WARNING("NPU zero-copy: batch-size %d is not supported, only batch-size 1 is", batch_size);
             return false;

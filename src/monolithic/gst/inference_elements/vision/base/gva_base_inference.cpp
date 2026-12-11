@@ -535,20 +535,18 @@ void gva_base_inference_class_init(GvaBaseInferenceClass *klass) {
         gobject_class, PROP_BATCH_TIMEOUT,
         g_param_spec_int(
             "batch-timeout", "Batch timeout",
-            "Timeout (ms) for OpenVINO™ Automatic Batching. Waits for batch to accumulate inference "
-            "requests before execution. "
-            "If the number of frames collected reaches batch-size, inference is executed with a full "
-            "batch and the timer is reset. "
-            "If timeout occurs before collecting all frames specified by batch-size, inference is "
-            "executed on collected frames individually (as if batch-size=1) and the timer is reset. "
+            "Longest time (ms) a frame waits for its batch to fill. The timer starts when the first frame enters "
+            "a batch. If batch-size frames are collected first, inference is executed with a full batch. "
+            "If the timeout occurs first, inference is executed on the frames collected so far; the unused part "
+            "of the batch is filled with data whose results are discarded. "
             "If batch-timeout is set to 0, it operates as if batch-size were set to 1, executing "
             "inference on individual frames. "
-            "Value -1 disables timeout, waiting indefinitely for full batch. "
+            "Value -1 disables timeout, waiting indefinitely for full batch (or end of stream)."
 #ifdef _WIN32
-            "Note: Not supported with D3D11/D3D12 backends (pre-process-backend=d3d11, d3d11-surface-sharing, d3d12 or "
-            "d3d12-surface-sharing).",
+            " Note: Not supported with D3D11/D3D12 backends (pre-process-backend=d3d11, d3d11-surface-sharing, d3d12 "
+            "or d3d12-surface-sharing).",
 #else
-            "Note: Not supported with VA backends (pre-process-backend=va or va-surface-sharing).",
+            ,
 #endif
             DEFAULT_MIN_BATCH_TIMEOUT, DEFAULT_MAX_BATCH_TIMEOUT, DEFAULT_BATCH_TIMEOUT, param_flags));
 
