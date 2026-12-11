@@ -183,16 +183,20 @@ void ImageInferenceAsync::SubmitImage(IFrameBase::Ptr frame,
     dst_image->sync = _thread_pool->schedule([this, dst_image, f = std::move(frame), input_preprocessors]() {
         // Keep a reference: SubmitInference takes the frame, and a failed frame must still be reported downstream.
         IFrameBase::Ptr failed = f;
+        std::string error;
         try {
             SubmitInference(dst_image, std::move(f), input_preprocessors);
+            return;
         } catch (const std::exception &e) {
-            // No infer request will ever complete for this frame. Report it as failed so that the element pushes its
-            // buffer; otherwise it stays pending forever and holds back every later frame of the element.
-            GVA_ERROR("Submitting a frame for inference failed, the frame is passed on without results: %s",
-                      Utils::createNestedErrorMsg(e).c_str());
-            if (_error_handler && !_destroying)
-                _error_handler({failed});
+            error = Utils::createNestedErrorMsg(e);
+        } catch (...) {
+            error = "unknown exception";
         }
+        // No infer request will ever complete for this frame. Report it as failed so that the element pushes its
+        // buffer; otherwise it stays pending forever and holds back every later frame of the element.
+        GVA_ERROR("Submitting a frame for inference failed, the frame is passed on without results: %s", error.c_str());
+        if (_error_handler && !_destroying)
+            _error_handler({failed});
     });
 }
 
