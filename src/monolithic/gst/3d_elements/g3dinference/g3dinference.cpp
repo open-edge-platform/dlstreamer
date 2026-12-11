@@ -819,6 +819,10 @@ static void gst_g3d_inference_init(GstG3DInference *filter) {
     filter->model_type = g_strdup(DEFAULT_MODEL_TYPE);
     filter->score_threshold = DEFAULT_SCORE_THRESHOLD;
     filter->nireq = DEFAULT_NIREQ;
+    /* Object is under construction; no other thread can reference it yet, so
+     * the mutex-protected state is initialised without taking the lock (the
+     * mutex itself is only initialised below). */
+    // coverity[missing_lock]
     filter->initialized = FALSE;
     filter->runtime = NULL;
     filter->async_state = new G3DInferenceAsyncState();
