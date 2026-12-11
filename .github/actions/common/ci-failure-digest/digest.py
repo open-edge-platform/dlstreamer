@@ -19,7 +19,9 @@ import os
 import re
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field
+from datetime import datetime, timedelta
 
 MARKER = "<!-- dls-ci-failure-digest -->"
 SECTION = "<!--digest-section-->"
@@ -40,8 +42,9 @@ MAX_COMMENT_CHARS = 60000
 COSMETIC_MIN_IOU = 0.80
 COSMETIC_MAX_CONF_DELTA = 0.15
 BORDERLINE_MIN_IOU = 0.70
-BORDERLINE_MAX_BAD_FRAME_RATIO = 0.02
-BORDERLINE_MAX_UNMATCHED = 5
+# Rare unmatched boxes are typically low-confidence ones, which the comparator tolerates.
+COSMETIC_MAX_BAD_FRAME_RATIO = 0.01
+BORDERLINE_MAX_BAD_FRAME_RATIO = 0.05
 
 KIND_ORDER = {"build": 0, "test": 1, "scan": 2, "infra": 3, "other": 4}
 # Findings that only say "a build step failed"; the real cause is in other findings.
@@ -79,6 +82,7 @@ class FailedTest:
     os_name: str
     duration: str
     gt: dict | None = None
+    framework: dict | None = None
 
     @property
     def platform(self):
@@ -102,6 +106,36 @@ _EXIT_RE = re.compile(r"Process completed with exit code (\d+)")
 
 def clean_log(text):
     return [_ANSI_RE.sub("", _TS_RE.sub("", raw)).rstrip() for raw in text.splitlines()]
+
+
+_API_TS_RE = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)?")
+
+
+def _parse_ts(value):
+    """Naive UTC datetime from an API or log timestamp, None when there is none."""
+    match = _API_TS_RE.match((value or "").lstrip("\ufeff"))
+    if not match:
+        return None
+    stamp = datetime.strptime(f"{match[1]}.{(match[2] or '0')[:6].ljust(6, '0')}", "%Y-%m-%dT%H:%M:%S.%f")
+    offset = match[3]
+    if offset and offset != "Z":
+        shift = timedelta(hours=int(offset[1:3]), minutes=int(offset[4:6]))
+        stamp = stamp - shift if offset[0] == "+" else stamp + shift
+    return stamp
+
+
+def step_lines(text, step):
+    """Lines logged while the failed step ran, so output of other steps is not mistaken for the cause."""
+    start, end = _parse_ts(step.get("started_at")), _parse_ts(step.get("completed_at"))
+    if not (start and end):
+        return clean_log(text)
+    slack = timedelta(seconds=2)
+    picked, stamp = [], None
+    for raw in text.splitlines():
+        stamp = _parse_ts(raw) or stamp
+        if stamp and start - slack <= stamp <= end + slack:
+            picked.append(_ANSI_RE.sub("", _TS_RE.sub("", raw)).rstrip())
+    return picked or clean_log(text)
 
 
 def _plain(line):
@@ -433,7 +467,8 @@ def size_check_evidence(lines):
         if key in expected:
             diff = current[key] - expected[key]
             limit = f", allowed +/-{threshold} MB" if threshold is not None else ""
-            out.append(f"{key}: current {current[key]} MB, expected {expected[key]} MB, diff {diff:+d} MB{limit}")
+            outside = " <-- outside range" if threshold is not None and abs(diff) > threshold else ""
+            out.append(f"{key}: current {current[key]} MB, expected {expected[key]} MB, diff {diff:+d} MB{limit}{outside}")
     return out
 
 
@@ -454,6 +489,121 @@ _RESULT_FILE_RE = re.compile(
     r"(?:_(?P<kind>initial|final))?\.txt$")
 _FAIL_RE = re.compile(r"^\[! FAIL !\]\s+(\S+)(?:\s+\(([^)]*)\))?")
 _FLAKY_RE = re.compile(r"^\[flaky\]\s+(\S+)")
+
+VERDICT_TEXT = {
+    "no-diff": "No difference to GT in the compared frames: the failure is probably not about detection content "
+               "(crash, timeout, missing frames or another comparison criterion) - check the test log.",
+    "no-output": "The test produced no detections at all, so nothing matched the GT: it most likely crashed or "
+                 "could not read its input - check the test log, not the GT.",
+    "cosmetic": "Same objects in (almost) every frame, only small box/confidence drift above the comparator "
+                "thresholds - typical numeric noise (driver/OpenVINO/decoder change). Refreshing the GT is likely "
+                "safe if the PR can explain it.",
+    "borderline": "Boxes are visibly displaced or a few detections appear/disappear (often low-confidence ones "
+                  "around the threshold). Review the top frames in the diff report before refreshing the GT.",
+    "significant": "Substantial change of results (see missed/extra counts) - likely a real behaviour change (model, "
+                   "pre/post-processing, decode, element properties) unless the PR intends it.",
+    "pipeline-error": "The pipeline failed before any comparison, so the GT is not involved - fix the cause shown "
+                      "(missing input, crash, timeout).",
+    "framework-error": "The framework reported an error that is not a detection mismatch - see the message in the "
+                       "framework report (JUnit XML in the results artifact).",
+}
+
+_FW_FRAMES_RE = re.compile(r"frames failed/compared (\d+)/(\d+) \(([\d.]+)%\)")
+_FW_PAIRS_RE = re.compile(r"bbox pairs failed/compared (\d+)/(\d+) \(([\d.]+)%\)")
+_FW_ROW_RE = re.compile(r"\|\s*(-?\d+(?:\.\d+)?)\s*\|\s*(-?\d+(?:\.\d+)?)\s*\|\s*(-?\d+(?:\.\d+)?)\s*\|"
+                        r"\s*(\w+)\s*\|\s*(\w+)\s*\|\s*(\d+)\s*\|")
+
+
+def _pipeline_cause(text):
+    missing = re.search(r'No such file "([^"]+)"', text)
+    if missing:
+        return f"input file not found: {missing[1]}"
+    code = re.search(r"Process return code (-?\d+)", text)
+    error = re.search(r"ERROR: (.{1,160}?)(?: Additional debug info| ERROR:|$)", text)
+    parts = ([f"pipeline exited with code {code[1]}"] if code else []) + ([error[1]] if error else [])
+    return ": ".join(parts) or text[:160]
+
+
+def parse_framework_failure(message):
+    """Parse the failure text the test framework wrote to its JUnit XML report."""
+    text = re.sub(r"\s+", " ", message or "").strip()
+    frames = _FW_FRAMES_RE.search(text)
+    if frames:
+        pairs = _FW_PAIRS_RE.search(text)
+        rows = [{"gt_prob": float(m[1]), "pred_prob": float(m[2]), "iou": float(m[3]),
+                 "iou_ok": m[4].lower() in ("true", "1"), "prob_ok": m[5].lower() in ("true", "1")}
+                for m in _FW_ROW_RE.finditer(text)]
+        return {"kind": "comparison", "frames_failed": int(frames[1]), "frames_total": int(frames[2]),
+                "frames_pct": float(frames[3]),
+                "pairs_failed": int(pairs[1]) if pairs else None, "pairs_total": int(pairs[2]) if pairs else None,
+                "pairs_pct": float(pairs[3]) if pairs else None, "rows": rows}
+    if text.startswith("Process return code") or "pipeline doesn't want to preroll" in text:
+        return {"kind": "pipeline-error", "cause": _pipeline_cause(text), "message": text[:400]}
+    return {"kind": "other", "cause": text[:200], "message": text[:400]}
+
+
+def classify_framework(fw, summary_gt=None):
+    """Verdict from what the framework itself decided; the diff report only refines the magnitude."""
+    if fw["kind"] != "comparison":
+        verdict = "pipeline-error" if fw["kind"] == "pipeline-error" else "framework-error"
+        return {"verdict": verdict, "text": VERDICT_TEXT[verdict], "details": fw["cause"], "metrics": {},
+                "source": "framework"}
+
+    rows = fw["rows"]
+    extra = sum(1 for r in rows if r["gt_prob"] < 0)
+    missed = sum(1 for r in rows if r["pred_prob"] < 0)
+    matched = [r for r in rows if r["gt_prob"] >= 0 and r["pred_prob"] >= 0]
+    geometry = [r["iou"] for r in matched if not r["iou_ok"]]
+    confidence = [abs(r["gt_prob"] - r["pred_prob"]) for r in matched if not r["prob_ok"]]
+    metrics = (summary_gt or {}).get("metrics") or {}
+    min_iou = metrics.get("min_iou") if metrics.get("min_iou") is not None else (min(geometry) if geometry else None)
+    max_delta = (metrics.get("max_conf_delta") if metrics.get("max_conf_delta") is not None
+                 else (max(confidence) if confidence else None))
+    failed_ratio = fw["frames_failed"] / fw["frames_total"] if fw["frames_total"] else 1.0
+
+    if extra or missed:
+        verdict = "borderline" if failed_ratio <= BORDERLINE_MAX_BAD_FRAME_RATIO else "significant"
+    elif ((min_iou is None or min_iou >= COSMETIC_MIN_IOU)
+          and (max_delta is None or max_delta <= COSMETIC_MAX_CONF_DELTA)):
+        verdict = "cosmetic"
+    elif min_iou is None or min_iou >= BORDERLINE_MIN_IOU:
+        verdict = "borderline"
+    else:
+        verdict = "significant"
+
+    parts = [f"{fw['frames_failed']}/{fw['frames_total']} frames failed ({fw['frames_pct']:g}%)"]
+    if fw["pairs_failed"] is not None:
+        parts.append(f"{fw['pairs_failed']}/{fw['pairs_total']} pairs failed")
+    kinds = []
+    if extra:
+        kinds.append(f"{extra} extra detection(s)")
+    if missed:
+        kinds.append(f"{missed} missed detection(s)")
+    if geometry:
+        kinds.append(f"{len(geometry)} with IoU below the limit (min {min(geometry):.2f})")
+    if confidence:
+        kinds.append(f"{len(confidence)} with confidence drift (max {max(confidence):.2f})")
+    if kinds:
+        parts.append(f"first {len(rows)} failing pairs: " + ", ".join(kinds))
+    return {"verdict": verdict, "text": VERDICT_TEXT[verdict], "details": "; ".join(parts),
+            "metrics": {"frames_failed": fw["frames_failed"], "frames_total": fw["frames_total"],
+                        "min_iou": min_iou, "max_conf_delta": max_delta},
+            "source": "framework"}
+
+
+def _read_junit_failures(xml_path):
+    """Failure message per test-set name from the framework's JUnit XML."""
+    try:
+        root = ET.parse(xml_path).getroot()  # nosec B314 - our own CI artifact; expat limits entity expansion
+    except (OSError, ET.ParseError):
+        return {}
+    out = {}
+    for suite in root.iter("testsuite"):
+        for case in suite.iter("testcase"):
+            failure = case.find("failure")
+            if failure is not None:
+                out.setdefault(suite.get("name", ""), failure.get("message") or failure.text or "")
+    return out
 
 
 def classify_gt(frames):
@@ -484,29 +634,19 @@ def classify_gt(frames):
 
     if not diffing:
         verdict = "no-diff"
-        text = ("No difference to GT in the compared frames: the failure is probably not about detection "
-                "content (crash, timeout, missing frames or another comparison criterion) - check the test log.")
-    elif (unmatched == 0 and (min_iou is None or min_iou >= COSMETIC_MIN_IOU)
+    elif missed and not extra and not pairs:
+        verdict = "no-output"
+    elif ((unmatched == 0 or (total and bad_frames / total <= COSMETIC_MAX_BAD_FRAME_RATIO))
+          and (min_iou is None or min_iou >= COSMETIC_MIN_IOU)
           and (max_delta is None or max_delta <= COSMETIC_MAX_CONF_DELTA)):
         verdict = "cosmetic"
-        text = ("Same objects in every frame, only small box/confidence drift above the comparator thresholds - "
-                "typical numeric noise (driver/OpenVINO/decoder change). Refreshing the GT is likely safe if the PR "
-                "can explain it.")
-    elif (total and bad_frames / total <= BORDERLINE_MAX_BAD_FRAME_RATIO and unmatched <= BORDERLINE_MAX_UNMATCHED
+    elif (total and bad_frames / total <= BORDERLINE_MAX_BAD_FRAME_RATIO
           and (min_iou is None or min_iou >= BORDERLINE_MIN_IOU)):
         verdict = "borderline"
-        text = ("Boxes are visibly displaced or a few detections appear/disappear (often low-confidence ones "
-                "around the threshold). Review the top frames in the diff report before refreshing the GT.")
     else:
         verdict = "significant"
-        direction = ""
-        if missed and not extra:
-            direction = " Only detections are missing."
-        elif extra and not missed:
-            direction = " Only new detections appeared."
-        text = ("Substantial change of results - likely a real behaviour change (model, pre/post-processing, "
-                "decode, element properties) unless the PR intends it." + direction)
-    return {"verdict": verdict, "text": text, "details": details, "metrics": metrics}
+    return {"verdict": verdict, "text": VERDICT_TEXT[verdict], "details": details, "metrics": metrics,
+            "source": "diff-report"}
 
 
 def _read_lines(path):
@@ -536,6 +676,7 @@ def collect_functional(artifacts_dir):
 
     for (label, mode, os_name), path in sorted(chosen.items()):
         result.platforms.add(f"{label}_{mode}_{os_name}")
+        junit = _read_junit_failures(os.path.splitext(path)[0] + ".xml")
         for line in _read_lines(path):
             fail, flaky = _FAIL_RE.match(line), _FLAKY_RE.match(line)
             if flaky:
@@ -550,6 +691,9 @@ def collect_functional(artifacts_dir):
                         failure.gt = classify_gt(json.load(handle))
                 except (OSError, ValueError):
                     failure.gt = None
+            if junit.get(failure.test):
+                failure.framework = parse_framework_failure(junit[failure.test])
+                failure.gt = classify_framework(failure.framework, failure.gt)
             result.failures.append(failure)
     return result
 
@@ -677,10 +821,12 @@ def _functional_section(functional):
            "| Test | Platform | GT difference | Scope |", "|---|---|---|---|"]
     rows = 0
     for test, failures in sorted(by_test.items()):
-        scope = f"{len({f.platform for f in failures})}/{len(functional.platforms)} platform runs"
         for failure in failures:
             if rows >= MAX_TABLE_ROWS:
                 break
+            failed_in_mode = len({f.platform for f in failures if f.mode == failure.mode})
+            total_in_mode = sum(1 for p in functional.platforms if f"_{failure.mode}_" in p)
+            scope = f"{failed_in_mode}/{total_in_mode} {failure.mode} platform(s)"
             gt = failure.gt
             verdict = f"**{gt['verdict'].upper()}** - {gt['details']}" if gt else \
                 "no diff report (test most likely crashed or produced no output)"
@@ -827,7 +973,10 @@ def build(source, artifacts_dir):
     failed = [j for j in failed if j not in derived]
 
     functional = collect_functional(artifacts_dir)
-    reports = [analyze_job(job, clean_log(source.log(job["id"])), functional) for job in failed]
+    reports = []
+    for job in failed:
+        lines = step_lines(source.log(job["id"]), failed_step(job))
+        reports.append(analyze_job(job, lines, functional))
     return reports, functional, len(derived)
 
 

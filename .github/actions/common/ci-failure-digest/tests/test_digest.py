@@ -115,8 +115,18 @@ class ClassifyGtTest(unittest.TestCase):
         self.assertEqual(digest.classify_gt([self.frame(0.2, pairs=[pair])])["verdict"], "borderline")
 
     def test_many_missing_boxes_are_significant(self):
-        frames = [self.frame(1.5, missed=1) for _ in range(10)]
+        pair = {"label": "a", "gt_prob": 0.9, "pred_prob": 0.9, "iou": 1.0}
+        frames = [self.frame(1.5, missed=1, pairs=[pair]) for _ in range(10)]
         self.assertEqual(digest.classify_gt(frames)["verdict"], "significant")
+
+    def test_no_output_when_nothing_matches(self):
+        frames = [self.frame(1.5 * 3, missed=3) for _ in range(10)]
+        self.assertEqual(digest.classify_gt(frames)["verdict"], "no-output")
+
+    def test_rare_unmatched_boxes_do_not_block_cosmetic(self):
+        pair = {"label": "a", "gt_prob": 0.9, "pred_prob": 0.9, "iou": 0.85}
+        frames = [self.frame(0.2, pairs=[pair]) for _ in range(199)] + [self.frame(1.7, missed=1, pairs=[pair])]
+        self.assertEqual(digest.classify_gt(frames)["verdict"], "cosmetic")
 
     def test_negative_confidence_is_ignored(self):
         pair = {"label": "a", "gt_prob": -1, "pred_prob": 0.9, "iou": 0.99}
@@ -146,6 +156,134 @@ class RenderingSafetyTest(unittest.TestCase):
     def test_clean_log_removes_timestamp_and_ansi(self):
         lines = digest.clean_log("2026-12-09T10:00:00.1234567Z \x1b[31mred\x1b[0m\n")
         self.assertEqual(lines, ["red"])
+
+
+class FrameworkXmlTest(unittest.TestCase):
+    HEADER = ("frames failed/compared {ff}/{ft} ({pct}%)\nbbox pairs failed/compared {pf}/{pt} (4.88%)\n"
+              "|   gt_prob |   pred_prob |      iou |   iou_ok | prob_ok   |   timestamp |\n"
+              "|-----------+-------------+----------+----------+-----------+-------------|\n")
+    ROW = "|  {gt}  |    {pred}  | {iou} |        {iou_ok} | {prob_ok}      |           {ts} |\n"
+
+    def message(self, rows, ff=195, ft=389, pf=620, pt=1245):
+        text = self.HEADER.format(ff=ff, ft=ft, pct=round(100 * ff / ft, 2), pf=pf, pt=pt)
+        return text + "".join(self.ROW.format(ts=i * 33, **row) for i, row in enumerate(rows)) + "...<truncated>"
+
+    def geometry_rows(self, iou, count=3):
+        return [{"gt": 0.9, "pred": 0.9, "iou": iou, "iou_ok": 0, "prob_ok": "True"}] * count
+
+    def test_parses_framework_numbers_and_rows(self):
+        fw = digest.parse_framework_failure(self.message(self.geometry_rows(0.854599)))
+        self.assertEqual((fw["kind"], fw["frames_failed"], fw["frames_total"]), ("comparison", 195, 389))
+        self.assertEqual((fw["pairs_failed"], fw["pairs_total"]), (620, 1245))
+        self.assertEqual(len(fw["rows"]), 3)
+        self.assertFalse(fw["rows"][0]["iou_ok"])
+        self.assertTrue(fw["rows"][0]["prob_ok"])
+
+    def test_attribute_normalised_to_one_line_still_parses(self):
+        flat = self.message(self.geometry_rows(0.76)).replace("\n", " ")
+        self.assertEqual(len(digest.parse_framework_failure(flat)["rows"]), 3)
+
+    def verdict(self, rows, **kwargs):
+        fw = digest.parse_framework_failure(self.message(rows, **kwargs))
+        return digest.classify_framework(fw)
+
+    def test_geometry_only_drift_is_cosmetic(self):
+        result = self.verdict(self.geometry_rows(0.854599))
+        self.assertEqual(result["verdict"], "cosmetic")
+        self.assertIn("195/389 frames failed (50.13%)", result["details"])
+        self.assertIn("620/1245 pairs failed", result["details"])
+
+    def test_larger_displacement_is_borderline(self):
+        self.assertEqual(self.verdict(self.geometry_rows(0.76))["verdict"], "borderline")
+
+    def test_extra_detections_in_many_frames_are_significant(self):
+        rows = [{"gt": -1, "pred": 0.93, "iou": 0, "iou_ok": "False", "prob_ok": "False"}] * 3
+        result = self.verdict(rows, ff=213, ft=425, pf=213, pt=4367)
+        self.assertEqual(result["verdict"], "significant")
+        self.assertIn("3 extra detection(s)", result["details"])
+
+    def test_few_missed_detections_are_borderline(self):
+        rows = [{"gt": 0.9, "pred": -1, "iou": 0, "iou_ok": "False", "prob_ok": "False"}]
+        self.assertEqual(self.verdict(rows, ff=13, ft=389, pf=13, pt=1245)["verdict"], "borderline")
+
+    def test_diff_report_refines_min_iou(self):
+        fw = digest.parse_framework_failure(self.message(self.geometry_rows(0.854599)))
+        refined = digest.classify_framework(fw, {"metrics": {"min_iou": 0.5, "max_conf_delta": None}})
+        self.assertEqual(refined["verdict"], "significant")
+
+    def test_pipeline_error_names_the_missing_file(self):
+        message = ("Process return code 255ERROR: from element /GstPipeline:pipeline0/GstFileSrc:filesrc0: Resource "
+                   'not found.\nAdditional debug info:\n../gstfilesrc.c(585): gst_file_src_start (): No such file '
+                   '"/tmp/video-examples/Pexels_Videos_4786_missing.mp4"\nERROR: pipeline doesn\'t want to preroll.')
+        result = digest.classify_framework(digest.parse_framework_failure(message))
+        self.assertEqual(result["verdict"], "pipeline-error")
+        self.assertEqual(result["details"], "input file not found: /tmp/video-examples/Pexels_Videos_4786_missing.mp4")
+
+    def test_unknown_message_is_a_framework_error(self):
+        result = digest.classify_framework(digest.parse_framework_failure("FileExistsError: file is empty"))
+        self.assertEqual(result["verdict"], "framework-error")
+
+    def write_run(self, directory, xml_text):
+        name = "DLS_functional_tests_ARL_on_host_ubuntu24_results_initial"
+        folder = os.path.join(directory, "DLS_functional_tests_ARL_on_host_ubuntu24_results")
+        os.makedirs(folder)
+        with open(os.path.join(folder, name + ".txt"), "w", encoding="utf-8") as handle:
+            handle.write("[! FAIL !] yolo11s_CPU (test_case_0)\n[! FAIL !] yolov10s_CPU (test_case_0)\n")
+        if xml_text is not None:
+            with open(os.path.join(folder, name + ".xml"), "w", encoding="utf-8") as handle:
+                handle.write(xml_text)
+
+    def test_collect_functional_uses_the_junit_report(self):
+        xml_text = ('<testsuites><testsuite name="yolo11s_CPU"><testcase name="test_case_0"><failure message="'
+                    + self.message(self.geometry_rows(0.854599)).replace("<", "&lt;").replace('"', "&quot;")
+                    + '"/></testcase></testsuite><testsuite name="yolov10s_CPU"><testcase name="test_case_0">'
+                      '<failure message="Process return code 255 No such file &quot;/tmp/x.mp4&quot;"/>'
+                      '</testcase></testsuite></testsuites>')
+        with tempfile.TemporaryDirectory() as directory:
+            self.write_run(directory, xml_text)
+            result = digest.collect_functional(directory)
+        verdicts = {f.test: f.gt["verdict"] for f in result.failures}
+        self.assertEqual(verdicts, {"yolo11s_CPU": "cosmetic", "yolov10s_CPU": "pipeline-error"})
+        self.assertEqual(result.failures[0].framework["frames_failed"], 195)
+
+    def test_missing_or_broken_xml_leaves_failures_without_verdict(self):
+        for xml_text in (None, "<testsuites><oops"):
+            with tempfile.TemporaryDirectory() as directory:
+                self.write_run(directory, xml_text)
+                result = digest.collect_functional(directory)
+            self.assertEqual(len(result.failures), 2)
+            self.assertTrue(all(f.gt is None and f.framework is None for f in result.failures))
+
+
+class StepWindowTest(unittest.TestCase):
+    LOG = "\n".join([
+        "2026-12-11T10:00:00.1000000Z early step output openvino*",
+        "2026-12-11T10:00:10.0000000Z \x1b[31mfailing step output\x1b[0m",
+        "2026-12-11T10:00:11.5000000Z ##[error]Process completed with exit code 1.",
+        "2026-12-11T10:05:00.0000000Z later step output",
+    ])
+
+    def test_keeps_only_the_failed_step_window(self):
+        step = {"started_at": "2026-12-11T10:00:09Z", "completed_at": "2026-12-11T10:00:11.000Z"}
+        self.assertEqual(digest.step_lines(self.LOG, step),
+                         ["failing step output", "##[error]Process completed with exit code 1."])
+
+    def test_handles_utc_offsets(self):
+        step = {"started_at": "2026-12-11T11:00:09.000+01:00", "completed_at": "2026-12-11T11:00:11.000+01:00"}
+        self.assertEqual(len(digest.step_lines(self.LOG, step)), 2)
+
+    def test_falls_back_to_whole_log_without_window(self):
+        self.assertEqual(len(digest.step_lines(self.LOG, {})), 4)
+        far = {"started_at": "2020-01-01T00:00:00Z", "completed_at": "2020-01-01T00:00:01Z"}
+        self.assertEqual(len(digest.step_lines(self.LOG, far)), 4)
+
+
+class ScopeTest(unittest.TestCase):
+    def test_scope_counts_only_platforms_of_the_same_mode(self):
+        functional = digest.Functional(platforms={"ARL_docker_ubuntu24", "ARL_on_host_ubuntu24", "PTL_on_host_ubuntu26"})
+        functional.failures.append(digest.FailedTest("t", "ARL", "on_host", "ubuntu24", "1s"))
+        self.assertIn("1/2 on_host platform(s)", digest.render([], functional, {}, 0) + "\n".join(
+            digest._functional_section(functional)))  # pylint: disable=protected-access
 
 
 class RealLogRegressionTest(unittest.TestCase):
@@ -190,7 +328,7 @@ class RealLogRegressionTest(unittest.TestCase):
         lines = ["env:", "  CURRENT_IMAGE_SIZE_U24: 5400", "  CURRENT_IMAGE_SIZE_U26: 5000",
                  "  EXPECTED_SIZE_MB_DEV_U24: 5100", "  EXPECTED_SIZE_MB_DEV_U26: 5000", '  THRESHOLD_SIZE_MB: "100"']
         self.assertEqual(digest.size_check_evidence(lines), [
-            "U24: current 5400 MB, expected 5100 MB, diff +300 MB, allowed +/-100 MB",
+            "U24: current 5400 MB, expected 5100 MB, diff +300 MB, allowed +/-100 MB <-- outside range",
             "U26: current 5000 MB, expected 5000 MB, diff +0 MB, allowed +/-100 MB"])
         job = {"name": "Check DEV Image Size", "steps": [{"name": "Validate", "number": 2, "conclusion": "failure"}]}
         report = digest.analyze_job(job, lines + ["\u274c Docker image size check failed"], digest.Functional())
