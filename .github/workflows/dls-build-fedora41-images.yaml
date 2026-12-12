@@ -27,6 +27,8 @@ jobs:
         with:
           job_name: "Build F41 images"
           working_directory: "."
+          extra-excluded-paths: |
+            docker/ubuntu/**
 
   build:
     name: "Build f41 img"

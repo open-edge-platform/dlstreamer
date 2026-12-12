@@ -28,6 +28,8 @@ jobs:
         with:
           job_name: "Build from sources using make build"
           working_directory: "."
+          extra-excluded-paths: |
+            docker/**
 
   build:
     name: "Build from sources using make build on ${{ matrix.os }}"

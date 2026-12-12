@@ -43,6 +43,11 @@ jobs:
         with:
           job_name: "Test optimizer"
           working_directory: "."
+          extra-excluded-paths: |
+            docker/fedora41/**
+            docker/ubuntu/ubuntu22.Dockerfile
+            docker/ubuntu/ubuntu26.Dockerfile
+            docker/ubuntu/ubuntu-testing.Dockerfile
 
       - name: Set matrix configuration
         id: set-matrix

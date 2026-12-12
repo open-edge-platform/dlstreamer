@@ -32,6 +32,11 @@ jobs:
         with:
           job_name: "Build Ubuntu22 image"
           working_directory: "."
+          extra-excluded-paths: |
+            docker/fedora41/**
+            docker/ubuntu/ubuntu24.Dockerfile
+            docker/ubuntu/ubuntu26.Dockerfile
+            docker/ubuntu/ubuntu-testing.Dockerfile
 
   build:
     name: "Build Ubuntu22 image"
