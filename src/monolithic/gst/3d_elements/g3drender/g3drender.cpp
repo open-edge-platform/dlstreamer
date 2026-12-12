@@ -524,36 +524,54 @@ inline guint sampled_point(guint k, guint stride) {
     return k * stride + k % stride;
 }
 
-cv::Point world_to_pixel_bev(float x, float y, const GstG3DRender *self, int roi_w, int roi_h) {
-    bev_frame(self, x, y);
+/* Visible BEV area in the drawing frame. One metre has the same size in pixels
+ * on both axes; the range of the longer canvas side is widened to fill it. */
+struct BevExtent {
+    float x_off, y_off, x_range, y_range;
+};
+
+BevExtent bev_extent(const GstG3DRender *self, int roi_w, int roi_h) {
     float x_range = (self->range_x_max - self->range_x_min) / self->zoom;
     float y_range = (self->range_y_max - self->range_y_min) / self->zoom;
-    float x_mid = (self->range_x_max + self->range_x_min) / 2.0f;
-    float y_mid = (self->range_y_max + self->range_y_min) / 2.0f;
-    int px = static_cast<int>((1.0f - (y - (y_mid - y_range / 2.0f)) / y_range) * roi_w);
-    int py = static_cast<int>((1.0f - (x - (x_mid - x_range / 2.0f)) / x_range) * roi_h);
+    if (x_range * roi_w < y_range * roi_h)
+        x_range = y_range * roi_h / roi_w;
+    else if (x_range * roi_w > y_range * roi_h)
+        y_range = x_range * roi_w / roi_h;
+    const float x_mid = (self->range_x_max + self->range_x_min) / 2.0f;
+    const float y_mid = (self->range_y_max + self->range_y_min) / 2.0f;
+    return {x_mid - x_range / 2.0f, y_mid - y_range / 2.0f, x_range, y_range};
+}
+
+cv::Point drawing_to_pixel_bev(float x, float y, const BevExtent &e, int roi_w, int roi_h) {
+    int px = static_cast<int>((1.0f - (y - e.y_off) / e.y_range) * roi_w);
+    int py = static_cast<int>((1.0f - (x - e.x_off) / e.x_range) * roi_h);
     return cv::Point(px, py);
+}
+
+cv::Point world_to_pixel_bev(float x, float y, const GstG3DRender *self, int roi_w, int roi_h) {
+    bev_frame(self, x, y);
+    return drawing_to_pixel_bev(x, y, bev_extent(self, roi_w, roi_h), roi_w, roi_h);
 }
 
 /* Renders LiDAR point cloud as a top-down bird's eye view onto canvas.
  * Also draws grid lines and an XY axis indicator in the corner. */
 void draw_bev(cv::Mat &canvas, const float *points, guint count, const GstG3DRender *self, int roi_w, int roi_h) {
-    const cv::Scalar grid_color(55, 55, 55);
-    cv::line(canvas, world_to_pixel_bev(0.0f, self->range_y_min, self, roi_w, roi_h),
-             world_to_pixel_bev(0.0f, self->range_y_max, self, roi_w, roi_h), grid_color, 1);
-    cv::line(canvas, world_to_pixel_bev(self->range_x_min, 0.0f, self, roi_w, roi_h),
-             world_to_pixel_bev(self->range_x_max, 0.0f, self, roi_w, roi_h), grid_color, 1);
-    for (float d = 10.0f; d < self->range_x_max; d += 10.0f) {
-        cv::line(canvas, world_to_pixel_bev(-d, self->range_y_min, self, roi_w, roi_h),
-                 world_to_pixel_bev(-d, self->range_y_max, self, roi_w, roi_h), grid_color, 1);
-        cv::line(canvas, world_to_pixel_bev(d, self->range_y_min, self, roi_w, roi_h),
-                 world_to_pixel_bev(d, self->range_y_max, self, roi_w, roi_h), grid_color, 1);
+    const BevExtent ext = bev_extent(self, roi_w, roi_h);
+    const float x_lo = ext.x_off, x_hi = ext.x_off + ext.x_range;
+    const float y_lo = ext.y_off, y_hi = ext.y_off + ext.y_range;
+    auto grid_line = [&](float x0, float y0, float x1, float y1) {
+        cv::line(canvas, drawing_to_pixel_bev(x0, y0, ext, roi_w, roi_h),
+                 drawing_to_pixel_bev(x1, y1, ext, roi_w, roi_h), cv::Scalar(55, 55, 55), 1);
+    };
+    grid_line(0.0f, y_lo, 0.0f, y_hi);
+    grid_line(x_lo, 0.0f, x_hi, 0.0f);
+    for (float d = 10.0f; d < std::max(x_hi, -x_lo); d += 10.0f) {
+        grid_line(-d, y_lo, -d, y_hi);
+        grid_line(d, y_lo, d, y_hi);
     }
-    for (float d = 10.0f; d < self->range_y_max; d += 10.0f) {
-        cv::line(canvas, world_to_pixel_bev(self->range_x_min, -d, self, roi_w, roi_h),
-                 world_to_pixel_bev(self->range_x_max, -d, self, roi_w, roi_h), grid_color, 1);
-        cv::line(canvas, world_to_pixel_bev(self->range_x_min, d, self, roi_w, roi_h),
-                 world_to_pixel_bev(self->range_x_max, d, self, roi_w, roi_h), grid_color, 1);
+    for (float d = 10.0f; d < std::max(y_hi, -y_lo); d += 10.0f) {
+        grid_line(x_lo, -d, x_hi, -d);
+        grid_line(x_lo, d, x_hi, d);
     }
     cv::Point origin = world_to_pixel_bev(0.0f, 0.0f, self, roi_w, roi_h);
     int origin_scale = 18;
@@ -604,13 +622,8 @@ void draw_bev(cv::Mat &canvas, const float *points, guint count, const GstG3DRen
     draw_bev_axis(screen_dir(1.0f, 0.0f), "X");
     draw_bev_axis(screen_dir(0.0f, 1.0f), "Y");
 
-    float x_range = (self->range_x_max - self->range_x_min) / self->zoom;
-    float y_range = (self->range_y_max - self->range_y_min) / self->zoom;
-    float x_mid = (self->range_x_max + self->range_x_min) / 2.0f;
-    float y_mid = (self->range_y_max + self->range_y_min) / 2.0f;
-    float x_off = x_mid - x_range / 2.0f;
-    float y_off = y_mid - y_range / 2.0f;
-    float inv_y = roi_w / y_range;
+    const float x_off = ext.x_off, y_off = ext.y_off, x_range = ext.x_range;
+    const float inv_y = roi_w / ext.y_range;
     const float intensity_scale = point_intensity_scale(points, count, static_cast<guint>(self->point_stride));
 
     if (self->point_radius == 1) {
@@ -1255,6 +1268,8 @@ void draw_cam_projection(cv::Mat &canvas, const float *points, guint count, GstB
     float scale_lb = std::min(static_cast<float>(roi_w) / cam_bgr.cols, static_cast<float>(roi_h) / cam_bgr.rows);
     int sw = static_cast<int>(cam_bgr.cols * scale_lb);
     int sh = static_cast<int>(cam_bgr.rows * scale_lb);
+    if (sw <= 0 || sh <= 0)
+        return;
     int xp = (roi_w - sw) / 2;
     int yp = (roi_h - sh) / 2;
 
@@ -1334,65 +1349,16 @@ void draw_cam_projection(cv::Mat &canvas, const float *points, guint count, GstB
         }
     }
 
-    /* --- Project 3D detection boxes --- */
-    GstAnalyticsRelationMeta *rmeta = gst_buffer_get_analytics_relation_meta(lidar_buf);
-    if (!rmeta)
-        return;
-
-    GstAnalytics3DODMtd mtd;
-    gpointer state = nullptr;
-    while (gst_analytics_relation_meta_iterate(rmeta, &state, gst_analytics_3d_od_mtd_get_mtd_type(),
-                                               reinterpret_cast<GstAnalyticsMtd *>(&mtd))) {
-        gfloat bcx, bcy, bcz, length, width, height, yaw, pitch, roll;
-        gst_analytics_3d_od_mtd_get_location(&mtd, &bcx, &bcy, &bcz, &length, &width, &height, &yaw, &pitch, &roll);
-
-        /* Build 4×8 homogeneous corner matrix (columns = corners). */
-        const std::array<cv::Point3f, 8> box = box_corners(mtd);
-        cv::Mat corners(4, 8, CV_32FC1);
-        for (int k = 0; k < 8; ++k) {
-            corners.at<float>(0, k) = box[k].x;
-            corners.at<float>(1, k) = box[k].y;
-            corners.at<float>(2, k) = box[k].z;
-            corners.at<float>(3, k) = 1.0f;
-        }
-
-        /* Check center depth; skip boxes behind camera. */
-        float center_depth = d0 * bcx + d1 * bcy + d2 * bcz + d3;
-        if (center_depth <= 0.5f)
-            continue;
-
-        cv::Mat img_hom = proj * corners; /* 3×8 */
-        std::vector<cv::Point2i> pts2d(8);
-        bool all_valid = true;
-        for (int k = 0; k < 8; ++k) {
-            float W_k = img_hom.at<float>(2, k);
-            if (W_k <= 0.f) {
-                all_valid = false;
-                break;
-            }
-            float u_k = img_hom.at<float>(0, k) / W_k;
-            float v_k = img_hom.at<float>(1, k) / W_k;
-            pts2d[k] = cv::Point2i(static_cast<int>(u_k * scale_lb) + xp, static_cast<int>(v_k * scale_lb) + yp);
-        }
-        if (!all_valid)
-            continue;
-
-        bool matched = assoc_ids.count(mtd.id) > 0;
-        cv::Scalar color = box_color(self, mtd, matched);
-        int thickness = 1;
-
-        for (const auto &e : kBoxEdges)
-            cv::line(canvas, pts2d[e[0]], pts2d[e[1]], color, thickness, cv::LINE_AA);
-    }
+    cv::Mat cam_region = canvas(cv::Rect(xp, yp, sw, sh));
+    draw_boxes_on_camera(cam_region, scale_lb, self, proj_cam.index, lidar_buf, assoc_ids);
 
     /* --- Draw 2D detection boxes on top of the letterboxed region --- */
     /* Only draw unmatched 2D boxes; matched objects are shown as white 3D boxes above. */
-    cv::Mat cam_region = canvas(cv::Rect(xp, yp, sw, sh));
     draw_2d_boxes(cam_region, proj_cam.buf, proj_cam.w, proj_cam.h, /*skip_matched=*/true);
     draw_camera_label(canvas, self, proj_cam.index, cv::Point(xp, yp));
 }
 
-/* Maps a camera sub-buffer into a BGR cv::Mat, handling BGR, BGRx/BGRA, and NV12 formats.
+/* Maps a camera sub-buffer into a BGR cv::Mat, handling the raw formats gvastreammux accepts.
  * Returns an empty Mat if the buffer cannot be mapped or the format is unsupported. */
 cv::Mat decode_cam_frame(const CamStream &cs) {
     GstVideoFrame vframe;
@@ -1410,6 +1376,29 @@ cv::Mat decode_cam_frame(const CamStream &cs) {
         cv::Mat src(cs.h, cs.w, CV_8UC4, GST_VIDEO_FRAME_PLANE_DATA(&vframe, 0),
                     GST_VIDEO_FRAME_PLANE_STRIDE(&vframe, 0));
         cv::cvtColor(src, cam_bgr, cv::COLOR_BGRA2BGR);
+    } else if (fmt == GST_VIDEO_FORMAT_RGB) {
+        cv::Mat src(cs.h, cs.w, CV_8UC3, GST_VIDEO_FRAME_PLANE_DATA(&vframe, 0),
+                    GST_VIDEO_FRAME_PLANE_STRIDE(&vframe, 0));
+        cv::cvtColor(src, cam_bgr, cv::COLOR_RGB2BGR);
+    } else if (fmt == GST_VIDEO_FORMAT_RGBx || fmt == GST_VIDEO_FORMAT_RGBA) {
+        cv::Mat src(cs.h, cs.w, CV_8UC4, GST_VIDEO_FRAME_PLANE_DATA(&vframe, 0),
+                    GST_VIDEO_FRAME_PLANE_STRIDE(&vframe, 0));
+        cv::cvtColor(src, cam_bgr, cv::COLOR_RGBA2BGR);
+    } else if (fmt == GST_VIDEO_FORMAT_I420) {
+        int h2 = (cs.h / 2) * 2, w2 = (cs.w / 2) * 2;
+        if (h2 > 0 && w2 > 0) {
+            std::vector<guint8> packed((size_t)w2 * h2 * 3 / 2);
+            guint8 *dst = packed.data();
+            for (int plane = 0; plane < 3; plane++) {
+                const int pw = plane ? w2 / 2 : w2, ph = plane ? h2 / 2 : h2;
+                const guint8 *src = (const guint8 *)GST_VIDEO_FRAME_PLANE_DATA(&vframe, plane);
+                const int stride = GST_VIDEO_FRAME_PLANE_STRIDE(&vframe, plane);
+                for (int r = 0; r < ph; r++, dst += pw)
+                    std::memcpy(dst, src + (size_t)r * stride, pw);
+            }
+            cv::Mat yuv(h2 * 3 / 2, w2, CV_8UC1, packed.data());
+            cv::cvtColor(yuv, cam_bgr, cv::COLOR_YUV2BGR_I420);
+        }
     } else if (fmt == GST_VIDEO_FORMAT_NV12) {
         int y_stride = GST_VIDEO_FRAME_PLANE_STRIDE(&vframe, 0);
         int uv_stride = GST_VIDEO_FRAME_PLANE_STRIDE(&vframe, 1);
@@ -1468,10 +1457,9 @@ static GstFlowReturn gst_g3d_render_transform(GstBaseTransform *trans, GstBuffer
         lidar_h = self->height;
         cam_area_w = 0;
     } else {
-        int lidar_size = self->height;
-        lidar_x = (n_cams > 0) ? std::max(0, self->width - lidar_size) : 0;
-        lidar_w = std::min(lidar_size, self->width - lidar_x);
-        lidar_h = lidar_size;
+        lidar_x = (n_cams > 0) ? std::max(0, self->width - self->height) : 0;
+        lidar_w = (n_cams > 0) ? std::min(self->height, self->width) : self->width;
+        lidar_h = self->height;
         cam_area_w = lidar_x;
     }
 
@@ -1534,6 +1522,8 @@ static GstFlowReturn gst_g3d_render_transform(GstBaseTransform *trans, GstBuffer
                 std::min(static_cast<float>(cell_w) / cam_bgr.cols, static_cast<float>(cell_h) / cam_bgr.rows);
             int sw = static_cast<int>(cam_bgr.cols * scale);
             int sh = static_cast<int>(cam_bgr.rows * scale);
+            if (sw <= 0 || sh <= 0)
+                continue;
             int xp = (cell_w - sw) / 2;
             int yp = (cell_h - sh) / 2;
 

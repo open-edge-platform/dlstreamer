@@ -111,7 +111,7 @@ The element always allocates a new output buffer; the input buffer is not modifi
 # LiDAR only
 ┌──────────────────────────┐
 │       LiDAR panel        │
-│     (height × height)    │
+│     (width × height)     │
 └──────────────────────────┘
 
 # LiDAR + 1 camera
@@ -150,11 +150,11 @@ The element always allocates a new output buffer; the input buffer is not modifi
 └──────────────────────────────────────────────────────┘
 ```
 
-The LiDAR panel is always a `height × height` square anchored to the right edge. Each camera frame is letterboxed into its grid cell. The layout switches from 1 column to 2 columns when 4 or more camera streams are present.
+With cameras, the LiDAR panel is a `height × height` square anchored to the right edge and the cameras share the width left of it; when `width` is not larger than `height` there is no room for the cameras and only the LiDAR panel is drawn. Without cameras, the LiDAR panel fills the canvas. Each camera frame is letterboxed into its grid cell. The layout switches from 1 column to 2 columns when 4 or more camera streams are present.
 
 ## Notes
 
-- **BEV range and zoom**: LiDAR has no native image resolution. In `bev` mode the internal render range defaults to ±50 m on each axis, mapped to the output canvas. `zoom=2.0` halves the visible range (25 m), zooming in; `zoom=0.5` doubles it (100 m), zooming out. `zoom` has no effect in `perspective` or `cam-proj` mode.
+- **BEV range and zoom**: LiDAR has no native image resolution. In `bev` mode the internal render range defaults to ±50 m on each axis, mapped to the shorter side of the LiDAR panel with the same scale on both axes; the longer side shows a wider range. `zoom=2.0` halves the visible range (25 m), zooming in; `zoom=0.5` doubles it (100 m), zooming out. `zoom` has no effect in `perspective` or `cam-proj` mode.
 
 - **Auto-double width**: When the input is a batch stream and `width == height`, `g3drender` automatically doubles `width` to `height × 2` during caps negotiation so the default square canvas fits the side-by-side camera + LiDAR layout. Set `width` to a value other than `height` to suppress this behaviour.
 
