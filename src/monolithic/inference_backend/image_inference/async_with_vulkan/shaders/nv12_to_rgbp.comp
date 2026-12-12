@@ -1,0 +1,100 @@
+/*******************************************************************************
+ * Copyright (C) 2026 Intel Corporation
+ *
+ * SPDX-License-Identifier: MIT
+ ******************************************************************************/
+
+// Crop + resize (bilinear) + NV12 -> planar RGB / BGR u8, one invocation per output pixel.
+// The colour conversion and the interpolation follow the opencv backend
+// (cv::cvtColor COLOR_YUV2BGR_NV12, cv::resize INTER_LINEAR coordinate mapping).
+
+#version 450
+#extension GL_EXT_shader_8bit_storage : require
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+// Ycbcr sampler with model RGB_IDENTITY and NEAREST filters: returns raw (Cr, Y, Cb) of one texel.
+layout(set = 0, binding = 0) uniform sampler2D src_tex;
+
+layout(set = 0, binding = 1, std430) writeonly buffer Dst {
+    uint8_t data[];
+} dst;
+
+layout(push_constant) uniform Params {
+    ivec4 src_rect;    // x, y, w, h in source pixels
+    ivec4 dst_rect;    // x, y, w, h of the resized image inside the output, the rest is filled
+    ivec2 dst_size;    // output width, height
+    vec2 inv_src_size; // 1 / source image extent (coded size)
+    uint plane_stride; // bytes between output planes
+    uint bgr;          // 1: plane 0 is blue
+    uint fill;         // 0x00RRGGBB
+} p;
+
+// ITU-R BT.601 limited range, fixed point as in OpenCV
+const int CY = 1220542;
+const int CUB = 2116026;
+const int CUG = -409993;
+const int CVG = -852492;
+const int CVR = 1673527;
+const int SHIFT = 20;
+const int ROUND = 1 << (SHIFT - 1);
+
+vec3 fetch_rgb(ivec2 pos) {
+    vec4 t = textureLod(src_tex, (vec2(pos) + 0.5) * p.inv_src_size, 0.0);
+    ivec3 yuv = ivec3(round(vec3(t.g, t.b, t.r) * 255.0));
+    int y = max(0, yuv.x - 16) * CY;
+    int u = yuv.y - 128;
+    int v = yuv.z - 128;
+    ivec3 rgb = ivec3(y + ROUND + CVR * v, y + ROUND + CVG * v + CUG * u, y + ROUND + CUB * u) >> SHIFT;
+    return vec3(clamp(rgb, 0, 255));
+}
+
+void main() {
+    ivec2 out_pos = ivec2(gl_GlobalInvocationID.xy);
+    if (out_pos.x >= p.dst_size.x || out_pos.y >= p.dst_size.y)
+        return;
+
+    vec3 rgb;
+    ivec2 local = out_pos - p.dst_rect.xy;
+    if (any(lessThan(local, ivec2(0))) || any(greaterThanEqual(local, p.dst_rect.zw))) {
+        rgb = vec3((p.fill >> 16) & 0xffu, (p.fill >> 8) & 0xffu, p.fill & 0xffu);
+    } else {
+        ivec2 src_size = p.src_rect.zw;
+        vec2 f = (vec2(local) + 0.5) * (vec2(src_size) / vec2(p.dst_rect.zw)) - 0.5;
+        ivec2 i0 = ivec2(floor(f));
+        vec2 w = f - vec2(i0);
+        // Border handling of cv::resize: clamp to the source region
+        if (i0.x < 0) {
+            i0.x = 0;
+            w.x = 0.0;
+        }
+        if (i0.y < 0) {
+            i0.y = 0;
+            w.y = 0.0;
+        }
+        if (i0.x >= src_size.x - 1) {
+            i0.x = src_size.x - 1;
+            w.x = 0.0;
+        }
+        if (i0.y >= src_size.y - 1) {
+            i0.y = src_size.y - 1;
+            w.y = 0.0;
+        }
+        ivec2 i1 = min(i0 + 1, src_size - 1);
+        ivec2 o = p.src_rect.xy;
+
+        vec3 c00 = fetch_rgb(o + i0);
+        vec3 c10 = fetch_rgb(o + ivec2(i1.x, i0.y));
+        vec3 c01 = fetch_rgb(o + ivec2(i0.x, i1.y));
+        vec3 c11 = fetch_rgb(o + i1);
+        rgb = mix(mix(c00, c10, w.x), mix(c01, c11, w.x), w.y);
+    }
+
+    uvec3 c = uvec3(clamp(round(rgb), 0.0, 255.0));
+    if (p.bgr != 0u)
+        c = c.bgr;
+    uint idx = uint(out_pos.y * p.dst_size.x + out_pos.x);
+    dst.data[idx] = uint8_t(c.x);
+    dst.data[p.plane_stride + idx] = uint8_t(c.y);
+    dst.data[2u * p.plane_stride + idx] = uint8_t(c.z);
+}

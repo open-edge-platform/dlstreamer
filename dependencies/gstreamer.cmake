@@ -19,8 +19,37 @@ set(DESIRED_VERSION 1.28.8)
 #     return()
 # endif()
 
+# Vulkan Video elements (vulkanh264dec, ...) need headers >= 1.4.317 and loader >= 1.4.306; Ubuntu 24.04 ships 1.3.275
+set(VULKAN_SDK_VERSION v1.4.318)
+ExternalProject_Add(
+    vulkan_headers
+    PREFIX          ${CMAKE_BINARY_DIR}/vulkan-headers-src
+    GIT_REPOSITORY  https://github.com/KhronosGroup/Vulkan-Headers.git
+    GIT_TAG         ${VULKAN_SDK_VERSION}
+    GIT_SHALLOW     TRUE
+    CMAKE_ARGS      -DCMAKE_INSTALL_PREFIX=${CMAKE_BINARY_DIR}/gstreamer-bin
+    TEST_COMMAND    ""
+)
+
+ExternalProject_Add(
+    vulkan_loader
+    DEPENDS         vulkan_headers
+    PREFIX          ${CMAKE_BINARY_DIR}/vulkan-loader-src
+    GIT_REPOSITORY  https://github.com/KhronosGroup/Vulkan-Loader.git
+    GIT_TAG         ${VULKAN_SDK_VERSION}
+    GIT_SHALLOW     TRUE
+    CMAKE_ARGS      -DCMAKE_INSTALL_PREFIX=${CMAKE_BINARY_DIR}/gstreamer-bin
+                    -DCMAKE_INSTALL_LIBDIR=lib
+                    -DCMAKE_BUILD_TYPE=Release
+                    -DVULKAN_HEADERS_INSTALL_DIR=${CMAKE_BINARY_DIR}/gstreamer-bin
+                    -DBUILD_WSI_XLIB_XRANDR_SUPPORT=OFF
+                    -DBUILD_TESTS=OFF
+    TEST_COMMAND    ""
+)
+
 ExternalProject_Add(
 	gstreamer
+	DEPENDS vulkan_loader
 	PREFIX ${CMAKE_BINARY_DIR}/gstreamer
 	GIT_REPOSITORY  https://gitlab.freedesktop.org/gstreamer/gstreamer.git
 	GIT_TAG         ${DESIRED_VERSION}
@@ -29,7 +58,8 @@ ExternalProject_Add(
     BUILD_COMMAND       ninja
     INSTALL_COMMAND     meson install
     TEST_COMMAND        ""
-    CONFIGURE_COMMAND   meson setup
+    CONFIGURE_COMMAND   ${CMAKE_COMMAND} -E env CFLAGS=-I${CMAKE_BINARY_DIR}/gstreamer-bin/include
+                        meson setup
                         --prefix ${CMAKE_BINARY_DIR}/gstreamer-bin
 		                -Dexamples=disabled
     	                -Dtests=disabled
@@ -56,6 +86,9 @@ ExternalProject_Add(
     	                -Dgst-plugins-good:soup=enabled
     	                -Dgst-plugins-bad:gpl=disabled
     	                -Dgst-plugins-bad:va=enabled
+    	                -Dgst-plugins-bad:vulkan=enabled
+    	                -Dgst-plugins-bad:vulkan-windowing=x11,wayland
+    	                -Dgst-plugins-bad:vulkan-video=enabled
     	                -Dgst-plugins-bad:doc=disabled
     	                -Dgst-plugins-bad:nls=disabled
     	                -Dgst-plugins-bad:neon=disabled

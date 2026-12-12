@@ -124,10 +124,10 @@ void gst_gva_classify_get_property(GObject *object, guint property_id, GValue *v
 void gst_gva_classify_class_init(GstGvaClassifyClass *gvaclassify_class) {
     GstElementClass *element_class = GST_ELEMENT_CLASS(gvaclassify_class);
 
-    gst_element_class_add_pad_template(
-        element_class, gst_pad_template_new("src", GST_PAD_SRC, GST_PAD_ALWAYS, gst_caps_from_string(GVA_CAPS)));
-    gst_element_class_add_pad_template(
-        element_class, gst_pad_template_new("sink", GST_PAD_SINK, GST_PAD_ALWAYS, gst_caps_from_string(GVA_CAPS)));
+    gst_element_class_add_pad_template(element_class, gst_pad_template_new("src", GST_PAD_SRC, GST_PAD_ALWAYS,
+                                                                           gst_caps_from_string(GVA_INFERENCE_CAPS)));
+    gst_element_class_add_pad_template(element_class, gst_pad_template_new("sink", GST_PAD_SINK, GST_PAD_ALWAYS,
+                                                                           gst_caps_from_string(GVA_INFERENCE_CAPS)));
 
     gst_element_class_set_static_metadata(element_class, ELEMENT_LONG_NAME, "Video", ELEMENT_DESCRIPTION,
                                           "Intel Corporation");

@@ -112,6 +112,8 @@ inline std::string MemoryTypeToString(MemoryType type) {
         return "D3D11";
     case MemoryType::D3D12:
         return "D3D12";
+    case MemoryType::VULKAN:
+        return "VULKAN";
     case MemoryType::ANY:
         return "ANY";
     default:
@@ -140,6 +142,10 @@ inline std::string ImagePreprocessorTypeToString(ImagePreprocessorType type) {
         return "D3D12";
     case ImagePreprocessorType::D3D12_SURFACE_SHARING:
         return "D3D12_SURFACE_SHARING";
+    case ImagePreprocessorType::VULKAN:
+        return "VULKAN";
+    case ImagePreprocessorType::VULKAN_SURFACE_SHARING:
+        return "VULKAN_SURFACE_SHARING";
     default:
         return "UNKNOWN";
     }
@@ -166,6 +172,10 @@ inline const char *ImagePreprocessorTypeToPropertyValue(ImagePreprocessorType ty
         return "d3d12";
     case ImagePreprocessorType::D3D12_SURFACE_SHARING:
         return "d3d12-surface-sharing";
+    case ImagePreprocessorType::VULKAN:
+        return "vulkan";
+    case ImagePreprocessorType::VULKAN_SURFACE_SHARING:
+        return "vulkan-surface-sharing";
     default:
         return "unknown";
     }
@@ -183,7 +193,9 @@ ImagePreprocessorType ImagePreprocessorTypeFromString(const std::string &image_p
         {"d3d11", ImagePreprocessorType::D3D11},
         {"d3d11-surface-sharing", ImagePreprocessorType::D3D11_SURFACE_SHARING},
         {"d3d12", ImagePreprocessorType::D3D12},
-        {"d3d12-surface-sharing", ImagePreprocessorType::D3D12_SURFACE_SHARING}};
+        {"d3d12-surface-sharing", ImagePreprocessorType::D3D12_SURFACE_SHARING},
+        {"vulkan", ImagePreprocessorType::VULKAN},
+        {"vulkan-surface-sharing", ImagePreprocessorType::VULKAN_SURFACE_SHARING}};
 
     for (auto &elem : preprocessor_types) {
         if (image_preprocessor_name == elem.first)
@@ -381,6 +393,13 @@ bool IsPreprocSupported(ImagePreprocessorType preproc,
         return !isCustomLib && IsModelProcSupportedForD3D(model_input_processor_info);
     case ImagePreprocessorType::D3D12_SURFACE_SHARING:
         return isSingleGpu && !isCustomLib && IsModelProcSupportedForD3D(model_input_processor_info);
+    case ImagePreprocessorType::VULKAN:
+        // Same region computation as VA (crop, resize, padding), output RGBP / BGRP
+        return !isCustomLib && IsModelProcSupportedForVaapi(model_input_processor_info, input_video_info);
+    case ImagePreprocessorType::VULKAN_SURFACE_SHARING:
+        // Output of vulkan, shared with OpenVINO's OpenCL context of a single GPU
+        return isSingleGpu && !isCustomLib &&
+               IsModelProcSupportedForVaapi(model_input_processor_info, input_video_info);
     case ImagePreprocessorType::AUTO:
     default:
         return false;
@@ -425,6 +444,16 @@ GetPreferredImagePreproc(CapsFeature caps, const std::vector<ModelInputProcessor
         }
         break;
     }
+    case VULKAN_IMAGE_CAPS_FEATURE:
+        // No other backend reads VulkanImage, so there is no fallback beyond vulkan.
+        if (IsPreprocSupported(ImagePreprocessorType::VULKAN_SURFACE_SHARING, model_input_processor_info,
+                               input_video_info, base_config))
+            return ImagePreprocessorType::VULKAN_SURFACE_SHARING;
+        if (!IsPreprocSupported(ImagePreprocessorType::VULKAN, model_input_processor_info, input_video_info,
+                                base_config))
+            throw std::runtime_error("VulkanImage input requires pre-process-backend=vulkan, which does not support "
+                                     "the custom pre-processing library or aspect-ratio-multiple-of resize");
+        return ImagePreprocessorType::VULKAN;
     default:
         throw std::runtime_error("Unsupported caps have been detected for image preprocessor!");
     }
@@ -488,6 +517,12 @@ void setPreprocessorType(InferenceConfig &config,
             selected_preprocessor = ImagePreprocessorType::D3D12;
             GVA_WARNING("'pre-process-backend=d3d12-surface-sharing' not supported with current settings, falling back "
                         "to 'pre-process-backend=d3d12'");
+        } else if (current == ImagePreprocessorType::VULKAN_SURFACE_SHARING &&
+                   IsPreprocSupported(ImagePreprocessorType::VULKAN, model_input_processor_info, input_video_info,
+                                      config[KEY_BASE])) {
+            selected_preprocessor = ImagePreprocessorType::VULKAN;
+            GVA_WARNING("'pre-process-backend=vulkan-surface-sharing' not supported with current settings, falling "
+                        "back to 'pre-process-backend=vulkan'");
         } else {
             // Throw an error if no suitable fallback is available
             throw std::runtime_error(
@@ -753,6 +788,8 @@ MemoryType GetMemoryType(CapsFeature caps_feature) {
         return MemoryType::D3D11;
     case CapsFeature::D3D12_MEMORY_CAPS_FEATURE:
         return MemoryType::D3D12;
+    case CapsFeature::VULKAN_IMAGE_CAPS_FEATURE:
+        return MemoryType::VULKAN;
     case CapsFeature::ANY_CAPS_FEATURE:
     default:
         return MemoryType::ANY;
@@ -802,6 +839,12 @@ MemoryType GetMemoryType(MemoryType input_image_memory_type, ImagePreprocessorTy
         }
         break;
     }
+    case MemoryType::VULKAN:
+        if (image_preprocessor_type != ImagePreprocessorType::VULKAN &&
+            image_preprocessor_type != ImagePreprocessorType::VULKAN_SURFACE_SHARING)
+            throw std::invalid_argument("VulkanImage input supports only the vulkan image preprocessors");
+        type = MemoryType::VULKAN;
+        break;
     default:
         break;
     }

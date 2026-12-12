@@ -118,6 +118,7 @@ option(ENABLE_SAMPLES "Parameter to enable samples building" ON)
 cmake_dependent_option(TREAT_WARNING_AS_ERROR "Treat build warnings as errors" ON "UNIX" OFF)
 cmake_dependent_option(ENABLE_ITT "Enable ITT for tracing" ON "UNIX AND NOT ${CMAKE_SYSTEM_PROCESSOR} STREQUAL aarch64" OFF)
 cmake_dependent_option(ENABLE_VAAPI "Parameter to enable VAAPI for image pre-processing" ON "UNIX" OFF)
+cmake_dependent_option(ENABLE_VULKAN "Parameter to enable Vulkan for image pre-processing" ON "UNIX;ENABLE_VAAPI" OFF)
 cmake_dependent_option(ENABLE_PAHO_INSTALLATION "Enables paho-mqtt3c installation" OFF "UNIX" ON)
 # Tests are opt-in on Windows.
 if(WIN32)
@@ -193,14 +194,6 @@ if(${ENABLE_AUDIO_INFERENCE_ELEMENTS})
     set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DAUDIO ")
 endif()
 
-# Create config file
-
-configure_file(cmake/config.h.in configs/config.h @ONLY)
-include_directories(${CMAKE_CURRENT_BINARY_DIR}/configs)
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DHAVE_CONFIG_H")
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DHAVE_CONFIG_H")
-
-
 # Find common packages
 
 find_package(Threads REQUIRED)
@@ -208,6 +201,24 @@ find_package(PkgConfig REQUIRED)
 
 pkg_check_modules(GSTREAMER gstreamer-1.0>=1.16 REQUIRED)
 link_directories(${GSTREAMER_LIBRARY_DIRS})
+
+if(ENABLE_VULKAN)
+    # The Vulkan backend needs the GStreamer Vulkan library (1.24+ for GstVulkanOperation) and glslc.
+    pkg_check_modules(GSTVULKAN gstreamer-vulkan-1.0>=1.24)
+    find_program(GLSLC_EXECUTABLE glslc)
+    if(NOT GSTVULKAN_FOUND OR NOT GLSLC_EXECUTABLE)
+        message(WARNING "gstreamer-vulkan-1.0 >= 1.24 or glslc not found, disabling ENABLE_VULKAN")
+        set(ENABLE_VULKAN OFF)
+    endif()
+endif()
+message("ENABLE_VULKAN=${ENABLE_VULKAN}")
+
+# Create config file
+
+configure_file(cmake/config.h.in configs/config.h @ONLY)
+include_directories(${CMAKE_CURRENT_BINARY_DIR}/configs)
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DHAVE_CONFIG_H")
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DHAVE_CONFIG_H")
 
 if(WIN32)
     # gstreamer-d3d12-1.0.pc lists DirectX-Headers in Requires.private, which the binary

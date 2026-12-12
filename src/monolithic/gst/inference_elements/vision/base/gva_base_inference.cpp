@@ -30,6 +30,14 @@
 #include <string>
 #include <string_view>
 
+#ifdef ENABLE_VULKAN
+// gstvkoperation.h has no G_BEGIN_DECLS (GStreamer 1.28): include it with C linkage before the umbrella header.
+extern "C" {
+#include <gst/vulkan/gstvkoperation.h>
+}
+#include <gst/vulkan/vulkan.h>
+#endif
+
 #define DEFAULT_MODEL nullptr
 #define DEFAULT_MODEL_INSTANCE_ID nullptr
 #define DEFAULT_SCHEDULING_POLICY "throughput"
@@ -201,7 +209,8 @@ static GstCaps *gva_base_inference_transform_caps(GstBaseTransform *trans, GstPa
                 (gst_caps_features_contains(features, "memory:VAMemory")) ||
                 (gst_caps_features_contains(features, "memory:DMABuf")) ||
                 (gst_caps_features_contains(features, "memory:D3D11Memory")) ||
-                (gst_caps_features_contains(features, "memory:D3D12Memory"))) {
+                (gst_caps_features_contains(features, "memory:D3D12Memory")) ||
+                (gst_caps_features_contains(features, VULKANIMAGE_FEATURE_STR))) {
                 gst_caps_remove_structure(filtered, i);
                 GST_WARNING("Filtered out structure %d from caps, it contains unsupported memory type", i);
             }
@@ -209,6 +218,21 @@ static GstCaps *gva_base_inference_transform_caps(GstBaseTransform *trans, GstPa
         gst_caps_unref(result);
         result = filtered;
     }
+
+#ifdef ENABLE_VULKAN
+    // The vulkan backends read only VulkanImage and no other backend reads it; auto-selection keeps all.
+    const gchar *backend = base_inference->pre_proc_type;
+    if (backend && *backend) {
+        const bool vulkan = g_str_has_prefix(backend, "vulkan");
+        GstCaps *filtered = gst_caps_copy(result);
+        for (gint i = gst_caps_get_size(filtered) - 1; i >= 0; --i) {
+            if (gst_caps_features_contains(gst_caps_get_features(filtered, i), VULKANIMAGE_FEATURE_STR) != vulkan)
+                gst_caps_remove_structure(filtered, i);
+        }
+        gst_caps_unref(result);
+        result = filtered;
+    }
+#endif
 
 #ifdef _WIN32
     // D3D12 decoders output D3D12Memory whenever downstream accepts it, and D3D11Memory
@@ -234,6 +258,73 @@ static GstCaps *gva_base_inference_transform_caps(GstBaseTransform *trans, GstPa
 
     return result;
 }
+
+#ifdef ENABLE_VULKAN
+// Answers the Vulkan device context query of a Vulkan decoder with a device created here. GStreamer does not enable
+// DMA-BUF export on the devices it creates, which vulkan-surface-sharing needs to hand the pre-processing outputs
+// to OpenVINO's OpenCL context.
+static bool answer_vulkan_device_query(GvaBaseInference *self, GstPadDirection direction, GstQuery *query) {
+    const gchar *backend = self->pre_proc_type;
+    if (!self->priv || (backend && *backend && !g_str_has_prefix(backend, "vulkan")))
+        return false;
+    const gchar *type = nullptr;
+    gst_query_parse_context_type(query, &type);
+    if (g_strcmp0(type, GST_VULKAN_DEVICE_CONTEXT_TYPE_STR) != 0)
+        return false;
+
+    GstElement *element = GST_ELEMENT(self);
+    GvaBaseInferencePrivate *priv = self->priv;
+    std::lock_guard<std::recursive_mutex> lock(priv->vk_mutex);
+    if (!priv->vk_device) {
+        // The device of an element further on is used as is
+        if (GST_BASE_TRANSFORM_CLASS(gva_base_inference_parent_class)
+                ->query(GST_BASE_TRANSFORM(self), direction, query))
+            return true;
+
+        // The instance of the element that queries
+        GstVulkanInstance *instance = nullptr;
+        GstQuery *instance_query = gst_query_new_context(GST_VULKAN_INSTANCE_CONTEXT_TYPE_STR);
+        GstPad *pad = direction == GST_PAD_SINK ? GST_BASE_TRANSFORM_SINK_PAD(self) : GST_BASE_TRANSFORM_SRC_PAD(self);
+        if (gst_pad_peer_query(pad, instance_query)) {
+            GstContext *context = nullptr;
+            gst_query_parse_context(instance_query, &context);
+            if (context)
+                gst_context_get_vulkan_instance(context, &instance);
+        }
+        gst_query_unref(instance_query);
+        if (!instance)
+            return false;
+        GstVulkanDevice *device = gst_vulkan_device_new_with_index(instance, 0);
+        for (const char *extension :
+             {VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
+              VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME}) {
+            if (!gst_vulkan_device_enable_extension(device, extension))
+                GST_INFO_OBJECT(self, "Vulkan device extension %s is not available", extension);
+        }
+        GError *error = nullptr;
+        if (!gst_vulkan_device_open(device, &error)) {
+            GST_WARNING_OBJECT(self, "Failed to open a Vulkan device: %s", error ? error->message : "");
+            g_clear_error(&error);
+            gst_object_unref(device);
+            gst_object_unref(instance);
+            return false;
+        }
+        GST_INFO_OBJECT(self, "Created Vulkan device %s with DMA-BUF export",
+                        device->physical_device->properties.deviceName);
+        priv->vk_instance = GST_OBJECT(instance);
+        priv->vk_device = GST_OBJECT(device);
+    }
+    return gst_vulkan_handle_context_query(element, query, nullptr, GST_VULKAN_INSTANCE(priv->vk_instance),
+                                           GST_VULKAN_DEVICE(priv->vk_device));
+}
+
+static gboolean gva_base_inference_query(GstBaseTransform *trans, GstPadDirection direction, GstQuery *query) {
+    if (GST_QUERY_TYPE(query) == GST_QUERY_CONTEXT &&
+        answer_vulkan_device_query(GVA_BASE_INFERENCE(trans), direction, query))
+        return TRUE;
+    return GST_BASE_TRANSFORM_CLASS(gva_base_inference_parent_class)->query(trans, direction, query);
+}
+#endif
 
 gchar *gva_base_inference_get_write_denial(GstElement *element, GParamSpec *pspec) {
     GST_OBJECT_LOCK(element);
@@ -443,6 +534,9 @@ void gva_base_inference_class_init(GvaBaseInferenceClass *klass) {
     base_transform_class->sink_event = GST_DEBUG_FUNCPTR(gva_base_inference_sink_event);
     base_transform_class->transform_ip = GST_DEBUG_FUNCPTR(gva_base_inference_transform_ip);
     base_transform_class->propose_allocation = GST_DEBUG_FUNCPTR(gva_base_inference_propose_allocation);
+#ifdef ENABLE_VULKAN
+    base_transform_class->query = GST_DEBUG_FUNCPTR(gva_base_inference_query);
+#endif
     element_class->change_state = GST_DEBUG_FUNCPTR(gva_base_inference_change_state);
 
     klass->on_initialized = on_base_inference_initialized;
@@ -504,8 +598,16 @@ void gva_base_inference_class_init(GvaBaseInferenceClass *klass) {
             " 'd3d11-surface-sharing' for D3D11Memory on GPU ('d3d12'/'d3d11' on NPU, AUTO or MULTI devices),"
             " 'ie' for SYSTEM memory. A d3d11 backend accepts only D3D11Memory, a d3d12 backend only D3D12Memory.",
 #else
-            "one of 'ie', 'opencv', 'va', 'va-surface-sharing', 'vaapi', 'vaapi-surface-sharing'."
-            " If not set, it will be selected automatically: 'va' for VAMemory and DMABuf, 'ie' for SYSTEM memory.",
+            "one of 'ie', 'opencv', 'va', 'va-surface-sharing', 'vaapi', 'vaapi-surface-sharing'"
+#ifdef ENABLE_VULKAN
+            ", 'vulkan', 'vulkan-surface-sharing'"
+#endif
+            "."
+            " If not set, it will be selected automatically: 'va' for VAMemory and DMABuf, "
+#ifdef ENABLE_VULKAN
+            "'vulkan-surface-sharing' for VulkanImage on a GPU device ('vulkan' on other devices), "
+#endif
+            "'ie' for SYSTEM memory.",
 #endif
             DEFAULT_PRE_PROC, param_flags));
 
@@ -1436,7 +1538,8 @@ gboolean gva_base_inference_set_caps(GstBaseTransform *trans, GstCaps *incaps, G
           (gst_caps_features_contains(gst_caps_get_features(incaps, 0), "memory:VAMemory")) ||
           (gst_caps_features_contains(gst_caps_get_features(incaps, 0), "memory:DMABuf")) ||
           (gst_caps_features_contains(gst_caps_get_features(incaps, 0), "memory:D3D11Memory")) ||
-          (gst_caps_features_contains(gst_caps_get_features(incaps, 0), "memory:D3D12Memory"))))) {
+          (gst_caps_features_contains(gst_caps_get_features(incaps, 0), "memory:D3D12Memory")) ||
+          (gst_caps_features_contains(gst_caps_get_features(incaps, 0), VULKANIMAGE_FEATURE_STR))))) {
         GST_ELEMENT_WARNING(base_inference, RESOURCE, SETTINGS,
                             ("Refusing caps other than SYSTEM_MEMORY_CAPS because device is set to CPU"),
                             ("Set device property to a hardware accelerator (e.g., GPU) to enable VA memory types."));

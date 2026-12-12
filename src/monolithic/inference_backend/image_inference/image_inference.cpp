@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: MIT
  ******************************************************************************/
 
+#include "config.h"
 #include "openvino_image_inference.h"
 #include "utils.h"
 #ifdef _WIN32
@@ -12,6 +13,11 @@
 #else
 #include "image_inference_async/image_inference_async.h"
 #include <unistd.h>
+#endif
+#ifdef ENABLE_VULKAN
+#include "image_inference_async_vulkan.h"
+#include "openvino_core.h"
+#include <dlstreamer/openvino/context.h>
 #endif
 
 using namespace InferenceBackend;
@@ -137,6 +143,49 @@ ImageInference::Ptr ImageInference::createImageInferenceInstance(MemoryType inpu
 #ifndef _WIN32
     // Determine if the device is an NPU
     bool isNpu = (config.at(KEY_BASE).at(KEY_DEVICE).find("NPU") != std::string::npos);
+#endif
+
+#ifdef ENABLE_VULKAN
+    // The Vulkan device comes from the frames, not from the element context.
+    if (input_image_memory_type == MemoryType::VULKAN) {
+        const auto preproc_type = getPreProcType(config.at(KEY_BASE));
+        if (preproc_type != ImagePreprocessorType::VULKAN &&
+            preproc_type != ImagePreprocessorType::VULKAN_SURFACE_SHARING)
+            throw std::runtime_error("Incorrect pre-process-backend, should be vulkan or vulkan-surface-sharing");
+
+        // vulkan: OpenVINO gets host tensors. vulkan-surface-sharing: the model is compiled on OpenVINO's OpenCL
+        // context of the device, into which the pre-processing outputs are imported.
+        MemoryType ov_memory_type = MemoryType::SYSTEM;
+        dlstreamer::OpenVINOContextPtr ov_context;
+        void *cl_context = nullptr;
+        if (preproc_type == ImagePreprocessorType::VULKAN_SURFACE_SHARING) {
+            const std::string &device = config.at(KEY_BASE).at(KEY_DEVICE);
+            try {
+                ov_context = std::make_shared<dlstreamer::OpenVINOContext>(OpenVino::OpenVinoCore(), device);
+                cl_context = ov_context->handle(dlstreamer::OpenVINOContext::key::cl_context);
+            } catch (const std::exception &e) {
+                GVA_WARNING("No OpenCL context of OpenVINO device %s: %s", device.c_str(), e.what());
+            }
+            if (cl_context)
+                ov_memory_type = MemoryType::VULKAN;
+            else
+                ov_context.reset();
+        }
+        bool npu_dmabuf = false;
+#ifndef _WIN32
+        // NPU zero-copy: the NPU imports the exported pre-processing output, under the same conditions as for va
+        // except the DMA-BUF heap, which is not used.
+        if (preproc_type == ImagePreprocessorType::VULKAN && isNpu && Utils::isCPUPTLHSeries(false) &&
+            isNpuZeroCopyInputSupported(config)) {
+            ov_memory_type = MemoryType::DMA_BUFFER;
+            npu_dmabuf = true;
+        }
+#endif
+        auto ov_inference = std::make_shared<OpenVinoImageInference>(config, allocator, ov_context, callback,
+                                                                     error_handler, ov_memory_type);
+        return std::make_shared<ImageInferenceAsyncVulkan>(config, std::move(ov_inference), error_handler, cl_context,
+                                                           npu_dmabuf);
+    }
 #endif
 
     switch (input_image_memory_type) {

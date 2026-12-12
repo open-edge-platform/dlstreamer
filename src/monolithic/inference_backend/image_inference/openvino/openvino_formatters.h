@@ -54,6 +54,12 @@ struct fmt::formatter<InferenceBackend::ImagePreprocessorType> : formatter<strin
         case ImagePreprocessorType::D3D12_SURFACE_SHARING:
             name = "D3D12 Surface Sharing";
             break;
+        case ImagePreprocessorType::VULKAN:
+            name = "Vulkan System Memory";
+            break;
+        case ImagePreprocessorType::VULKAN_SURFACE_SHARING:
+            name = "Vulkan Surface Sharing";
+            break;
         }
         return formatter<string_view>::format(name, ctx);
     }
