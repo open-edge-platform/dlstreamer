@@ -123,6 +123,11 @@ class DemoRunTest(unittest.TestCase):
         comment = triage.render_comment(many, triage.Functional(), {"run_id": "9"}, 0)
         self.assertIn("...and 3 more", comment)
 
+    def test_helper_jobs_are_not_analysed(self):
+        for name in ("CI failure triage", "DLS AUTOFIX: code style & license headers"):
+            self.assertTrue(triage.SELF_JOB_RE.search(name), name)
+        self.assertFalse(triage.SELF_JOB_RE.search("DLS SCAN: pylint"))
+
 
 class ClassifyGtTest(unittest.TestCase):
     def frame(self, severity=0.0, missed=0, extra=0, pairs=()):

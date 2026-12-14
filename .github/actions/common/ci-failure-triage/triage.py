@@ -31,7 +31,7 @@ BOT_LOGIN = "github-actions[bot]"
 
 FAILED_CONCLUSIONS = ("failure", "timed_out")
 DERIVED_JOB_RE = re.compile(r"(?:^|/ )Check .+ Status$")
-SELF_JOB_RE = re.compile(r"(?:^|/ )CI failure triage$")
+SELF_JOB_RE = re.compile(r"(?:^|/ )(?:CI failure triage|DLS AUTOFIX: .+)$")
 
 MAX_EVIDENCE_LINES = 12
 MAX_LINE_LEN = 300

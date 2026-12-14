@@ -780,6 +780,51 @@ jobs:
             exit 1
           fi
 
+# -------------------------------------------------------- AUTOFIX ----------------------------------------------------------------
+  # Read-only: prepares a patch (clang-format, license headers); the triage job turns it into review suggestions.
+  dls-autofix:
+    name: "DLS AUTOFIX: code style & license headers"
+    if: ${{ github.event_name == 'pull_request' }}
+    permissions:
+      contents: read
+    runs-on: dlstreamer
+    continue-on-error: true
+    steps:
+      - name: Check out the PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: dlstreamer-repo
+
+      - name: Install clang-format
+        continue-on-error: true
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y clang-format
+
+      - name: Prepare automatic fixes
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          rm -f autofix.patch
+          python3 dlstreamer-repo/.github/actions/common/ci-failure-triage/autofix.py \
+            --repo-dir dlstreamer-repo --base "origin/${BASE_REF}" --out autofix.patch
+
+      - name: Upload the patch
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: autofix
+          path: autofix.patch
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Clean up
+        if: always()
+        run: |
+          sudo rm -rf dlstreamer-repo
+
 # -------------------------------------------------------- FAILURE TRIAGE ---------------------------------------------------------
   # Experimental: summarises failed jobs (root cause lines, where to look, GT-diff verdict). Never fails the workflow.
   dls-ci-failure-triage:
@@ -795,6 +840,7 @@ jobs:
       - dls-clamav
       - dls-bandit
       - dls-skill-scan
+      - dls-autofix
       - dls-download-models
       - dls-optimizer-functional-tests
       - dls-build-ubuntu22-img
@@ -908,6 +954,31 @@ jobs:
         run: |
           python3 .github/actions/common/ci-failure-triage/triage.py \
             --repo "$REPO" --out-dir triage-out --pr "$PR_NUMBER" --post-only --ai-file triage-out/ai.md
+
+      # Fork PRs get a read-only token, so they only get the patch artifact.
+      - name: Reset the autofix input
+        if: ${{ github.event_name == 'pull_request' }}
+        run: rm -rf triage-input/autofix
+
+      - name: Download the autofix patch
+        if: ${{ github.event_name == 'pull_request' }}
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: autofix
+          path: triage-input/autofix
+
+      - name: Suggest automatic fixes
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork != true }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 .github/actions/common/ci-failure-triage/suggest.py \
+            --repo "$REPO" --pr "$PR_NUMBER" --sha "$HEAD_SHA" --patch triage-input/autofix/autofix.patch
 
       # Job summaries are ordered by job completion time, so this one is last; the annotation shows up at the top of the run page.
       - name: Write job summary
