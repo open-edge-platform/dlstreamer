@@ -41,6 +41,8 @@ ASSESSMENTS = {
     "unclear": "unclear",
 }
 CONFIDENCES = ("low", "medium", "high")
+ASSESSMENT_ICONS = {"pr-related": "\U0001F534", "infrastructure": "\U0001F7E1", "test-or-config": "\U0001F7E0",
+                    "unclear": "\u26AA"}
 
 PROMPT_INSTRUCTIONS = """\
 You assist the reviewer of a pull request in DL Streamer (GStreamer plugins and samples for video analytics built on \
@@ -239,18 +241,18 @@ def _cell(text):
 
 
 def render_markdown(result, labels):
-    out = [AI_MARKER, "### AI assessment (advisory)", "",
-           "_Written by an AI model from the triage report and the PR diff; it can be wrong. The deterministic triage report and the "
-           "job logs remain the source of truth._", ""]
+    out = [AI_MARKER, "### \U0001F916 AI assessment (advisory)", ""]
     if result["summary"]:
-        out += [f"**Summary:** {result['summary']}", ""]
+        out += [f"> **Summary:** {result['summary']}", ""]
     if result["items"]:
         out += ["| Subject | Assessment | Confidence | Why | Suggested next step |", "|---|---|---|---|---|"]
         for item in result["items"]:
-            out.append("| {} | {} | {} | {} | {} |".format(
-                _cell(clean_text(labels[item["subject"]], 160)), ASSESSMENTS[item["assessment"]], item["confidence"],
-                _cell(item["reason"]), _cell(item["next_step"])))
+            out.append("| {} | {} {} | {} | {} | {} |".format(
+                _cell(clean_text(labels[item["subject"]], 160)), ASSESSMENT_ICONS[item["assessment"]],
+                ASSESSMENTS[item["assessment"]], item["confidence"], _cell(item["reason"]), _cell(item["next_step"])))
         out.append("")
+    out += ["_Written by an AI model from the triage report and the PR diff; it can be wrong. The job logs remain "
+            "the source of truth._", ""]
     return "\n".join(out) + "\n"
 
 

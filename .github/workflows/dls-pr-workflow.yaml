@@ -909,6 +909,7 @@ jobs:
           python3 .github/actions/common/ci-failure-triage/triage.py \
             --repo "$REPO" --out-dir triage-out --pr "$PR_NUMBER" --post-only --ai-file triage-out/ai.md
 
+      # Job summaries are ordered by job completion time, so this one is last; the annotation shows up at the top of the run page.
       - name: Write job summary
         if: ${{ !cancelled() }}
         continue-on-error: true
@@ -918,6 +919,8 @@ jobs:
           if [ -s triage-out/summary.md ]; then
             cat triage-out/summary.md >> "$GITHUB_STEP_SUMMARY"
           fi
+          python3 .github/actions/common/ci-failure-triage/triage.py \
+            --out-dir triage-out --annotate --ai-file triage-out/ai.md
 
       - name: Upload triage report
         if: always()

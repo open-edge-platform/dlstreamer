@@ -190,7 +190,7 @@ class ParseResponseTest(unittest.TestCase):
         result = ai_assess.parse_response(self.answer(reason="a | b"), self.IDS)
         markdown = ai_assess.render_markdown(result, {"g1": "Job A", "g2": "x", "t1": "y"})
         self.assertTrue(markdown.startswith(ai_assess.AI_MARKER))
-        self.assertIn("| Job A | likely caused by this PR | high | a \\| b | fix it |", markdown)
+        self.assertIn("| Job A | \U0001F534 likely caused by this PR | high | a \\| b | fix it |", markdown)
         self.assertIn("it can be wrong", markdown)
 
 
@@ -255,20 +255,15 @@ class MainTest(unittest.TestCase):
 
 
 class SummaryTest(unittest.TestCase):
-    TRIAGE = f"{triage.MARKER}\n## CI failure triage\n\n| Job |\n|---|\n"
-    AI = ai_assess.AI_MARKER + "\n### AI assessment (advisory)\n\n**Summary:** x\n"
+    TRIAGE = (f"{triage.MARKER}\n## CI failure triage\n\nrun\n\n{triage.AI_SLOT_START}{triage.AI_SLOT_END}\n\n"
+              "### At a glance\n")
+    AI = ai_assess.AI_MARKER + "\n### AI assessment (advisory)\n\n> **Summary:** x\n"
 
-    def test_ai_comes_first_and_the_triage_report_is_collapsed(self):
-        summary = triage.build_summary(self.TRIAGE, self.AI, 3)
-        self.assertLess(summary.index("### AI assessment"), summary.index("<details>"))
-        self.assertLess(summary.index("<details>"), summary.index("## CI failure triage"))
-        self.assertIn("<summary>CI failure triage details (3 failed job(s))</summary>", summary)
-        self.assertTrue(summary.rstrip().endswith("</details>"))
-
-    def test_without_ai_the_triage_report_stays_open(self):
-        summary = triage.build_summary(self.TRIAGE, "", 2)
-        self.assertTrue(summary.startswith("<details open>"))
-        self.assertNotIn("AI assessment", summary)
+    def test_ai_goes_into_the_slot_above_the_glance_table(self):
+        summary = triage.insert_ai(self.TRIAGE, self.AI)
+        self.assertLess(summary.index("run"), summary.index("### AI assessment"))
+        self.assertLess(summary.index("### AI assessment"), summary.index("### At a glance"))
+        self.assertNotIn(triage.AI_SLOT_START, summary)
 
     def write(self, directory, jobs, ai_text=None):
         with open(os.path.join(directory, "triage.md"), "w", encoding="utf-8") as handle:
@@ -290,21 +285,33 @@ class SummaryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             self.assertIn("### AI assessment", self.write(directory, [{"name": "j"}], self.AI))
         with tempfile.TemporaryDirectory() as directory:
-            self.assertTrue(self.write(directory, [{"name": "j"}]).startswith("<details open>"))
+            self.assertEqual(self.write(directory, [{"name": "j"}]), self.TRIAGE)
 
     def test_no_failed_jobs_writes_no_summary(self):
         with tempfile.TemporaryDirectory() as directory:
             self.assertIsNone(self.write(directory, [], self.AI))
 
+    def test_annotation_has_counts_and_the_ai_summary(self):
+        data = {"jobs": [{}, {}], "functional": {"failures": [{}]}}
+        text = triage.build_annotation(data, self.AI)
+        self.assertTrue(text.startswith("::warning title=CI failure triage::2 failed jobs, 1 failed functional test."))
+        self.assertIn("AI: x", text)
+
+    def test_annotation_escapes_workflow_command_characters(self):
+        text = triage.build_annotation({"jobs": [{}]}, "**Summary:** 100%\n")
+        self.assertIn("100%25", text)
+        self.assertNotIn("\n", text)
+
 
 class PostOnlyTest(unittest.TestCase):
-    COMMENT = (f"{triage.MARKER}\n## CI failure triage\n\nrun\n\n_Generated automatically ... "
-               "the job log remains the source of truth._\n\n| Job | Failed step |\n|---|---|\n")
+    COMMENT = (f"{triage.MARKER}\n## CI failure triage\n\nrun\n\n{triage.AI_SLOT_START}\n- job list\n"
+               f"{triage.AI_SLOT_END}\n\nfooter\n")
 
-    def test_ai_section_goes_below_the_intro_and_above_the_table(self):
+    def test_ai_section_replaces_the_job_list(self):
         merged = triage.insert_ai(self.COMMENT, ai_assess.AI_MARKER + "\n### AI assessment (advisory)\n")
-        self.assertLess(merged.index("source of truth"), merged.index("### AI assessment"))
-        self.assertLess(merged.index("### AI assessment"), merged.index("| Job |"))
+        self.assertNotIn("job list", merged)
+        self.assertLess(merged.index("run"), merged.index("### AI assessment"))
+        self.assertLess(merged.index("### AI assessment"), merged.index("footer"))
 
     def post(self, directory, jobs, ai_text):
         with open(os.path.join(directory, "comment.md"), "w", encoding="utf-8") as handle:
@@ -318,7 +325,7 @@ class PostOnlyTest(unittest.TestCase):
         triage._gh = lambda args: calls.append(args) or ""  # pylint: disable=protected-access
         try:
             args = SimpleNamespace(out_dir=directory, ai_file=ai_path, pr="7", repo="o/r")
-            triage.post_only(args, "")
+            triage.post_only(args)
         finally:
             triage._gh = original  # pylint: disable=protected-access
         with open(os.path.join(directory, "comment_final.md"), encoding="utf-8") as handle:
@@ -328,6 +335,7 @@ class PostOnlyTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             calls, final = self.post(directory, [{"name": "j"}], "### AI assessment (advisory)\n")
         self.assertIn("### AI assessment", final)
+        self.assertNotIn("job list", final)
         self.assertTrue(any("POST" in call for call in calls))
 
     def test_resolved_run_only_updates_an_existing_comment(self):

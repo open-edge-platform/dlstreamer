@@ -7,13 +7,14 @@
 
 Deterministic extraction only (no LLM): job logs and test reports are reduced to the
 root-cause lines, a category, a hint where to look next and, for functional tests, a
-verdict on how big the difference to the groundtruth (GT) is. Output: triage.md,
-comment.md (size-capped copy for a PR comment) and triage.json.
+verdict on how big the difference to the groundtruth (GT) is. Output: triage.md (full
+report for the run summary), comment.md (short PR comment) and triage.json.
 """
 from __future__ import annotations
 
 import argparse
 import glob
+import html
 import json
 import os
 import re
@@ -24,7 +25,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 
 MARKER = "<!-- dls-ci-failure-triage -->"
-SECTION = "<!--triage-section-->"
+AI_SLOT_START = "<!--ai-slot-->"
+AI_SLOT_END = "<!--/ai-slot-->"
 BOT_LOGIN = "github-actions[bot]"
 
 FAILED_CONCLUSIONS = ("failure", "timed_out")
@@ -35,7 +37,8 @@ MAX_EVIDENCE_LINES = 12
 MAX_LINE_LEN = 300
 MAX_FINDINGS_PER_JOB = 6
 MAX_TABLE_ROWS = 30
-MAX_COMMENT_CHARS = 60000
+MAX_COMMENT_JOBS = 10
+MAX_GLANCE_EVIDENCE = 110
 
 # GT verdict thresholds
 # The comparator already fails a test at IoU <= 0.9 or confidence delta >= 0.08, so these sit above that.
@@ -52,6 +55,29 @@ WRAPPER_TITLES = ("Docker build step failed", "Build tool reported failure")
 # Usually follow from a repository outage rather than being a wrong package name.
 CONSEQUENCE_TITLES = ("Package not found in the distro repository",)
 GENERIC_TITLE = "No known failure pattern recognised"
+
+CAUSE_CODE = "Problem in the change or its tests"
+CAUSE_INFRA = "Likely infrastructure / flaky - rerun the job"
+CAUSE_VALUES = "Check against expected values - see next step"
+CAUSE_UNKNOWN = "Unknown - see log"
+# cause -> (icon, short label for the overview)
+CAUSE_STYLE = {
+    CAUSE_CODE: ("\U0001F534", "in the change or its tests"),
+    CAUSE_VALUES: ("\U0001F7E0", "to check against expected values"),
+    CAUSE_INFRA: ("\U0001F7E1", "infrastructure (rerun)"),
+    CAUSE_UNKNOWN: ("\u26AA", "unknown"),
+}
+# GT verdict -> (icon, short label), ordered from the most to the least severe
+VERDICT_STYLE = {
+    "pipeline-error": ("\U0001F4A5", "pipeline error"),
+    "no-output": ("\U0001F4A5", "no output"),
+    "significant": ("\U0001F534", "significant"),
+    "framework-error": ("\u26A0\uFE0F", "framework error"),
+    "borderline": ("\U0001F7E1", "borderline"),
+    "cosmetic": ("\U0001F7E2", "cosmetic"),
+    "no-diff": ("\u26AA", "no GT difference"),
+}
+NO_REPORT_STYLE = ("\U0001F4A5", "no diff report")
 
 
 @dataclass
@@ -771,16 +797,16 @@ def analyze_job(job, lines, functional):
         findings.append(generic_failure(lines))
 
     if code_findings:
-        cause = "Problem in the change or its tests"
+        cause = CAUSE_CODE
     elif infra:
-        cause = "Likely infrastructure / flaky - rerun the job"
+        cause = CAUSE_INFRA
     elif any(f.kind == "other" and f.title != GENERIC_TITLE for f in findings):
-        cause = "Check against expected values - see next step"
+        cause = CAUSE_VALUES
     else:
-        cause = "Unknown - see log"
+        cause = CAUSE_UNKNOWN
 
     def order(finding):
-        kind_rank = -1 if (cause.startswith("Likely infra") and finding.kind == "infra") else KIND_ORDER[finding.kind]
+        kind_rank = -1 if (cause == CAUSE_INFRA and finding.kind == "infra") else KIND_ORDER[finding.kind]
         return (_is_demoted(finding, bool(infra)), kind_rank)
 
     findings.sort(key=order)
@@ -807,73 +833,135 @@ def _fence(lines):
     return f"{ticks}\n{body}\n{ticks}"
 
 
-def _run_header(info, failed_count, omitted):
+def _html(text):
+    return html.escape(re.sub(r"\s+", " ", str(text)), quote=False)
+
+
+def _shorten(text, limit):
+    text = re.sub(r"\s+", " ", str(text)).strip()
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def _plural(count, noun):
+    return f"{count} {noun}" + ("" if count == 1 else "s")
+
+
+def cause_icon(cause):
+    return CAUSE_STYLE.get(cause, CAUSE_STYLE[CAUSE_UNKNOWN])[0]
+
+
+def verdict_style(gt):
+    return VERDICT_STYLE.get(gt["verdict"], NO_REPORT_STYLE) if gt else NO_REPORT_STYLE
+
+
+def overview(causes, verdicts):
+    """Counts per category as markdown lines; a verdict of None means the test has no diff report."""
+    lines = []
+    if causes:
+        counts = [(CAUSE_STYLE[c], causes.count(c)) for c in CAUSE_STYLE if c in causes]
+        lines.append(f"**{_plural(len(causes), 'failed job')}:** "
+                     + " · ".join(f"{icon} {n} {label}" for (icon, label), n in counts))
+    if verdicts:
+        counts = [(VERDICT_STYLE.get(v, NO_REPORT_STYLE), verdicts.count(v)) for v in (*VERDICT_STYLE, None)
+                  if v in verdicts]
+        lines.append(f"**{_plural(len(verdicts), 'failed functional test')}:** "
+                     + " · ".join(f"{icon} {n} {label}" for (icon, label), n in counts))
+    return lines
+
+
+def _overview_of(reports, functional):
+    return overview([r.cause for r in reports],
+                    [f.gt["verdict"] if f.gt else None for f in functional.failures])
+
+
+def _run_header(info, omitted):
     sha = (info.get("sha") or "")[:8]
     parts = [f"[run {info['run_id']}]({info['run_url']})" if info.get("run_url") else ""]
     if sha:
         parts.append(f"commit `{sha}`")
-    parts.append(f"{failed_count} failed job(s)")
     if omitted:
         parts.append(f"{omitted} derived status-check job(s) omitted")
     return " · ".join(p for p in parts if p)
 
 
+def _problem(rep):
+    return rep.findings[0].title if rep.findings else ""
+
+
+def _glance(reports):
+    out = ["### At a glance", "", "| Job | Problem | Likely cause |", "|---|---|---|"]
+    for rep in reports:
+        problem = f"**{_cell(_problem(rep))}**"
+        evidence = rep.findings[0].evidence if rep.findings else []
+        if evidence and "functional test(s) failed" not in _problem(rep):
+            problem += f"<br><sub>{_cell(_shorten(evidence[0], MAX_GLANCE_EVIDENCE))}</sub>"
+        out.append(f"| {cause_icon(rep.cause)} [{_cell(rep.name)}]({rep.url}) | {problem} | {_cell(rep.cause)} |")
+    return out + [""]
+
+
+def _details(summary, body):
+    return ["<details>", f"<summary>{summary}</summary>", ""] + body + ["", "</details>", ""]
+
+
+def _verdict_rank(failure):
+    order = [*VERDICT_STYLE, None]
+    verdict = failure.gt["verdict"] if failure.gt else None
+    crash_like = verdict in ("pipeline-error", "no-output", None)
+    return (0 if crash_like else 1, order.index(verdict) if verdict in order else len(order))
+
+
 def _functional_section(functional):
     if not functional.failures and not functional.flaky:
         return []
-    by_test = {}
-    for failure in functional.failures:
-        by_test.setdefault(failure.test, []).append(failure)
-
-    out = [SECTION, "### Functional test failures", "",
-           "| Test | Platform | GT difference | Scope |", "|---|---|---|---|"]
-    rows = 0
-    for test, failures in sorted(by_test.items()):
-        for failure in failures:
+    out = []
+    if functional.failures:
+        out += ["### Functional test failures", "",
+                "| Test | Platform | GT verdict | Details | Scope |", "|---|---|---|---|---|"]
+        rows = 0
+        for failure in sorted(functional.failures, key=lambda f: (_verdict_rank(f), f.test, f.platform)):
             if rows >= MAX_TABLE_ROWS:
                 break
-            failed_in_mode = len({f.platform for f in failures if f.mode == failure.mode})
+            failed_in_mode = len({f.platform for f in functional.failures if f.test == failure.test
+                                  and f.mode == failure.mode})
             total_in_mode = sum(1 for p in functional.platforms if f"_{failure.mode}_" in p)
             scope = f"{failed_in_mode}/{total_in_mode} {failure.mode} platform(s)"
             gt = failure.gt
-            verdict = f"**{gt['verdict'].upper()}** - {gt['details']}" if gt else \
-                "no diff report (test most likely crashed or produced no output)"
-            out.append(f"| `{_cell(test)}` | {_cell(failure.platform)} | {verdict} | {scope} |")
+            icon, _label = verdict_style(gt)
+            verdict = f"{icon} **{gt['verdict'].upper()}**" if gt else f"{icon} **NO REPORT**"
+            details = gt["details"] if gt else "test most likely crashed or produced no output - see the test log"
+            out.append(f"| `{_cell(failure.test)}` | {_cell(failure.platform)} | {verdict} | {_cell(details)} | {scope} |")
             rows += 1
-    if len(functional.failures) > rows:
-        out.append(f"\n...and {len(functional.failures) - rows} more row(s) in triage.json.")
+        if len(functional.failures) > rows:
+            out.append(f"\n...and {len(functional.failures) - rows} more row(s) in triage.json.")
+        out.append("")
 
-    explained = {}
-    for failure in functional.failures:
-        if failure.gt:
-            explained.setdefault(failure.gt["verdict"], failure.gt["text"])
-    if explained:
-        out += ["", "**How to read the GT verdicts**", ""]
-        out += [f"- **{verdict.upper()}**: {text}" for verdict, text in explained.items()]
-    out += ["", "More information: artifact `DIFF_REPORTS_DLS_functional_tests` -> `<test>/<platform>/index.html` "
-            "(side-by-side frames) and `gt_update_proposals/` (drop-in GT files if the change is intended); "
-            "per-platform `DLS_functional_tests_*_results` artifacts hold the full result tables."]
+        explained = {}
+        for failure in functional.failures:
+            if failure.gt:
+                explained.setdefault(failure.gt["verdict"], failure.gt["text"])
+        help_lines = [f"- {VERDICT_STYLE.get(v, NO_REPORT_STYLE)[0]} **{v.upper()}**: {text}"
+                      for v, text in explained.items()]
+        help_lines += ["", "More information: artifact `DIFF_REPORTS_DLS_functional_tests` -> "
+                       "`<test>/<platform>/index.html` (side-by-side frames) and `gt_update_proposals/` (drop-in GT "
+                       "files if the change is intended); per-platform `DLS_functional_tests_*_results` artifacts "
+                       "hold the full result tables."]
+        out += _details("How to read the GT verdicts", help_lines)
     if functional.flaky:
-        out += ["", "Flaky (failed, then passed on retry): " + ", ".join(f"`{_cell(f)}`" for f in functional.flaky[:15])]
+        out += ["Flaky (failed, then passed on retry): " + ", ".join(f"`{_cell(f)}`" for f in functional.flaky[:15]), ""]
     return out
 
 
 def render(reports, functional, info, omitted):
-    out = [MARKER, "## CI failure triage", "", _run_header(info, len(reports), omitted), "",
-           "_Generated automatically from job logs and test reports (no AI model involved). "
-           "Verify before acting; the job log remains the source of truth._", ""]
+    out = [MARKER, "## \U0001F50E CI failure triage", "", _run_header(info, omitted), ""]
     if not reports:
-        out.append("No failed jobs.")
-        return "\n".join(out) + "\n"
-
-    out += ["| Job | Failed step | Problem | Likely cause |", "|---|---|---|---|"]
-    for rep in reports:
-        problem = rep.findings[0].title if rep.findings else ""
-        out.append(f"| [{_cell(rep.name)}]({rep.url}) | {_cell(rep.step)} | {_cell(problem)} | {_cell(rep.cause)} |")
-    out.append("")
-
+        return "\n".join(out + ["No failed jobs."]) + "\n"
+    for line in _overview_of(reports, functional):
+        out += [line, ""]
+    out += [AI_SLOT_START + AI_SLOT_END, ""]
+    out += _glance(reports)
     out += _functional_section(functional)
 
+    out += ["### Details per job (click to expand)", ""]
     groups = {}
     for rep in reports:
         key = group_key(rep)
@@ -884,14 +972,34 @@ def render(reports, functional, info, omitted):
         key = group_key(rep)
         members = groups.get(key, []) if key else []
         if len(members) < 2:
-            out += [SECTION, f"### {_cell(rep.name)}", "", _job_line(rep), ""]
-            out += _render_findings(rep.findings)
+            out += _details(f"{cause_icon(rep.cause)} <b>{_html(rep.name)}</b> - {_html(_problem(rep))}",
+                            [_job_line(rep), ""] + _render_findings(rep.findings))
         elif key not in done:
             done.add(key)
             title = members[0].findings[0].title.split(" (x")[0]
-            out += [SECTION, f"### Same root cause in {len(members)} jobs: {_cell(title)}", ""]
-            out += [f"- [{_cell(m.name)}]({m.step_url}) - {_job_line(m, link=False)}" for m in members]
-            out += [""] + _render_findings(members[0].findings)
+            body = [f"- [{_cell(m.name)}]({m.step_url}) - {_job_line(m, link=False)}" for m in members]
+            body += [""] + _render_findings(members[0].findings)
+            out += _details(f"{cause_icon(rep.cause)} <b>Same root cause in {len(members)} jobs:</b> {_html(title)}",
+                            body)
+    out += ["---", "_Generated automatically from job logs and test reports (no AI model involved). "
+            "Verify before acting; the job log remains the source of truth._"]
+    return "\n".join(out) + "\n"
+
+
+def render_comment(reports, functional, info, omitted):
+    """Short PR comment: counts and one line per failed job, replaced by the AI assessment when there is one."""
+    out = [MARKER, "## \U0001F50E CI failure triage", "", _run_header(info, omitted), ""]
+    for line in _overview_of(reports, functional):
+        out += [line, ""]
+    out.append(AI_SLOT_START)
+    for rep in reports[:MAX_COMMENT_JOBS]:
+        out.append(f"- {cause_icon(rep.cause)} **{_cell(rep.name)}** - {_cell(_problem(rep))}")
+    if len(reports) > MAX_COMMENT_JOBS:
+        out.append(f"- ...and {len(reports) - MAX_COMMENT_JOBS} more")
+    out += [AI_SLOT_END, ""]
+    where = f"[run summary]({info['run_url']})" if info.get("run_url") else "run summary"
+    out.append(f"Evidence, GT details and next steps: {where} (job \"CI failure triage\") "
+               "and the `ci-failure-triage` artifact.")
     return "\n".join(out) + "\n"
 
 
@@ -936,16 +1044,6 @@ def _render_findings(findings):
             out += ["", f"_Next step:_ {finding.hint}"]
         out.append("")
     return out
-
-
-def cap_for_comment(markdown, run_url):
-    if len(markdown) <= MAX_COMMENT_CHARS:
-        return markdown
-    cut = markdown.rfind(SECTION, 0, MAX_COMMENT_CHARS - 400)
-    cut = cut if cut > 0 else MAX_COMMENT_CHARS - 400
-    note = "\n_Triage report truncated to fit the comment limit; the full version is in the run summary" \
-           + (f" ({run_url})" if run_url else "") + " and in the `ci-failure-triage` artifact._\n"
-    return markdown[:cut] + note
 
 
 # --------------------------------------------------------------------------- data sources
@@ -1036,17 +1134,16 @@ def build(source, artifacts_dir):
     return reports, functional, len(derived)
 
 
-def insert_ai(comment, ai_markdown):
-    """Put the AI section right below the intro line, above the job table."""
-    anchor = "the job log remains the source of truth._\n"
-    pos = comment.find(anchor)
-    if pos < 0:
-        return comment.rstrip("\n") + "\n\n" + ai_markdown
-    pos += len(anchor)
-    return comment[:pos] + "\n" + ai_markdown.strip("\n") + "\n" + comment[pos:]
+def insert_ai(markdown, ai_markdown):
+    """Replace the AI slot of a rendered report with the AI assessment."""
+    block = ai_markdown.strip("\n") + "\n"
+    start, end = markdown.find(AI_SLOT_START), markdown.find(AI_SLOT_END)
+    if start < 0 or end < start:
+        return markdown.rstrip("\n") + "\n\n" + block
+    return markdown[:start] + block + markdown[end + len(AI_SLOT_END):]
 
 
-def post_only(args, run_url):
+def post_only(args):
     """Publish already built triage-out files (optionally with an AI section) as the sticky PR comment."""
     try:
         with open(os.path.join(args.out_dir, "comment.md"), encoding="utf-8") as handle:
@@ -1060,7 +1157,7 @@ def post_only(args, run_url):
         with open(args.ai_file, encoding="utf-8") as handle:
             ai_markdown = handle.read()
         if ai_markdown.strip():
-            comment = cap_for_comment(insert_ai(comment, ai_markdown), run_url)
+            comment = insert_ai(comment, ai_markdown)
     final_path = os.path.join(args.out_dir, "comment_final.md")
     with open(final_path, "w", encoding="utf-8") as handle:
         handle.write(comment)
@@ -1072,33 +1169,54 @@ def post_only(args, run_url):
     return 0
 
 
-def build_summary(triage_md, ai_md, failed_jobs):
-    """Job summary: the AI assessment first, the full triage report collapsed below (open when it is the only content)."""
-    ai_md = (ai_md or "").strip("\n")
-    tag = "<details>" if ai_md else "<details open>"
-    details = (f"{tag}\n<summary>CI failure triage details ({failed_jobs} failed job(s))</summary>\n\n"
-               f"{triage_md.strip(chr(10))}\n\n</details>\n")
-    return (ai_md + "\n\n" if ai_md else "") + details
-
-
-def write_summary(args):
-    """Write triage-out/summary.md; nothing when the run has no failed jobs."""
+def _read_out(args):
+    """(triage.md, triage.json data, AI markdown) of --out-dir; None when the report is missing."""
     try:
         with open(os.path.join(args.out_dir, "triage.md"), encoding="utf-8") as handle:
             triage_md = handle.read()
         with open(os.path.join(args.out_dir, "triage.json"), encoding="utf-8") as handle:
-            failed_jobs = len(json.load(handle).get("jobs") or [])
+            data = json.load(handle)
     except (OSError, ValueError) as exc:
-        print(f"warning: no summary: {exc}", file=sys.stderr)
-        return 0
-    if not failed_jobs:
-        return 0
+        print(f"warning: no report: {exc}", file=sys.stderr)
+        return None
     ai_md = ""
     if args.ai_file and os.path.isfile(args.ai_file):
         with open(args.ai_file, encoding="utf-8") as handle:
             ai_md = handle.read()
+    return triage_md, data, ai_md
+
+
+def write_summary(args):
+    """Write triage-out/summary.md (the report with the AI assessment on top); nothing when no job failed."""
+    loaded = _read_out(args)
+    if not loaded or not loaded[1].get("jobs"):
+        return 0
+    triage_md, _data, ai_md = loaded
     with open(os.path.join(args.out_dir, "summary.md"), "w", encoding="utf-8") as handle:
-        handle.write(build_summary(triage_md, ai_md, failed_jobs))
+        handle.write(insert_ai(triage_md, ai_md) if ai_md.strip() else triage_md)
+    return 0
+
+
+def build_annotation(data, ai_md):
+    """Workflow command: a one-line annotation, shown in the Annotations block at the top of the run page."""
+    jobs = data.get("jobs") or []
+    failures = (data.get("functional") or {}).get("failures") or []
+    parts = [_plural(len(jobs), "failed job")]
+    if failures:
+        parts.append(_plural(len(failures), "failed functional test"))
+    text = ", ".join(parts) + "."
+    match = re.search(r"\*\*Summary:\*\* (.+)", ai_md or "")
+    if match:
+        text += " AI: " + match[1].strip()
+    text += " Details: job summary of 'CI failure triage' on this page."
+    text = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    return f"::warning title=CI failure triage::{text}"
+
+
+def annotate(args):
+    loaded = _read_out(args)
+    if loaded and loaded[1].get("jobs"):
+        print(build_annotation(loaded[1], loaded[2]))
     return 0
 
 
@@ -1114,6 +1232,7 @@ def main(argv=None):
     parser.add_argument("--post-only", action="store_true", help="skip the analysis, post the files in --out-dir")
     parser.add_argument("--ai-file", default="", help="AI assessment markdown for --post-only or --summary")
     parser.add_argument("--summary", action="store_true", help="skip the analysis, write triage-out/summary.md")
+    parser.add_argument("--annotate", action="store_true", help="skip the analysis, print a ::warning annotation")
     args = parser.parse_args(argv)
 
     if args.pr and not args.pr.isdigit():
@@ -1121,10 +1240,12 @@ def main(argv=None):
 
     if args.summary:
         return write_summary(args)
+    if args.annotate:
+        return annotate(args)
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     run_url = f"{server}/{args.repo}/actions/runs/{args.run_id}" if args.repo and args.run_id else ""
     if args.post_only:
-        return post_only(args, run_url)
+        return post_only(args)
     info = {"run_id": args.run_id, "run_url": run_url, "sha": args.sha}
 
     source = DirSource(args.source_dir) if args.source_dir else GhSource(args.repo, args.run_id)
@@ -1132,9 +1253,10 @@ def main(argv=None):
 
     os.makedirs(args.out_dir, exist_ok=True)
     markdown = render(reports, functional, info, omitted)
-    comment = cap_for_comment(markdown, run_url)
-    if not reports:
-        comment = (f"{MARKER}\n## CI failure triage\n\nNo failed jobs in the latest run"
+    if reports:
+        comment = render_comment(reports, functional, info, omitted)
+    else:
+        comment = (f"{MARKER}\n## \u2705 CI failure triage\n\nNo failed jobs in the latest run"
                    + (f" ([run {args.run_id}]({run_url}))" if run_url else "") + ". Earlier failures are resolved.\n")
     outputs = {"triage.md": markdown, "comment.md": comment}
     for name, content in outputs.items():

@@ -98,6 +98,31 @@ class DemoRunTest(unittest.TestCase):
         self.assertIn("**COSMETIC**", markdown)
         self.assertIn("1 derived status-check job(s) omitted", markdown)
 
+    def test_report_starts_with_counts_and_the_ai_slot(self):
+        markdown = triage.render(self.reports, self.functional, {"run_id": "9", "run_url": "u"}, self.omitted)
+        self.assertLess(markdown.index("**9 failed jobs:**"), markdown.index(triage.AI_SLOT_START))
+        self.assertLess(markdown.index(triage.AI_SLOT_START), markdown.index("### At a glance"))
+        self.assertIn("**4 failed functional tests:**", markdown)
+        self.assertIn("\U0001F4A5 1 no diff report", markdown)
+
+    def test_worst_functional_failures_come_first(self):
+        table = "\n".join(triage._functional_section(self.functional))  # pylint: disable=protected-access
+        self.assertLess(table.index("python_prompted_detection_NPU"), table.index("classification_resnet_GPU"))
+        self.assertLess(table.index("classification_resnet_GPU"), table.index("detection_yolo11s_CPU"))
+
+    def test_comment_is_short_and_has_no_evidence(self):
+        comment = triage.render_comment(self.reports, self.functional, {"run_id": "9", "run_url": "u"}, self.omitted)
+        self.assertTrue(comment.startswith(triage.MARKER))
+        self.assertIn(triage.AI_SLOT_START, comment)
+        self.assertNotIn("<details>", comment)
+        self.assertNotIn("```", comment)
+        self.assertLess(len(comment), 3000)
+
+    def test_comment_lists_at_most_the_job_limit(self):
+        many = [self.reports[0]] * (triage.MAX_COMMENT_JOBS + 3)
+        comment = triage.render_comment(many, triage.Functional(), {"run_id": "9"}, 0)
+        self.assertIn("...and 3 more", comment)
+
 
 class ClassifyGtTest(unittest.TestCase):
     def frame(self, severity=0.0, missed=0, extra=0, pairs=()):
@@ -143,15 +168,6 @@ class RenderingSafetyTest(unittest.TestCase):
 
     def test_cell_escapes_table_and_html(self):
         self.assertEqual(triage._cell("a|b <i>`x`"), "a\\|b &lt;i&gt;'x'")  # pylint: disable=protected-access
-
-    def test_cap_cuts_at_section_boundary(self):
-        body = triage.MARKER + "\n" + (triage.SECTION + "\n" + "x" * 1000 + "\n") * 100
-        capped = triage.cap_for_comment(body, "http://run")
-        self.assertLessEqual(len(capped), triage.MAX_COMMENT_CHARS)
-        self.assertIn("truncated", capped)
-
-    def test_cap_keeps_short_documents(self):
-        self.assertEqual(triage.cap_for_comment("short", ""), "short")
 
     def test_clean_log_removes_timestamp_and_ansi(self):
         lines = triage.clean_log("2026-12-09T10:00:00.1234567Z \x1b[31mred\x1b[0m\n")
@@ -325,10 +341,10 @@ class DockerCompileFailureTest(unittest.TestCase):
             triage.analyze_job(self.job("Windows"), msvc, triage.Functional()),
         ]
         markdown = triage.render(reports, triage.Functional(), {"run_id": "1", "run_url": "u"}, 0)
-        self.assertEqual(markdown.count("### Same root cause in"), 1)
-        self.assertIn("### Same root cause in 3 jobs: Compilation failed", markdown)
+        self.assertEqual(markdown.count("<b>Same root cause in"), 1)
+        self.assertIn("<b>Same root cause in 3 jobs:</b> Compilation failed", markdown)
         self.assertIn("2 later step(s) also failed (likely consequences): `Install`, `Run tests`", markdown)
-        self.assertEqual(markdown.count("logger_functions.cpp"), 2)
+        self.assertEqual(markdown.split("### Details per job")[1].count("logger_functions.cpp"), 2)
 
     def test_different_errors_stay_in_separate_sections(self):
         other = ["/a/src/other/file.cpp:5:1: error: boom"]
@@ -336,8 +352,8 @@ class DockerCompileFailureTest(unittest.TestCase):
                    triage.analyze_job(self.job("Img B"), other, triage.Functional())]
         markdown = triage.render(reports, triage.Functional(), {"run_id": "1", "run_url": "u"}, 0)
         self.assertNotIn("Same root cause", markdown)
-        self.assertIn("### Img A", markdown)
-        self.assertIn("### Img B", markdown)
+        self.assertIn("<b>Img A</b>", markdown)
+        self.assertIn("<b>Img B</b>", markdown)
 
 
 class RealLogRegressionTest(unittest.TestCase):
