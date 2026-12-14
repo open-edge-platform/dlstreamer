@@ -25,6 +25,7 @@ SKIPPED_PREFIXES = ("thirdparty/", ".github/skills/")
 CLANG_FORMAT_EXTENSIONS = (".c", ".cc", ".cpp", ".h", ".hh", ".hpp")
 HEADER_WINDOW = 2000
 
+_BAR = "=" * 78
 HEADERS = {
     "c": ("/*******************************************************************************\n"
           " * Copyright (C) {year} Intel Corporation\n"
