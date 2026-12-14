@@ -426,7 +426,8 @@ jobs:
     name: "DLS TEST: Optimizer"
     uses: ./.github/workflows/dls-test-optimizer.yaml
     with:
-      test-repo-branch: ${{ inputs.test-repo-branch }}
+      # TEMP: PR/push runs use the intentionally broken tests branch; remove the fallback before merge
+      test-repo-branch: ${{ inputs.test-repo-branch || 'dmichalo_BrokenTestsForAICiHelper' }}
 
   # -------------------------------------------------------- BUILDS & TESTS ---------------------------------------------------------
   dls-build-ubuntu22-img:
@@ -468,7 +469,8 @@ jobs:
     name: "DLS BUILD & TEST: .deb pkgs & img"
     uses: ./.github/workflows/dls-build-and-test-deb_pkgs-and-deb_imgs.yaml
     with:
-      test-repo-branch: ${{ inputs.test-repo-branch }}
+      # TEMP: PR/push runs use the intentionally broken tests branch; remove the fallback before merge
+      test-repo-branch: ${{ inputs.test-repo-branch || 'dmichalo_BrokenTestsForAICiHelper' }}
 
   dls-build-and-test-windows:
     permissions:
@@ -478,7 +480,8 @@ jobs:
     name: "DLS BUILD & TEST: Windows DLLs"
     uses: ./.github/workflows/dls-build-and-test-windows.yaml
     with:
-      test-repo-branch: ${{ inputs.test-repo-branch }}
+      # TEMP: PR/push runs use the intentionally broken tests branch; remove the fallback before merge
+      test-repo-branch: ${{ inputs.test-repo-branch || 'dmichalo_BrokenTestsForAICiHelper' }}
       run-unit-tests: ${{ needs.dls-filter-unit-test-related-changes.outputs.run_unit_tests }}
 
 # -------------------------------------------------------- STATUS CHECKS ---------------------------------------------------------
