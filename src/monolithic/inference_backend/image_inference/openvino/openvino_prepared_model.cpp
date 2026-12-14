@@ -39,7 +39,6 @@ struct Preparation {
     std::string image_input_name;
     int batch_size = 0;
     int batch_timeout = -1;
-    int auto_batch_num_requests = 0;
 
     // Input size of the model as it was read, before any reshape or resize.
     size_t origin_model_in_w = 0;
@@ -462,17 +461,11 @@ void ConfigureModelInputs(Preparation &p, const ConfigHelper &config, ov::prepro
 
 } // namespace
 
-BatchSettings ResolveBatchSettings(const ConfigHelper &config) {
-    BatchSettings settings;
-    settings.batch_size = config.BatchSize();
-    if (settings.batch_size == 0)
-        settings.batch_size = GetDeviceOptimalBatchSize(config.Device());
-
-    if (config.BatchTimeout() > -1) {
-        settings.auto_batch_num_requests = settings.batch_size;
-        settings.batch_size = 1;
-    }
-    return settings;
+int ResolveBatchSize(const ConfigHelper &config) {
+    if (config.BatchTimeout() == 0)
+        return 1;
+    const int requested = config.RequestedBatchSize();
+    return requested == 0 ? GetDeviceOptimalBatchSize(config.Device()) : requested;
 }
 
 PreparedModel PrepareModel(std::shared_ptr<ov::Model> model, const ConfigHelper &config, MemoryType memory_type) {
@@ -503,9 +496,7 @@ PreparedModel PrepareModel(std::shared_ptr<ov::Model> model, const ConfigHelper 
         ReshapeModel(p, config, frame_height, frame_width, false);
     }
 
-    const BatchSettings batch = ResolveBatchSettings(config);
-    p.batch_size = batch.batch_size;
-    p.auto_batch_num_requests = batch.auto_batch_num_requests;
+    p.batch_size = ResolveBatchSize(config);
     p.batch_timeout = config.BatchTimeout();
 
     GVA_DEBUG("Setting batch size of %d to model", p.batch_size);
@@ -528,9 +519,7 @@ PreparedModel PrepareModel(std::shared_ptr<ov::Model> model, const ConfigHelper 
     PreparedModel prepared;
     prepared.model = p.model;
     prepared.image_input_name = p.image_input_name;
-    prepared.batch_size = p.batch_size;
     prepared.batch_timeout = p.batch_timeout;
-    prepared.auto_batch_num_requests = p.auto_batch_num_requests;
     prepared.image_input = DescribeImageInput(p);
     return prepared;
 }

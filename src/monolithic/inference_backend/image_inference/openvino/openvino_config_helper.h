@@ -79,18 +79,16 @@ struct ConfigHelper {
         return base_config.at(KEY_OV_EXTENSION_LIB);
     }
 
-    int BatchSize() const {
+    // The batch-size property as the user set it; 0 means the device's optimal size. ResolveBatchSize() gives the size
+    // that is used.
+    int RequestedBatchSize() const {
         return std::stoi(base_config.at(KEY_BATCH_SIZE));
     }
 
+    // Longest wait in ms before a partly filled batch is started; -1 when not set.
     int BatchTimeout() const {
-        const auto inference_config = config.find(InferenceBackend::KEY_INFERENCE);
-        if (inference_config == config.end())
-            return -1;
-        const auto it = inference_config->second.find(ov::auto_batch_timeout.name());
-        if (it == inference_config->second.end())
-            return -1;
-        return std::stoi(it->second);
+        const auto it = base_config.find(KEY_BATCH_TIMEOUT);
+        return it == base_config.end() ? -1 : std::stoi(it->second);
     }
 
     const std::string &ImageFormat() const {
