@@ -887,10 +887,12 @@ jobs:
           MODEL: ${{ vars.CI_TRIAGE_AI_MODEL || vars.PR_DESCRIPTOR_MODEL }}
         run: |
           mkdir -p triage-input
+          gh pr diff "$PR_NUMBER" --repo "$REPO" --name-only > triage-input/pr.files || true
           gh pr diff "$PR_NUMBER" --repo "$REPO" | bash .github/actions/common/pr-descriptor/filter_diff.sh \
-            | head -c 30000 > triage-input/pr.diff
+            > triage-input/pr.diff || true
           python3 .github/actions/common/ci-failure-triage/ai_assess.py \
-            --triage triage-out/triage.json --diff triage-input/pr.diff --out triage-out/ai.md \
+            --triage triage-out/triage.json --diff triage-input/pr.diff --files triage-input/pr.files \
+            --out triage-out/ai.md \
             --copilot-bin .github/actions/common/pr-descriptor/node_modules/.bin/copilot ${MODEL:+--model "$MODEL"}
 
       - name: Publish AI assessment

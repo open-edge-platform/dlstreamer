@@ -27,8 +27,12 @@ MAX_PROMPT_CHARS = 90000
 MAX_GROUPS = 12
 MAX_TESTS = 12
 MAX_ITEMS = 8
-MAX_CHANGED_FILES = 60
+MAX_CHANGED_FILES = 300
 COPILOT_TIMEOUT_SEC = 300
+_REPO_ROOTS = ("src", "include", "tests", "samples", "python", "docs", "scripts", ".github", "docker", "cmake",
+               "thirdparty", "SPECS", "girs")
+_PATH_TOKEN_RE = re.compile(r"[\w.+-]+(?:[/\\][\w.+-]+)+")
+_REPO_PATH_RE = re.compile(r"(?:^|/)((?:" + "|".join(re.escape(r) for r in _REPO_ROOTS) + r")/[\w./+-]+)$")
 
 ASSESSMENTS = {
     "pr-related": "likely caused by this PR",
@@ -55,6 +59,9 @@ triage cause says infrastructure stays "infrastructure" unless the diff clearly 
 - For GT differences relate the verdict to the changed files: say whether refreshing the GT looks justified or a \
 regression should be investigated. You have not seen any images; never claim you did.
 - Do not speculate about package versions, releases or facts that are not in the input.
+- <changed_files> is the complete list of files changed by the PR unless it says it is truncated. The diff may be \
+truncated. Per failure group, evidence_files_changed_by_pr and evidence_files_not_changed_by_pr are computed facts: \
+use them instead of guessing from the diff text whether a file was changed.
 
 Answer with ONLY a JSON object (no markdown fence, no text around it):
 {"summary": "<max 400 chars, what is most likely going on and what to do first>",
@@ -85,6 +92,29 @@ def changed_files(diff_text):
     return list(dict.fromkeys(files))[:MAX_CHANGED_FILES]
 
 
+def repo_relative(token):
+    """Repository-relative path for a path-like token from a log line, or "" when it is not in the repo."""
+    match = _REPO_PATH_RE.search(token.replace("\\", "/"))
+    return match[1] if match else ""
+
+
+def evidence_files(report):
+    """Repository files named in the failure evidence of a job report."""
+    texts = [f.title for f in report.findings] + [line for f in report.findings for line in f.evidence]
+    paths = (repo_relative(token) for text in texts for token in _PATH_TOKEN_RE.findall(text))
+    return list(dict.fromkeys(p for p in paths if p))
+
+
+def order_diff(diff_text, priority):
+    """Per-file diff blocks of the files named in the failures first, so truncation drops the least relevant ones."""
+    parts = [p for p in re.split(r"(?m)^(?=diff --git )", diff_text) if p]
+    wanted, rest = [], []
+    for part in parts:
+        match = re.match(r"diff --git a/\S+ b/(\S+)", part)
+        (wanted if match and match[1] in priority else rest).append(part if part.endswith("\n") else part + "\n")
+    return "".join(wanted + rest)
+
+
 def _defang(text):
     """Stop untrusted text from closing the prompt tags."""
     return str(text).replace("</", "<\u200b/")
@@ -95,8 +125,12 @@ def _short(text, limit):
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
-def build_context(data, reports):
-    """Failure groups (same root cause = one group) and failed tests, with ids the model must use."""
+def build_context(data, reports, changed=None, complete=True):
+    """Failure groups (same root cause = one group) and failed tests, with ids the model must use.
+
+    With `changed` (set of files changed by the PR) each group also says which files named in its evidence the PR
+    touches; the "not changed" list is only given when the changed-files list is complete.
+    """
     grouped, order = {}, []
     for rep in reports:
         key = triage.group_key(rep) or f"job:{rep.name}"
@@ -120,6 +154,11 @@ def build_context(data, reports):
                           "evidence": [_short(line, 200) for line in f.evidence[:4]]}
                          for f in first.findings[:3]],
         })
+        if changed:
+            paths = evidence_files(first)
+            groups[-1]["evidence_files_changed_by_pr"] = [p for p in paths if p in changed][:8]
+            if complete:
+                groups[-1]["evidence_files_not_changed_by_pr"] = [p for p in paths if p not in changed][:8]
 
     tests = []
     for index, failure in enumerate((data.get("functional") or {}).get("failures", [])[:MAX_TESTS], 1):
@@ -131,14 +170,17 @@ def build_context(data, reports):
     return {"groups": groups, "tests": tests}, labels
 
 
-def build_prompt(context, diff_text, pr_title, files):
+def build_prompt(context, diff_text, pr_title, files, complete=True):
+    listed = [_defang(f) for f in files] + ([] if complete else ["(list truncated)"])
     body = [PROMPT_INSTRUCTIONS,
             f"<pr_title>{_defang(_short(pr_title, 300))}</pr_title>",
-            "<changed_files>", "\n".join(_defang(f) for f in files), "</changed_files>",
+            "<changed_files>", "\n".join(listed), "</changed_files>",
             "<triage>", _defang(json.dumps(context, indent=1, ensure_ascii=False)), "</triage>"]
     prompt = "\n".join(body)
-    room = max(0, MAX_PROMPT_CHARS - len(prompt) - 40)
-    diff = diff_text[: min(MAX_DIFF_CHARS, room)]
+    priority = {p for g in context.get("groups", []) for p in g.get("evidence_files_changed_by_pr", [])}
+    ordered = order_diff(diff_text, priority)
+    cap = min(MAX_DIFF_CHARS, max(0, MAX_PROMPT_CHARS - len(prompt) - 80))
+    diff = ordered[:cap] + ("\n[... diff truncated ...]" if len(ordered) > cap else "")
     return prompt + f"\n<pr_diff>\n{_defang(diff)}\n</pr_diff>\n"
 
 
@@ -236,6 +278,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--triage", default="triage-out/triage.json")
     parser.add_argument("--diff", default="", help="filtered unified diff of the PR")
+    parser.add_argument("--files", default="", help="files changed by the PR, one per line (complete list)")
     parser.add_argument("--out", default="triage-out/ai.md")
     parser.add_argument("--copilot-bin", default="copilot")
     parser.add_argument("--model", default="")
@@ -251,8 +294,13 @@ def main(argv=None):
         return 0
 
     diff_text = _read(args.diff)
-    context, labels = build_context(data, reports)
-    prompt = build_prompt(context, diff_text, os.environ.get("PR_TITLE", ""), changed_files(diff_text))
+    listed = list(dict.fromkeys(line.strip() for line in _read(args.files).splitlines() if line.strip()))
+    if listed:
+        files, complete = listed[:MAX_CHANGED_FILES], len(listed) <= MAX_CHANGED_FILES
+    else:
+        files, complete = changed_files(diff_text), False
+    context, labels = build_context(data, reports, set(files) if files else None, complete)
+    prompt = build_prompt(context, diff_text, os.environ.get("PR_TITLE", ""), files, complete)
     out_dir = os.path.dirname(os.path.abspath(args.out))
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "ai_prompt.txt"), "w", encoding="utf-8") as handle:
