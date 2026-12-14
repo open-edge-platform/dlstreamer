@@ -125,7 +125,11 @@ void select_sparse_encoder_gpu(ov::Core &core, const std::string &gpu) {
         text += hex[b & 15];
     }
     std::lock_guard<std::mutex> lock(env_mutex);
+#ifdef _WIN32
+    _putenv_s("BEVFUSION_OPENCL_DEVICE_UUID", text.c_str());
+#else
     setenv("BEVFUSION_OPENCL_DEVICE_UUID", text.c_str(), 1);
+#endif
 }
 
 } // namespace
