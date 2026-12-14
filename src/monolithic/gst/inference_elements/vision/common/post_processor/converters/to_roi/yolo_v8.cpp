@@ -27,14 +27,20 @@ using namespace post_processing;
 namespace {
 
 /*
- * YOLOv8 output blobs are channel-major: [object_size, num_proposals]. Instead of transposing the whole blob,
- * the class score rows are scanned contiguously (SIMD friendly) to find the best score of each proposal, and the
- * class index is resolved only for proposals passing the threshold. Scores, class ids and proposal order match
- * cv::minMaxLoc run on each row of the transposed blob: NaN scores are ignored and ties go to the lowest class id.
+ * For every proposal whose best class score exceeds threshold, calls on_candidate(proposal_index, score, class_id),
+ * in proposal order.
+ *
+ * YOLOv8 output blobs are channel-major: [object_size, num_proposals], so field f of proposal i is at
+ * data[f * num_proposals + i]. Instead of transposing the whole blob, the class score rows are read in place.
+ * Scores, class ids and proposal order match cv::minMaxLoc run on each row of the transposed blob: NaN scores are
+ * ignored and ties go to the lowest class id.
+ *
+ * Scores are scanned row by row so that the compiler can vectorize the inner max loop (MSVC /O2, GCC -O3 or
+ * -O2 -ftree-vectorize; plain GCC -O2 stays scalar).
  */
 template <typename Callback>
-void forEachCandidate(const float *data, size_t num_proposals, size_t class_offset, size_t class_count,
-                      double threshold, Callback &&on_candidate) {
+void forEachProposalAboveThreshold(const float *data, size_t num_proposals, size_t class_offset, size_t class_count,
+                                   double threshold, Callback &&on_candidate) {
     constexpr size_t block_size = 512;
     float max_scores[block_size];
     const float *class_rows = data + class_offset * num_proposals;
@@ -42,6 +48,7 @@ void forEachCandidate(const float *data, size_t num_proposals, size_t class_offs
     for (size_t block_start = 0; block_start < num_proposals; block_start += block_size) {
         const size_t block_len = std::min(block_size, num_proposals - block_start);
 
+        // 1. best class score of each proposal in this block
         std::fill_n(max_scores, block_len, -std::numeric_limits<float>::infinity());
         for (size_t c = 0; c < class_count; ++c) {
             const float *row = class_rows + c * num_proposals + block_start;
@@ -49,6 +56,7 @@ void forEachCandidate(const float *data, size_t num_proposals, size_t class_offs
                 max_scores[j] = row[j] > max_scores[j] ? row[j] : max_scores[j];
         }
 
+        // 2. for proposals above the threshold, find which class the best score belongs to and report it
         for (size_t j = 0; j < block_len; ++j) {
             const float max_score = max_scores[j];
             if (max_score > threshold) {
@@ -87,17 +95,17 @@ void YOLOv8Converter::parseOutputBlob(const float *data, const std::vector<size_
     // blob layout is [object_size, max_proposal_count]: field f of proposal i is at data[f * max_proposal_count + i]
     auto field = [&](size_t f, size_t i) { return data[f * max_proposal_count + i]; };
 
-    forEachCandidate(data, max_proposal_count, YOLOV8_OFFSET_CS, object_size - non_class_fields, confidence_threshold,
-                     [&](size_t i, float max_class_score, size_t class_id) {
-                         float x = field(YOLOV8_OFFSET_X, i);
-                         float y = field(YOLOV8_OFFSET_Y, i);
-                         float w = field(YOLOV8_OFFSET_W, i);
-                         float h = field(YOLOV8_OFFSET_H, i);
-                         float r = oob ? field(object_size - 1, i) : 0;
-                         objects.push_back(DetectedObject(x, y, w, h, r, max_class_score, class_id,
-                                                          BlobToMetaConverter::getLabelByLabelId(class_id),
-                                                          1.0f / input_width, 1.0f / input_height, true));
-                     });
+    forEachProposalAboveThreshold(data, max_proposal_count, YOLOV8_OFFSET_CS, object_size - non_class_fields,
+                                  confidence_threshold, [&](size_t i, float max_class_score, size_t class_id) {
+                                      float x = field(YOLOV8_OFFSET_X, i);
+                                      float y = field(YOLOV8_OFFSET_Y, i);
+                                      float w = field(YOLOV8_OFFSET_W, i);
+                                      float h = field(YOLOV8_OFFSET_H, i);
+                                      float r = oob ? field(object_size - 1, i) : 0;
+                                      objects.push_back(DetectedObject(x, y, w, h, r, max_class_score, class_id,
+                                                                       BlobToMetaConverter::getLabelByLabelId(class_id),
+                                                                       1.0f / input_width, 1.0f / input_height, true));
+                                  });
 }
 
 TensorsTable YOLOv8Converter::convert(const OutputBlobs &output_blobs) {
@@ -296,7 +304,7 @@ void YOLOv8SegConverter::parseOutputBlob(const float *boxes_data, const std::vec
     cv::Mat masks(mask_count, mask_width * mask_height, CV_32F, (float *)masks_data);
     cv::Mat mask_scores(1, mask_count, CV_32F);
 
-    forEachCandidate(
+    forEachProposalAboveThreshold(
         boxes_data, max_proposal_count, YOLOV8_OFFSET_CS, class_count, confidence_threshold,
         [&](size_t i, float max_class_score, size_t class_id) {
             // coordinates are relative to bounding box center
