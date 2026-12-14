@@ -26,7 +26,7 @@ MAX_DIFF_CHARS = 30000
 MAX_PROMPT_CHARS = 90000
 MAX_GROUPS = 12
 MAX_TESTS = 12
-MAX_ITEMS = 8
+MAX_ITEMS = 12
 MAX_CHANGED_FILES = 300
 COPILOT_TIMEOUT_SEC = 300
 _REPO_ROOTS = ("src", "include", "tests", "samples", "python", "docs", "scripts", ".github", "docker", "cmake",
@@ -72,8 +72,8 @@ Answer with ONLY a JSON object (no markdown fence, no text around it):
             "confidence": "low | medium | high",
             "reason": "<max 300 chars, cite the changed file or the evidence>",
             "next_step": "<max 200 chars>"}]}
-Use at most 8 items, one per id, most important first.
-"""
+Use at most {max_items} items, one per id, most important first.
+""".replace("{max_items}", str(MAX_ITEMS))
 
 
 # --------------------------------------------------------------------------- input

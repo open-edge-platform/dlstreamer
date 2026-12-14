@@ -500,7 +500,7 @@ def size_check_evidence(lines):
             limit = f", allowed +/-{threshold} MB" if threshold is not None else ""
             outside = " <-- outside range" if threshold is not None and abs(diff) > threshold else ""
             out.append(f"{key}: current {current[key]} MB, expected {expected[key]} MB, diff {diff:+d} MB{limit}{outside}")
-    return out
+    return sorted(out, key=lambda line: "<-- outside range" not in line)
 
 
 def generic_failure(lines):

@@ -404,6 +404,12 @@ class RealLogRegressionTest(unittest.TestCase):
         report = triage.analyze_job(job, lines + ["\u274c Docker image size check failed"], triage.Functional())
         self.assertIn("U24: current 5400 MB", report.findings[0].evidence[0])
 
+    def test_image_size_evidence_lists_the_failing_image_first(self):
+        lines = ["  CURRENT_IMAGE_SIZE_U24: 5000", "  CURRENT_IMAGE_SIZE_U26: 5400",
+                 "  EXPECTED_SIZE_MB_DEV_U24: 5000", "  EXPECTED_SIZE_MB_DEV_U26: 5000", '  THRESHOLD_SIZE_MB: "100"']
+        evidence = triage.size_check_evidence(lines)
+        self.assertTrue(evidence[0].startswith("U26:") and evidence[0].endswith("<-- outside range"))
+
     def test_image_size_signature_ignores_echoed_script(self):
         job = {"name": "Check DEV Image Size", "steps": [{"name": "Validate", "number": 2, "conclusion": "failure"}]}
         script_only = ['  echo "\u274c Docker image size check failed"', "  exit 1"]
