@@ -42,6 +42,10 @@ static Fuser start_fuser(gfloat cx, const gchar *properties = "") {
     f.dir = g_dir_make_tmp("g3dobjectfuser-XXXXXX", NULL);
     ck_assert(f.dir != NULL);
     f.calibration = write_calibration(f.dir, "calibration.json", cx);
+    /* The launch-line parser treats '\\' as an escape, which would mangle Windows paths; Windows
+     * accepts '/' as a separator too. The harness starts playing on creation, so the calibration
+     * cannot be set with g_object_set afterwards. */
+    g_strdelimit(f.calibration, "\\", '/');
     gchar *launch = g_strdup_printf("g3dobjectfuser calibration=\"%s\" %s", f.calibration, properties);
     f.h = gst_harness_new_parse(launch);
     g_free(launch);
