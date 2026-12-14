@@ -1,8 +1,17 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Crop and scale object-detection regions of interest to a fixed output size with the gvaroiscale element in DL Streamer, preserving aspect ratio on a black canvas.
+   :keywords: DL Streamer, gvaroiscale, ROI, crop, scale, object detection, gvaframeselect, gvagenai, out-width, out-height
+```
+hide_directive-->
+
 # gvaroiscale
 
-Finds matching object-detection ROIs in `GstAnalyticsRelationMeta`, crops each ROI from an
-RGB frame, preserves aspect ratio, and centers each resized image on a black canvas. Each
-input frame produces one output buffer per selected ROI; frames without a valid ROI are dropped.
+Finds matching object-detection regions of interest (ROIs) in `GstAnalyticsRelationMeta`,
+crops each ROI from an RGB frame, preserves aspect ratio, and centers each resized image on a
+black canvas. Each input frame produces one output buffer per selected ROI; frames without a
+valid ROI are dropped.
 ROIs are processed in descending confidence order. Same-class detections with an
 intersection-over-union (IoU) above 0.5 are deduplicated, keeping the detection with the
 highest confidence.
@@ -12,7 +21,7 @@ precedence over the detector boxes and produces one crop. In that case, target-c
 confidence filtering has already been applied by `gvaframeselect`.
 
 | Property | Type | Range | Default | Description |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | `target-classes` | String | — | (empty) | Comma-separated detection labels to consider; an empty value allows all classes. |
 | `confidence-threshold` | Double | [0.0, 1.0] | 0.0 | Minimum detection confidence required to select an ROI. |
 | `out-width` | Unsigned Integer | [1, 8192] | 448 | Output width; configure for the model input expected by the next element. |
@@ -27,8 +36,8 @@ documentation. The defaults are not universal.
 The output directory is optional; an empty value disables image saving. File numbering advances
 for each crop, starts at zero, and restarts on each new stream. Every output crop carries a
 `GstAnalyticsODMtd` with the class and confidence of its source detection; its box is the area the
-scaled ROI occupies inside the output frame, excluding the black padding. Outputs from the same input
-frame retain its PTS, duration and buffer offset.
+scaled ROI occupies inside the output frame, excluding the black padding. Outputs from the same
+input frame retain its presentation timestamp (PTS), duration, and buffer offset.
 When `target-classes` is set, only ROIs whose labels match one of the comma-separated values are
 considered. Whitespace around labels is ignored.
 
@@ -38,7 +47,7 @@ considered. Whitespace around labels is ignored.
   gvaroiscale out-width=448 out-height=448 target-classes=person,vehicle ! gvagenai ...
 ```
 
-For a runnable command-line example, see the [gvaroiscale sample](../../../samples/gstreamer/gst_launch/gvaroiscale/README.md).
+For a runnable command-line example, see the [gvaroiscale sample](https://github.com/open-edge-platform/dlstreamer/blob/main/samples/gstreamer/gst_launch/gvaroiscale/README.md).
 
 ## Element Details (gst-inspect-1.0)
 

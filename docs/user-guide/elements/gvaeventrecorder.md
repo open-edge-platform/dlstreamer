@@ -32,7 +32,6 @@ element (e.g. `gvadetect`) and a downstream consumer such as `gvagenai`. It read
   worker thread through an internal `appsrc ! videoconvert ! encoder ! h264parse ! mp4mux !
   filesink` pipeline. This never blocks the main streaming thread. With the default
   `flush-interval-ms`, the clip is written incrementally while the event is being recorded.
-  See [Incremental clip writing](#incremental-clip-writing).
 - **Metadata**: forwarded frames get frame-level `GstAnalyticsClsMtd` entries describing the
   event state and, on start frames, the triggering class(es). See [Metadata](#metadata).
 
@@ -50,7 +49,7 @@ element (e.g. `gvadetect`) and a downstream consumer such as `gvagenai`. It read
 | `event-clip-output-dir` | String | — | `.` | Directory where full PRE/EVENT/POST clips are written. |
 | `encoder-mode` | Enum | `software` / `vaapi` / `auto` | `software` | Video encoder backend used to write triggered clips. See [Encoder Modes](#encoder-modes). |
 | `drop-log-interval-ms` | Unsigned Integer | [0, 4294967295] | 1500 | Minimum interval between aggregated "events dropped" log messages. |
-| `flush-interval-ms` | Unsigned Integer | [0, 4294967295] | 3000 | Maximum stream time between partial writes of a clip that is still being recorded. `0` writes the whole clip when the event ends. Applies to sessions started after the change. See [Incremental clip writing](#incremental-clip-writing). |
+| `flush-interval-ms` | Unsigned Integer | [0, 4294967295] | 3000 | Maximum stream time between partial writes of a clip that is still being recorded. `0` writes the whole clip when the event ends. Applies to sessions started after the change. |
 
 All properties are `readable, writable` and can be changed at runtime (e.g. from a Python
 application via `element.set_property(...)`), not just from the command line.
@@ -65,7 +64,7 @@ enters cooldown starting from that frame, and cooldown is *not* restarted by any
 detections of the same class until `cooldown-value` frames have elapsed since the *first*
 detection that started the window.
 
-```
+```text
 frame:       0        10       150       200
 person:   trigger   (in cooldown, ignored)  trigger   (in cooldown, ignored)
 ```
@@ -191,7 +190,8 @@ gst-launch-1.0 -v \
     fakesink
 ```
 
-  For a runnable command-line example, see the [gvaeventrecorder sample](../../../samples/gstreamer/gst_launch/gvaeventrecorder/README.md).
+  For a runnable command-line example, see the
+  [gvaeventrecorder sample](https://github.com/open-edge-platform/dlstreamer/blob/main/samples/gstreamer/gst_launch/gvaeventrecorder/README.md).
 
 ## Logging
 
@@ -231,7 +231,7 @@ with your pipeline. The parent directory must already exist and be writable.
 
 ## Element Details (gst-inspect-1.0)
 
-```
+```text
 Pad Templates:
   SINK template: 'sink'
     Availability: Always
