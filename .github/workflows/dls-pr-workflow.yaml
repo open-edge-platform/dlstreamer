@@ -791,7 +791,7 @@ jobs:
     continue-on-error: true
     steps:
       - name: Check out the PR head
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # 7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
@@ -813,7 +813,7 @@ jobs:
             --repo-dir dlstreamer-repo --base "origin/${BASE_REF}" --out autofix.patch
 
       - name: Upload the patch
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: autofix
           path: autofix.patch
@@ -861,7 +861,7 @@ jobs:
     continue-on-error: true
     steps:
       - name: Check out triage tooling
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # 7.0.1
         with:
           persist-credentials: false
           sparse-checkout: .github
@@ -869,7 +869,7 @@ jobs:
       - name: Download functional test results
         if: contains(needs.*.result, 'failure')
         continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           pattern: "DLS_functional_tests_*_results"
           path: triage-input/artifacts
@@ -877,7 +877,7 @@ jobs:
       - name: Download diff reports
         if: contains(needs.*.result, 'failure')
         continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: DIFF_REPORTS_DLS_functional_tests
           path: triage-input/artifacts/DIFF_REPORTS_DLS_functional_tests
@@ -915,7 +915,7 @@ jobs:
 
       - name: Set up Node.js for the AI assessment
         if: steps.post.outputs.ai == 'true'
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
 
       - name: Install Copilot CLI
         if: steps.post.outputs.ai == 'true'
@@ -963,7 +963,7 @@ jobs:
       - name: Download the autofix patch
         if: ${{ github.event_name == 'pull_request' }}
         continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: autofix
           path: triage-input/autofix
@@ -978,9 +978,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           python3 .github/actions/common/ci-failure-triage/suggest.py \
-            --repo "$REPO" --pr "$PR_NUMBER" --sha "$HEAD_SHA" --patch triage-input/autofix/autofix.patch
-
-      # Job summaries are ordered by job completion time, so this one is last; the annotation shows up at the top of the run page.
+            --repo "$REPO" --pr "$PR_NUMBER" --sha "$HEAD_SHA" --patch triage-input/autofix/autofix.patch by job completion time, so this one is last; the annotation shows up at the top of the run page.
       - name: Write job summary
         if: ${{ !cancelled() }}
         continue-on-error: true
@@ -995,7 +993,7 @@ jobs:
 
       - name: Upload triage report
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: ci-failure-triage
           path: triage-out

@@ -71,6 +71,42 @@ class LicenseFixTest(unittest.TestCase):
         self.assertTrue(fixed.endswith("print(1)\r\nprint(2)\r\n"))
 
 
+class YamlCommentFixTest(unittest.TestCase):
+    def test_inline_comment_gets_two_spaces_and_a_space_after_the_hash(self):
+        self.assertEqual(autofix.fixed_comment("uses: a/b@abc #7.0.1"), "uses: a/b@abc  # 7.0.1")
+        self.assertEqual(autofix.fixed_comment("key: v # note"), "key: v  # note")
+        self.assertEqual(autofix.fixed_comment("  #comment"), "  # comment")
+
+    def test_correct_and_special_comments_are_kept(self):
+        for line in ("key: v  # note", "# note", "#!shebang", "####", "#- item", "key: value", "key: v#frag"):
+            self.assertEqual(autofix.fixed_comment(line), line, line)
+
+    def test_hash_inside_quotes_is_not_a_comment(self):
+        for line in ('key: "a #b"', "key: 'a #b'", 'key: "say \\" #b"', "key: 'it''s #b'", "key: [\"a #b\", c]"):
+            self.assertEqual(autofix.fixed_comment(line), line, line)
+        self.assertEqual(autofix.fixed_comment("key: 'x' #c"), "key: 'x'  # c")
+        self.assertEqual(autofix.fixed_comment("msg: don't #x"), "msg: don't  # x")
+
+    def test_block_scalars_are_left_alone(self):
+        text = ("steps:\n  - run: |\n      echo hi #there\n      echo '#x'\n\n    name: n #c\n"
+                "  - name: v >\n  - |\n    text #t\n  - key: >-\n      folded #f\n  after: a #b\n")
+        fixed = autofix.fixed_yaml_comments(text)
+        self.assertIn("echo hi #there", fixed)
+        self.assertIn("text #t", fixed)
+        self.assertIn("folded #f", fixed)
+        self.assertIn("name: n  # c", fixed)
+        self.assertIn("after: a  # b", fixed)
+
+    def test_only_the_requested_lines_are_changed(self):
+        text = "a: 1 #x\nb: 2 #y\nc: 3 #z\n"
+        self.assertEqual(autofix.fixed_yaml_comments(text, {2}), "a: 1 #x\nb: 2  # y\nc: 3 #z\n")
+        self.assertIsNone(autofix.fixed_yaml_comments(text, set()))
+        self.assertIsNone(autofix.fixed_yaml_comments("a: 1  # ok\n"))
+
+    def test_windows_line_endings_are_kept(self):
+        self.assertEqual(autofix.fixed_yaml_comments("a: 1 #x\r\nb: 2\r\n"), "a: 1  # x\r\nb: 2\r\n")
+
+
 def git(repo, *args):
     subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
                    check=True, capture_output=True)
@@ -117,6 +153,28 @@ class MainTest(unittest.TestCase):
             patch_path = os.path.join(out, "autofix.patch")
             autofix.main(["--repo-dir", repo, "--base", "main", "--out", patch_path])
             self.assertGreater(os.path.getsize(patch_path), 0)
+
+    def test_yaml_fixes_touch_only_lines_added_by_the_pr(self):
+        with tempfile.TemporaryDirectory() as repo, tempfile.TemporaryDirectory() as out:
+            git(repo, "init")
+            git(repo, "config", "core.autocrlf", "false")
+            git(repo, "checkout", "-b", "main")
+            with open(os.path.join(repo, "w.yaml"), "w", encoding="utf-8", newline="") as handle:
+                handle.write("old: 1 #legacy\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-m", "base")
+            git(repo, "checkout", "-b", "feature")
+            with open(os.path.join(repo, "w.yaml"), "a", encoding="utf-8", newline="") as handle:
+                handle.write("new: 2 #added\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-m", "change")
+
+            patch_path = os.path.join(out, "autofix.patch")
+            autofix.main(["--repo-dir", repo, "--base", "main", "--out", patch_path])
+            with open(patch_path, encoding="utf-8") as handle:
+                patch = handle.read()
+        self.assertIn("+new: 2  # added", patch)
+        self.assertNotIn("-old: 1", patch)
 
 
 if __name__ == "__main__":
