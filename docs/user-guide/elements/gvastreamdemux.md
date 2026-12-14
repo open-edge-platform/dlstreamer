@@ -9,7 +9,7 @@ attached upstream by `gvastreammux`. The element is the companion to `gvastreamm
 `gvastreamdemux` reads the `GstAnalyticsBatchMeta` attached by `gvastreammux` and routes each
 source's buffer to `src_<index>`. This enables the common multi-stream pattern:
 
-```
+```text
 N sources → gvastreammux → shared inference → gvastreamdemux → N independent outputs
 ```
 
@@ -179,7 +179,7 @@ reads depend on the input mode:
 
 ## Element Details (gst-inspect-1.0)
 
-```
+```text
 Factory Details:
   Long-name                GVA Stream Demuxer
   Klass                    Video/Demuxer

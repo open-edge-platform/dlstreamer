@@ -1,16 +1,22 @@
 # Developer Guide
 
 - [Coding Agent (Preview)](./coding_agent.md)
+- [Using Sample Applications](./using_sample_apps.md)
+  - [Available Sample Applications](./sample_apps_index.md)
 - [Advanced Installation Guide](./advanced_install/advanced_install_guide_index.md)
   - [Ubuntu advanced installation - prerequisites](./advanced_install/advanced_install_guide_prerequisites.md)
   - [Advanced installation - compilation from source files](./advanced_install/advanced_install_guide_compilation.md)
   - [Ubuntu advanced installation - build Docker image](./advanced_install/advanced_build_docker_image.md)
   - [Ubuntu advanced uninstall guide](./advanced_install/advanced_uninstall_guide.md)
+  - [Windows advanced installation - compilation from source files](./advanced_install/advanced_install_guide_windows_compilation.md)
+  - [Windows advanced installation - install via command line](./advanced_install/advanced_install_guide_windows_command_line.md)
 - [Metadata](./metadata.md)
   - [GStreamer Analytics Metadata](./metadata_analytics.md)
   - [Watermark Metadata](./metadata_watermark.md)
   - [Legacy Analytics Metadata (deprecated)](./metadata_legacy.md)
+  - [3D Sensor Metadata (LiDAR and radar)](./metadata_3d.md)
 - [Model Preparation](./model_preparation.md)
+  - [Download and Convert Models](./download_public_models.md)
   - [1. Model file format used by OpenVINO™ Toolkit](./model_preparation.md#1-model-file-format-used-by-openvino-toolkit)
   - [2. Model pre- and post-processing](./model_preparation.md#2-model-pre--and-post-processing)
   - [3. Specify model files in GStreamer elements](./model_preparation.md#3-specify-model-files-in-gstreamer-elements)
@@ -73,6 +79,7 @@
   - [Overview](./model_proc_file.md#model-proc-overview)
   - [Pre-processing description (`input_preproc`)](./model_proc_file.md#pre-processing-description)
   - [Post-processing description (`output_postproc`)](./model_proc_file.md#post-processing-description-output_postproc)
+  - [How to Create Model-proc File](./how_to_create_model_proc_file.md)
 - [Pipeline Optimizer](./optimizer.md)
 
 <!--hide_directive
