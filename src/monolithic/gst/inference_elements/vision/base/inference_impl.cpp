@@ -2109,13 +2109,16 @@ void InferenceImpl::UpdateOutputFrames(std::shared_ptr<InferenceFrame> &inferenc
 }
 
 // Takes `count` regions that never reached the backend off the frame's count, so that the frame is delivered (without
-// their results) once the regions that are in flight complete. The buffer pointer is unique while the frame is queued.
+// their results) once the regions that are in flight complete. As in UpdateOutputFrames(), an entry whose count is
+// already zero is skipped: it is a frame that is being pushed with the lock released, whose buffer downstream may have
+// freed already, so a newer frame of the element can have been allocated at the same address and queued behind it.
+// The frame looked for here still has at least `count` regions outstanding.
 void InferenceImpl::DiscardRegions(GvaBaseInference *element, GstBuffer *buffer, uint64_t count) {
     if (count == 0)
         return;
     std::lock_guard<std::mutex> guard(output_frames_mutex);
     for (auto &output_frame : output_frames) {
-        if (output_frame.buffer != buffer || output_frame.filter != element)
+        if (output_frame.buffer != buffer || output_frame.filter != element || output_frame.inference_count == 0)
             continue;
         output_frame.inference_count -= std::min(count, output_frame.inference_count);
         break;
