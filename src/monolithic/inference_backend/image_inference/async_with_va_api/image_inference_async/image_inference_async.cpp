@@ -182,17 +182,24 @@ void ImageInferenceAsync::SubmitImage(IFrameBase::Ptr frame,
         std::throw_with_nested(std::runtime_error("Unable to convert image using VA-API"));
     }
 
+    auto count_finished = [this] {
+        std::lock_guard<std::mutex> lock(_pending_submits_mutex);
+        if (--_pending_submits == 0)
+            _pending_submits_done.notify_all();
+    };
     {
         std::lock_guard<std::mutex> lock(_pending_submits_mutex);
         ++_pending_submits;
     }
-    _thread_pool->schedule([this, dst_image, f = std::move(frame), input_preprocessors]() {
+    // If schedule() throws (e.g. bad_alloc), no task exists to undo the count or return the image, so undo both here.
+    // Once the task is queued, schedule() cannot throw any more.
+    auto unschedule = makeScopeGuard([this, dst_image, count_finished] {
+        count_finished();
+        _va_image_pool->ReleaseBuffer(dst_image);
+    });
+    _thread_pool->schedule([this, dst_image, f = std::move(frame), input_preprocessors, count_finished]() {
         // Counts the task as finished however it ends, and only after a failed frame has been reported.
-        auto finished = makeScopeGuard([this] {
-            std::lock_guard<std::mutex> lock(_pending_submits_mutex);
-            if (--_pending_submits == 0)
-                _pending_submits_done.notify_all();
-        });
+        auto finished = makeScopeGuard([count_finished] { count_finished(); });
         // Keep a reference: SubmitInference takes the frame, and a failed frame must still be reported downstream.
         IFrameBase::Ptr failed = f;
         std::string error;
@@ -210,6 +217,7 @@ void ImageInferenceAsync::SubmitImage(IFrameBase::Ptr frame,
         if (_error_handler && !_destroying)
             _error_handler({failed});
     });
+    unschedule.disable();
 }
 
 const std::string &ImageInferenceAsync::GetModelName() const {
