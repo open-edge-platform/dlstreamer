@@ -33,7 +33,7 @@ struct GvaBaseInferencePrivate {
     std::shared_ptr<post_processing::PostProcessor> post_proc;
 
     // Frames skipped because their decoded surface could not be synchronised (see InferenceImpl::SubmitImages): in a
-    // row, and in total for rate-limiting the warnings. Only touched by the element's streaming thread.
+    // row, and in total for rate-limiting the warnings. Touched only by the streaming thread; reset at stop().
     unsigned consecutive_frame_sync_failures = 0;
     unsigned frame_sync_failures = 0;
 };
