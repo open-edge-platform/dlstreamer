@@ -189,7 +189,7 @@ void ImageInferenceAsync::SubmitImage(IFrameBase::Ptr frame,
             return;
         } catch (const std::exception &e) {
             error = Utils::createNestedErrorMsg(e);
-        } catch (...) {
+        } catch (...) { // never a forced unwind: the pool joins its threads, it does not cancel them
             error = "unknown exception";
         }
         // No infer request will ever complete for this frame. Report it as failed so that the element pushes its
