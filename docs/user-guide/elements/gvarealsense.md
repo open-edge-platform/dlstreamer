@@ -1,10 +1,17 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Read depth and RGB data from a RealSense™ camera with the gvarealsense element and provide it in a PCD format for further processing in DL Streamer pipelines.
+   :keywords: DL Streamer, gvarealsense, RealSense, depth camera, RGB, PCD, RgbZ16, source element
+```
+hide_directive-->
+
 # gvarealsense
 
-Reads depth and RGB data from Real Sense camera and provides
-it in a PCD format suitable for further processing in DL Streamer
-pipelines.
+Reads depth and RGB data from a RealSense™ camera and provides
+it in a PCD format suitable for further processing in DL Streamer pipelines.
 
-```bash
+```text
 Pad Templates:
   SRC template: 'src'
     Availability: Always

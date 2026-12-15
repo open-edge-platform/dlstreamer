@@ -1,3 +1,11 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Reference for the gvametapublish element, which publishes JSON metadata to MQTT or Kafka message brokers or files.
+   :keywords: gvametapublish, JSON, metadata, MQTT, Kafka, TLS, file publishing
+```
+hide_directive-->
+
 # gvametapublish
 
 Publishes the JSON metadata to MQTT or Kafka message brokers or files.
@@ -7,7 +15,7 @@ metadata that passes through the element will not be cached or
 published. It will simply pass through to the next element in the
 pipeline.
 
-```bash
+```text
 Pad Templates:
   SRC template: 'src'
     Availability: Always
@@ -173,18 +181,18 @@ certificates and keys are beyond the scope of this component.
 
 **Key Points:**
 
-- **Certificate and Key Handling:** The plugin passes the
-paths to the certificates and keys to the Paho library, but does not
-handle their storage or protection.
+- **Certificate and Key Handling:** The element passes the
+  paths to the certificates and keys to the Paho library, but does not
+  handle their storage or protection.
 - **Responsibility:** The
-responsibility for securely storing and protecting the certificates and
-keys (ensuring confidentiality and integrity for private keys and
-integrity for public keys) lies with the external application or system
-that uses this element. Additionally, the external application is
-responsible for generation, provisioning, and removal of keys,
-ensuring that these processes are conducted securely and in accordance
-with best practices.
+  responsibility for securely storing and protecting the certificates and
+  keys (ensuring confidentiality and integrity for private keys and
+  integrity for public keys) lies with the external application or system
+  that uses this element. Additionally, the external application is
+  responsible for generation, provisioning, and removal of keys,
+  ensuring that these processes are conducted securely and in accordance
+  with best practices.
 - **Security Measures:** It is recommended that
-the external application implements appropriate security measures to
-ensure confidentiality, integrity, and availability of
-cryptographic credentials.
+  the external application implements appropriate security measures to
+  ensure confidentiality, integrity, and availability of
+  cryptographic credentials.

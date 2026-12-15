@@ -1,3 +1,11 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Describes the gvaanalytics element, which analyzes video frames and applies analytics rules such as tripwire crossings, zone violations, and optional dwell-time tracking.
+   :keywords: gvaanalytics, analytics, tripwire, zone, dwell time, track-timeout, evaluation-point, JSON configuration.
+```
+hide_directive-->
+
 # gvaanalytics
 
 Analyzes video frames and applies analytics rules such as tripwire crossings, zone violations, and optional dwell-time tracking.
@@ -69,7 +77,7 @@ Element Properties:
                         String. Default: null
 ```
 
-## Tracking-state expiration
+## Tracking-State Expiration
 
 `track-timeout` controls how long an unobserved tracking ID retains its tripwire and dwell-time history.
 It is a finite, non-negative number of seconds, defaults to **30.0**, and can only be changed in NULL or READY.
@@ -89,14 +97,14 @@ gvaanalytics config=/path/to/analytics-config.json track-timeout=30.0
 
 ## Configuration
 
-### Using a configuration file
+### Using a Configuration File
 
 Pass a path to a JSON configuration file using the `config` property:
 
 > [!IMPORTANT]
 > **Upgrade note (behavior change):** `config` is now rejected if it resolves to a symlink
-> (mitigates symlink-planting attacks on shared config directories). If you intentionally
-> point `config` at a symlink (e.g., a config mounted/shared via a symlink in a container),
+> (mitigates symlink-planting attacks on shared configuration directories). If you intentionally
+> point `config` at a symlink (e.g., a configuration mounted/shared via a symlink in a container),
 > replace the symlink with a bind mount or a copy of the real file.
 
 ```bash
@@ -137,7 +145,7 @@ Example `analytics-config.json`:
 }
 ```
 
-### Zone options for dwell time and drawing
+### Zone Options for Dwell Time and Drawing
 
 Each zone supports optional parameters beyond geometry:
 
@@ -172,7 +180,7 @@ Example zone configuration with dwell options:
 When dwell tracking is enabled, `gvaanalytics` attaches `GstAnalyticsDwellTimeMtd` related to each object detection in the zone.
 This requires tracking metadata upstream, typically by adding `gvatrack` before `gvaanalytics` in the pipeline.
 
-### Using inline configuration
+### Using Inline Configuration
 
 Configure tripwires and zones directly via properties:
 
@@ -183,7 +191,7 @@ gst-launch-1.0 ... ! gvaanalytics \
   ! ...
 ```
 
-### Drawing visualization
+### Drawing Visualization
 
 Control whether tripwires and zones are drawn as watermark metadata:
 
@@ -191,7 +199,7 @@ Control whether tripwires and zones are drawn as watermark metadata:
 gst-launch-1.0 ... ! gvaanalytics draw-tripwires=true draw-zones=true ! gvawatermark ! ...
 ```
 
-### Evaluation point
+### Evaluation Point
 
 Control which object point is used for zone and tripwire logic:
 

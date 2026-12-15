@@ -1,13 +1,21 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Reference for the gvamono3d element, which performs monocular 3D object detection and annotates 2D bounding boxes with 3D cuboids.
+   :keywords: gvamono3d, monocular 3D object detection, MonoDETR, 3D cuboid, camera calibration, KITTI
+```
+hide_directive-->
+
 # gvamono3d
 
-Performs monocular 3D object detection (e.g. MonoDETR). Consumes a single
+Performs monocular 3D object detection (e.g., MonoDETR). Consumes a single
 camera image together with the camera calibration and produces, for each
 detected object, a 2D bounding box annotated with a full 3D cuboid
-(location, dimensions and orientation).
+(location, dimensions, and orientation).
 
 `gvamono3d` is an inference element built on the same engine as `gvadetect`,
 so it inherits batching, VA pre-processing (the D3D11 and D3D12 backends on
-Windows, see [gvadetect](./gvadetect.md)), multi-stream model sharing and the
+Windows, see [gvadetect](./gvadetect.md)), multi-stream model sharing, and the
 standard inference properties. The model is driven directly from its `rt_info`
 (`model_type=mono3d`). Detections are attached
 as `GstAnalyticsCamera3DODMtd` metadata, serialized to JSON by `gvametaconvert`
@@ -65,13 +73,13 @@ element properties (`batch-size`, `nireq`, `ie-config`, `model-instance-id`,
 `pre-process-backend`, `inference-interval`, `reshape`, …); see
 [gvadetect](./gvadetect.md) for their descriptions.
 
-## Calibration file formats
+## Calibration File Formats
 
 Set `calibration-file` to either a KITTI calibration text file or a JSON file.
 The projection matrix is stored in row-major order and maps homogeneous 3D
 camera coordinates `[X, Y, Z, 1]` to image coordinates.
 
-### KITTI text
+### KITTI Text
 
 The `P2:` row must start at the beginning of a line and contain the 12 values
 of the 3x4 projection matrix in row-major order. Other rows are ignored.

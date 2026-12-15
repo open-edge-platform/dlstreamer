@@ -12,7 +12,7 @@ Selects up to `frame-budget` evenly spaced frames from each `sub-stream-frames` 
 The selection restarts when the input buffer has `GST_BUFFER_FLAG_DISCONT`; `gvaeventrecorder`
 marks the first forwarded frame of each event this way. Selected buffers are cached until the
 frame budget is collected, then forwarded in input order with one shared region of interest
-(ROI). Input and output video caps are unchanged.
+(ROI). Input and output video capabilities are unchanged.
 
 | Property | Type | Range | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -46,7 +46,7 @@ confidence cutoff.
 For block length $N$ and budget $k$, the selected position is
 $\operatorname{round}(i \times (N - 1) / (k - 1))$. If $k=1$, frame index zero is selected;
 if $k \geq N$, every frame is forwarded. A short final block forwards only selected positions
-that occur before end-of-stream; its selection is not recalculated for the shorter length.
+that occur before EOS; its selection is not recalculated for the shorter length.
 
 The stream frame number counts every input frame from `STREAM_START`, including unselected frames.
 It is reset on a new `STREAM_START` event, but not on `DISCONT`. Each forwarded frame carries

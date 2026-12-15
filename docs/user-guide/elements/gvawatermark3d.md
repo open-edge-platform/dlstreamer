@@ -1,3 +1,11 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Overlays 3D object detection results, including the camera-space cuboids produced by gvamono3d, on video frames.
+   :keywords: gvawatermark3d, gvamono3d, 3D object detection, cuboid, camera calibration, KITTI, Deep Learning Streamer
+```
+hide_directive-->
+
 # gvawatermark3d
 
 Overlays 3D object detection results on video frames. The element renders the
@@ -68,7 +76,7 @@ See [gvamono3d calibration file formats](./gvamono3d.md#calibration-file-formats
 for complete examples.
 
 The legacy `intrinsics-file` property accepts a JSON file containing only a
-3x3 `intrinsic_matrix`. It is used to project legacy ROI metadata whose
+3x3 `intrinsic_matrix`. It is used to project legacy region of interest (ROI) metadata whose
 `detection` structure contains `translation`, quaternion `rotation`, and
 `dimension` values in `extra_params_json`.
 

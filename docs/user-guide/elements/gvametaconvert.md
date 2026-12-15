@@ -1,3 +1,11 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Reference for the gvametaconvert element, which converts the metadata structure into JSON format.
+   :keywords: gvametaconvert, metadata, JSON, element properties
+```
+hide_directive-->
+
 # gvametaconvert
 
 Converts the metadata structure into JSON format.

@@ -1,3 +1,11 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Reference for the gvaattachroi element in DL Streamer, which attaches one or more regions of interest to video frames so that inference runs on them instead of the full frame.
+   :keywords: DL Streamer, gvaattachroi, region of interest, ROI, attach ROI, inference
+```
+hide_directive-->
+
 # gvaattachroi
 
 Provides the ability to define one or more regions of interest to

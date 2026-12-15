@@ -1,3 +1,11 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Describes the g3dradarprocess element, which processes millimeter-wave radar signal data and generates point clouds, clusters, and tracking results.
+   :keywords: g3dradarprocess, radar, mmWave, point cloud, clustering, tracking, GstRadarProcessMeta, radar-config.
+```
+hide_directive-->
+
 # g3dradarprocess
 
 Processes millimeter-wave (mmWave) radar signal data and generates point clouds, clusters, and tracking results.
@@ -10,7 +18,7 @@ The `g3dradarprocess` element is designed to process raw radar signal data frame
 
 - **Data Layout Transformation**: Converts raw data from `Chirps * TRN * Samples` layout to `TRN * Chirps * Samples` layout (RadarCube)
 - **Signal Conditioning**: Performs DC removal to eliminate static clutter and leakage
-- **Radar Detection**: Generates point clouds containing detected reflection points with range, speed, angle, and SNR
+- **Radar Detection**: Generates point clouds containing detected reflection points with range, speed, angle, and signal-to-noise ratio (SNR)
 - **Clustering**: Groups nearby points into objects
 - **Tracking**: Tracks objects over time across multiple frames
 
@@ -23,16 +31,16 @@ The element attaches custom GStreamer metadata (`GstRadarProcessMeta`) to each b
 The `radar-config` property accepts a path to a JSON configuration file that contains:
 
 - **Signal Interpretation Parameters**: RX/TX count, samples, chirps
-- **Algorithm Tuning Parameters**: CFAR thresholds, clustering parameters, tracking parameters
+- **Algorithm Tuning Parameters**: Constant False Alarm Rate (CFAR) thresholds, clustering parameters, tracking parameters
 
 The configuration file must match the format expected by the underlying `libradar` library.
 
 ### Properties
 
-| Property        | Type    | Description                                                    | Default              |
-|-----------------|---------|----------------------------------------------------------------|----------------------|
-| radar-config    | String  | Path to radar configuration JSON file (required)               | null                 |
-| frame-rate      | Double  | Target frame rate for output (0 = no limit)                    | 0                    |
+| Property     | Type   | Description                                      | Default |
+| ------------ | ------ | ------------------------------------------------ | ------- |
+| radar-config | String | Path to radar configuration JSON file (required) | null    |
+| frame-rate   | Double | Target frame rate for output (0 = no limit)      | 0       |
 
 ## Pipeline Examples
 
@@ -82,7 +90,8 @@ gst-launch-1.0 multifilesrc location="radar/%06d.bin" ! \
 ### Input Requirements
 
 The input buffer size must match the expected size calculated from the configuration:
-```
+
+```text
 Total Size = TRN * Num_Chirps * ADC_Samples * sizeof(complex<float>)
 where TRN = Num_RX * Num_TX
 ```
@@ -92,21 +101,27 @@ where TRN = Num_RX * Num_TX
 The element attaches `GstRadarProcessMeta` to each output buffer containing:
 
 ### RadarPointClouds
+
 Detected radar points with arrays of:
+
 - `ranges[]`: Distance to each reflection point
 - `speeds[]`: Doppler velocity of each point
 - `angles[]`: Azimuth angle of each point
 - `snrs[]`: Signal-to-noise ratio for each detection
 
 ### ClusterResult
+
 Grouped point clouds representing objects:
+
 - `cluster_idx[]`: Cluster index for each point cloud (mapping points to clusters)
 - `cx[]`, `cy[]`: Cluster center coordinates
 - `rx[]`, `ry[]`: Cluster extents (size)
 - `av[]`: Average velocity per cluster
 
 ### TrackingResult
+
 Multi-frame object tracking:
+
 - `tracker_ids[]`: Unique identifier for each tracked object
 - `x[]`, `y[]`: Current position estimates
 - `vx[]`, `vy[]`: Velocity vectors

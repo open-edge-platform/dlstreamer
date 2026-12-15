@@ -12,7 +12,7 @@ Performs inference with Vision Language Models (VLMs) using OpenVINO™ GenAI.
 Accepts video and text prompts as input, and outputs text description.
 It can be used to generate text summarizations from video.
 
-[Visual Language Models supported by OpenVINO™ GenAI](https://openvinotoolkit.github.io/openvino.genai/docs/supported-models/#vision-language-models-vlms)
+[Vision Language Models supported by OpenVINO™ GenAI](https://openvinotoolkit.github.io/openvino.genai/docs/supported-models/#vision-language-models-vlms)
 
 [Prerequisite steps](../dev_guide/advanced_install/advanced_install_guide_compilation.md#step-5-install-openvino-genai)
 
@@ -72,7 +72,7 @@ data URLs) regardless of `vision-mode`, since the Chat Completions API has no vi
 type. `scheduler-config`, `pipeline-config`, `device`, and `model-cache-path` are ignored by
 this backend.
 
-The diagram below shows the high-level architecture (HLD) of how a chunk of frames flows
+The diagram below shows the high-level architecture of how a chunk of frames flows
 from `gvagenai` through the `openai-http` backend to the remote server:
 
 ![openai-http backend architecture diagram](http-backend-diagram.png)
@@ -197,7 +197,7 @@ Available `scheduler-config` keys:
 | sparse_attention_mode                               | Enum    | `SparseAttentionMode`: `TRISHAPE` or `XATTENTION`                   |
 | sparse_attention_num_last_dense_tokens_in_prefill   | Integer |                                                                     |
 | sparse_attention_num_retained_start_tokens_in_cache | Integer | TRISHAPE mode                                                       |
-| sparse_attention_num_retained_recent_tokens_in_cache| Integer | TRISHAPE mode                                                       |
+| sparse_attention_num_retained_recent_tokens_in_cache | Integer | TRISHAPE mode                                                       |
 | sparse_attention_xattention_threshold               | Float   | XATTENTION mode                                                     |
 | sparse_attention_xattention_block_size              | Integer | XATTENTION mode                                                     |
 | sparse_attention_xattention_stride                  | Integer | XATTENTION mode                                                     |
