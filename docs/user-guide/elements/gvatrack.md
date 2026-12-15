@@ -1,21 +1,29 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Describes the gvatrack element, which performs object tracking using zero-term, zero-term-imageless, short-term-imageless, or DeepSORT tracking algorithms.
+   :keywords: DL Streamer, gvatrack, object tracking, zero-term, zero-term-imageless, short-term-imageless, DeepSORT
+```
+hide_directive-->
+
 # gvatrack
 
-Performs object tracking using zero-term, zero-term-imageless, short-term-imageless or
-deepsort tracking algorithms.
+Performs object tracking using zero-term, zero-term-imageless, short-term-imageless, or
+DeepSORT tracking algorithms.
 
 Zero-term tracking assigns unique object IDs and requires object detection to run on every frame.
 Short-term tracking allows for tracking objects between frames, reducing the need to run object detection on each frame.
 Imageless tracking forms object associations based on the movement and shape of objects, and does not use image data.
-Deep SORT tracking combines motion prediction (Kalman filter) with appearance features (deep learning re-identification) for robust multi-object tracking with reduced ID switches.
+DeepSORT tracking combines motion prediction (Kalman filter) with appearance features (deep learning re-identification) for robust multi-object tracking with reduced ID switches.
 
-Please refer to [Object Tracking](../dev_guide/object_tracking.md)
+Refer to [Object Tracking](../dev_guide/object_tracking.md)
 for more information on the element properties.
 
 Tracking runs on the CPU; zero-term tracking, the only type that reads the image, maps the frame to system
 memory. On Windows, the element also accepts `video/x-raw(memory:D3D11Memory)` and
 `video/x-raw(memory:D3D12Memory)` in `NV12` and `BGRA`.
 
-```bash
+```text
 Pad Templates:
  SINK template: 'sink'
    Availability: Always

@@ -1,8 +1,8 @@
 <!--hide_directive
 ```{eval-rst}
 .. meta::
-   :description: Captures real-time point clouds from a physical LiDAR device and emits application/x-lidar buffers with attached LidarMeta.
-   :keywords: g3dlidarsrc, LiDAR, point cloud, RoboSense, UDP, application/x-lidar, LidarMeta, Deep Learning Streamer
+   :description: Describes the g3dlidarsrc element, which captures real-time point clouds from a physical LiDAR device and emits application/x-lidar buffers with attached LidarMeta.
+   :keywords: DL Streamer, g3dlidarsrc, LiDAR, point cloud, RoboSense, UDP, application/x-lidar, LidarMeta
 ```
 hide_directive-->
 

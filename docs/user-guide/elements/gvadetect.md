@@ -1,7 +1,15 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Describes the gvadetect element, which performs object detection using SSD-like, YOLO, YOLOX, and FasterRCNN-like models, and how to change its properties at runtime.
+   :keywords: DL Streamer, gvadetect, object detection, SSD, YOLO, YOLOX, FasterRCNN, Windows, D3D11, D3D12, set-runtime-property, threshold, inference-interval
+```
+hide_directive-->
+
 # gvadetect
 
 Performs object detection using SSD-like (including MobileNet-V1/V2 and
-ResNet), YOLOv5 - YOLO11, YOLOX and FasterRCNN-like object detection
+ResNet), YOLOv5 - YOLO11, YOLOX, and FasterRCNN-like object detection
 models.
 
 On Windows, the element also accepts `video/x-raw(memory:D3D11Memory)` and
@@ -9,11 +17,11 @@ On Windows, the element also accepts `video/x-raw(memory:D3D11Memory)` and
 from the Linux listing below:
 
 - `pre-process-backend` accepts `ie`, `opencv`, `d3d11`, `d3d11-surface-sharing`,
-  `d3d12` and `d3d12-surface-sharing`. If it is not set, both D3D memory types are
+  `d3d12`, and `d3d12-surface-sharing`. If it is not set, both D3D memory types are
   accepted and the backend is selected from the negotiated memory:
   `d3d12-surface-sharing` or `d3d11-surface-sharing` on GPU, `d3d12` or `d3d11` on
-  NPU, and `ie` for system memory. A `d3d11` backend accepts only D3D11Memory, a `d3d12` backend
-  only D3D12Memory. See
+  Neural Processing Unit (NPU), and `ie` for system memory. A `d3d11` backend accepts
+  only D3D11Memory, a `d3d12` backend only D3D12Memory. See
   [Windows pre-processing backends](../dev_guide/model_preparation.md#windows-pre-processing-backends).
 - `share-d3d-ctx` (Boolean, default `true`) replaces `share-va-display-ctx`. It
   controls whether the upstream D3D11/D3D12 device is reused for inference
@@ -180,7 +188,7 @@ Element Properties:
                         Float. Range: 0 - 1 Default: 0.5
 ```
 
-## Changing properties at runtime
+## Changing Properties at Runtime
 
 `threshold` and `inference-interval` can be changed while the pipeline is running, with `g_object_set()` or
 `Gst.Element.set_property()` from any thread, and take effect without a restart. They are the only properties that
@@ -189,7 +197,7 @@ element has started: the value is not changed and a warning is logged.
 
 To know whether a change was accepted, use the `set-runtime-property` action signal. It takes the name of the property
 and its value as text, and returns a `Gst.Structure` with the fields `status`, `code`, `message`, `property`,
-`previous` and `current`:
+`previous`, and `current`:
 
 | `status` | `code` | Meaning |
 | --- | --- | --- |

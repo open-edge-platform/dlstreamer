@@ -1,3 +1,11 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Describes the gvametaaggregate element, which aggregates inference results from multiple pipeline branches and forwards the data taken from the first sink pad.
+   :keywords: DL Streamer, gvametaaggregate, metadata aggregation, pipeline branches, sink pad, emit-signals, samples-selected
+```
+hide_directive-->
+
 # gvametaaggregate
 
 Aggregates inference results from multiple pipeline branches. Data that
