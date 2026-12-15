@@ -1,3 +1,11 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Describes the gvawatermark element, which overlays metadata on video frames to visualize inference results, with CPU and GPU renderers, configurable labels and colors, label filtering, and region blurring.
+   :keywords: DL Streamer, gvawatermark, watermark, overlay, bounding box, label, color table, blur, GPU, OpenCL
+```
+hide_directive-->
+
 # gvawatermark
 
 Overlays the metadata on the video frame to visualize the inference
@@ -14,21 +22,22 @@ do for every frame in video memory.
   masks, and blurred regions.
 - Its cost depends on the area the watermark covers, not on the frame size:
   labels are rasterized on the CPU once and reused across frames. Blurring large
-  regions is the expensive part, see [Performance consideration](#performance-consideration).
+  regions is the expensive part, see [Performance Consideration](#performance-consideration).
 - Frames in another format, and frames with rotated regions (from oriented
   detection models such as YOLO-OBB), are drawn by the CPU renderer instead,
   one frame at a time.
-- Semantic segmentation masks are drawn only on `BGRx`, `BGRA` and `BGR` frames,
+- Semantic segmentation masks are drawn only on `BGRx`, `BGRA`, and `BGR` frames,
   by the CPU renderer. Neither renderer draws them on `NV12`, and on `I420` the
   CPU renderer draws no segmentation masks at all: such frames stop the pipeline
   with an error.
 - The GPU renderer is built when OpenCL is found, and on Linux also VA-API. If
   the GPU cannot share the frames with OpenCL, the element logs a warning and
   uses the CPU renderer.
-- On Meteor Lake and Arrow Lake integrated GPUs with the `i915` kernel driver,
-  `device=GPU` uses the CPU renderer. There the compute runtime submits work
-  directly to the GPU while OpenVINO runs on it, and the OpenCL renderer then
-  slows inference down. Setting `NEOReadDebugKeys=1 EnableDirectSubmission=0`
+- On Intel® Core™ Ultra Series 1 (Meteor Lake) and
+  Intel® Core™ Ultra Series 2 (Arrow Lake) integrated GPUs with the
+  `i915` kernel driver, `device=GPU` uses the CPU renderer. There, the compute runtime
+  submits work directly to the GPU while OpenVINO™ runs on it, and the OpenCL renderer
+  then slows inference down. Setting `NEOReadDebugKeys=1 EnableDirectSubmission=0`
   turns that off, and the element uses the GPU renderer again.
 - On Linux, `device` defaults to `CPU`. Set `device=GPU` and keep the frames in
   VAMemory:
@@ -70,7 +79,7 @@ Linux listing below:
     gvawatermark ! d3d12videosink
   ```
 
-```bash
+```text
 Pad Templates:
   SINK template: 'sink'
     Availability: Always
@@ -213,7 +222,7 @@ Controls the size of text labels displayed on detected objects.
 *Blue background makes text more readable over complex backgrounds*
 
 The background takes the object's color and the text is drawn in black or white, whichever contrasts
-better with it: black on light colors such as yellow, green and cyan, white on dark and saturated ones
+better with it: black on light colors such as yellow, green, and cyan, white on dark and saturated ones
 such as blue and red.
 
 ### Color Index
@@ -229,9 +238,9 @@ When `color-idx` is not set, the color of a bounding box is derived from the
 object label only, so a given class is always drawn with the same color,
 regardless of the model or the run:
 
-- Labels are compared case-insensitively, ignoring spaces, `_` and `-`
-  (`traffic light`, `traffic_light` and `trafficlight` are the same label).
-- COCO classes use the colors YOLO models have always been drawn with, e.g.
+- Labels are compared case-insensitively, ignoring spaces, `_`, and `-`
+  (`traffic light`, `traffic_light`, and `trafficlight` are the same label).
+- COCO classes use the colors YOLO models have always been drawn with, e.g.,
   `person` red, `bicycle` green, `car` blue, `motorcycle` yellow, `bus` magenta,
   `truck` pink.
 - Common labels of other models follow their COCO equivalents: `pedestrian` is
@@ -250,9 +259,9 @@ regardless of the model or the run:
 `color-table=<path>` assigns your own colors to selected labels. The file lists
 one label per line:
 
-- `label: R,G,B`, with red, green and blue components from 0 to 255, separated
+- `label: R,G,B`, with red, green, and blue components from 0 to 255, separated
   by commas or spaces
-- labels are matched the same way as above (case, spaces, `_` and `-` are
+- labels are matched the same way as above (case, spaces, `_`, and `-` are
   ignored), each label may appear only once
 - `#` starts a comment, empty lines are skipped
 - a color from the file takes precedence over the tracking ID color; labels
@@ -267,7 +276,7 @@ car: 64, 160, 255
 traffic light: 255 200 0
 ```
 
-e.g `displ-cfg=color-table=/path/to/colors.txt`
+e.g., `displ-cfg=color-table=/path/to/colors.txt`
 
 ### Font Types
 
@@ -285,23 +294,26 @@ e.g `displ-cfg=color-table=/path/to/colors.txt`
 
 You can selectively show or hide detected objects based on their labels using filtering parameters:
 
-**Include Labels (`show-roi=person:car:truck`)**
+**Include Labels (`show-roi=person:car:truck`)**:
+
 - Only objects with labels "person", "car", or "truck" will be displayed
 - All other detected objects will be hidden
 - Useful for focusing on specific object types
 
-e.g `displ-cfg=show-labels=true,show-roi=car`
+e.g., `displ-cfg=show-labels=true,show-roi=car`
 ![Car label included](../_images/roi-include-car.png)
 
-**Exclude Labels (`hide-roi=bottle:cup:laptop`)**
+**Exclude Labels (`hide-roi=bottle:cup:laptop`)**:
+
 - Objects with labels "bottle", "cup", or "laptop" will be hidden
 - All other detected objects will be displayed
 - Useful for removing distracting or irrelevant objects from the display
 
-e.g `displ-cfg=show-labels=true,hide-roi=car`
+e.g., `displ-cfg=show-labels=true,hide-roi=car`
 ![Car label excluded](../_images/roi-exclude-car.png)
 
-**Filter Priority**
+**Filter Priority**:
+
 - If both `show-roi` and `hide-roi` are specified, `show-roi` takes precedence
 - Empty lists mean no filtering is applied
 
@@ -310,38 +322,43 @@ e.g `displ-cfg=show-labels=true,hide-roi=car`
 The gvawatermark element supports privacy protection through region of interest (ROI) blurring using a Gaussian blur with a dynamic kernel size as ~1/5 of each ROI dimension (minimum 7, always odd)
 so the blur strength scales with the region. This feature is useful for anonymizing faces, license plates, or other sensitive content in video streams.
 
-#### Blur Configuration Parameters
+#### Blur configuration parameters
 
 Blur functionality is controlled through the `displ-cfg` parameter with these options:
 
 - **enable-blur=<bool\>** - Enable or disable blur feature (default: false) Blurring is applied only when "enable-blur=true"; if no "show-blur-roi" / "hide-blur-roi" filters are set, all ROIs are blurred.
-
 - **show-blur-roi=<string\>** - Colon-separated list of object labels to blur (e.g., "person:face")
 - **hide-blur-roi=<string\>** - Colon-separated list of object labels to exclude from blurring
 
-#### Blur Examples
+#### Blur examples
 
-**Basic Blur (All detected objects)**
+**Basic Blur (All detected objects)**:
+
 ```bash
 # Blur all detected ROIs
 displ-cfg=enable-blur=true
 ```
-![Basic Blue](../_images/blur-them-all.png)
 
-**Selective Blur (Include specific labels)**
+![Basic Blur](../_images/blur-them-all.png)
+
+**Selective Blur (Include specific labels)**:
+
 ```bash
 # Blur only faces and persons
 displ-cfg=enable-blur=true,show-blur-roi=face:person
 ```
+
 ![Blur Person](../_images/only-person-blured.png)
 
 ```bash
 # Blur only cars
 displ-cfg=enable-blur=true,show-blur-roi=car
 ```
+
 ![Blur Car](../_images/only-car-blured.png)
 
-**Exclude Blur (Blur all except specific labels)**
+**Exclude Blur (Blur all except specific labels)**:
+
 ```bash
 # Blur all objects except cars and trucks
 displ-cfg=enable-blur=true,hide-blur-roi=car:truck
@@ -350,7 +367,8 @@ displ-cfg=enable-blur=true,hide-blur-roi=car:truck
 displ-cfg=enable-blur=true,hide-blur-roi=person
 ```
 
-**Combined with Display Options**
+**Combined with Display Options**:
+
 ```bash
 # Blur faces with custom display settings
 displ-cfg=enable-blur=true,show-blur-roi=face,show-labels=false,thickness=1
@@ -359,7 +377,7 @@ displ-cfg=enable-blur=true,show-blur-roi=face,show-labels=false,thickness=1
 displ-cfg=enable-blur=true,show-blur-roi=person:face,color-idx=0,font-scale=0.8
 ```
 
-#### Filter Precedence Rules
+#### Filter precedence rules
 
 `show-blur-roi` takes precedence over `hide-blur-roi`. When `show-blur-roi` is specified and not empty, only objects matching those labels will be blurred, and `hide-blur-roi` is ignored.
 
@@ -367,7 +385,7 @@ displ-cfg=enable-blur=true,show-blur-roi=person:face,color-idx=0,font-scale=0.8
 2. **show-blur-roi empty or unspecified**: All labels are blurred except those in hide-blur-roi
 3. **Neither specified**: All detected ROIs are blurred when enable-blur=true
 
-### Performance consideration
+### Performance Consideration
 
 Blurring runs on whichever device the element is set to, including `device=GPU`.
 
@@ -425,5 +443,5 @@ displ-cfg=enable-blur=true,hide-blur-roi=car:truck,thickness=1
 
 ## Watermark Metadata API
 
-See [Watermark Metadata](../dev_guide/metadata.md#watermark-metadata) in the metadata developer guide for
+See [Watermark Metadata](../dev_guide/metadata_watermark.md) in the metadata developer guide for
 full API and Python usage examples.
