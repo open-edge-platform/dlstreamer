@@ -457,7 +457,8 @@ static gboolean gst_gva_watermark3d_render_start(GstBaseTransform *trans) {
                           (NULL));
         return FALSE;
     }
-    if (self->intrinsics_file && *self->intrinsics_file && !g_file_test(self->intrinsics_file, G_FILE_TEST_IS_REGULAR)) {
+    if (self->intrinsics_file && *self->intrinsics_file &&
+        !g_file_test(self->intrinsics_file, G_FILE_TEST_IS_REGULAR)) {
         GST_ELEMENT_ERROR(self, RESOURCE, NOT_FOUND,
                           ("intrinsics-file '%s' does not exist or is not a regular file", self->intrinsics_file),
                           (NULL));
