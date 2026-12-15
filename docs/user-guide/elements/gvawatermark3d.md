@@ -1,8 +1,8 @@
 <!--hide_directive
 ```{eval-rst}
 .. meta::
-   :description: Overlays 3D object detection results, including the camera-space cuboids produced by gvamono3d, on video frames.
-   :keywords: gvawatermark3d, gvamono3d, 3D object detection, cuboid, camera calibration, KITTI, Deep Learning Streamer
+   :description: Describes the gvawatermark3d element, which overlays 3D object detection results, including the camera-space cuboids produced by gvamono3d, on video frames.
+   :keywords: DL Streamer, gvawatermark3d, gvamono3d, 3D object detection, cuboid, camera calibration, KITTI
 ```
 hide_directive-->
 

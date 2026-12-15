@@ -1,8 +1,8 @@
 <!--hide_directive
 ```{eval-rst}
 .. meta::
-   :description: Run Vision Language Model inference on video with the gvagenai element in DL Streamer using OpenVINO GenAI or an OpenAI-compatible server, and attach the generated text as metadata.
-   :keywords: DL Streamer, gvagenai, Vision Language Model, VLM, OpenVINO GenAI, video summarization, openai-http, generation-config, scheduler-config, pipeline-config
+   :description: Describes the gvagenai element, which runs Vision Language Model inference on video using OpenVINO™ GenAI or an OpenAI-compatible server, and attaches the generated text as metadata.
+   :keywords: DL Streamer, gvagenai, Vision Language Model, VLM, OpenVINO™ GenAI, video summarization, openai-http, generation-config, scheduler-config, pipeline-config
 ```
 hide_directive-->
 

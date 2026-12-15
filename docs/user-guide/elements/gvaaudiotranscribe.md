@@ -1,8 +1,8 @@
 <!--hide_directive
 ```{eval-rst}
 .. meta::
-   :description: Reference for the gvaaudiotranscribe element in DL Streamer, which performs audio transcription using the OpenVINO GenAI Whisper model, including pad capabilities and properties.
-   :keywords: DL Streamer, gvaaudiotranscribe, audio transcription, Whisper, OpenVINO GenAI, automatic speech recognition, ASR
+   :description: Describes the gvaaudiotranscribe element, which performs audio transcription using the OpenVINO™ GenAI Whisper model, including pad capabilities and properties.
+   :keywords: DL Streamer, gvaaudiotranscribe, audio transcription, Whisper, OpenVINO™ GenAI, automatic speech recognition, ASR
 ```
 hide_directive-->
 

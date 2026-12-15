@@ -2,7 +2,7 @@
 ```{eval-rst}
 .. meta::
    :description: Provides examples of GStreamer elements, such as vacompositor, GST_PLUGIN_FEATURE_RANK, and timecodestamper, used in combination with Deep Learning Streamer elements.
-   :keywords: GStreamer, vacompositor, GST_PLUGIN_FEATURE_RANK, timecodestamper, decoder rank, GPU devices.
+   :keywords: DL Streamer, GStreamer, vacompositor, GST_PLUGIN_FEATURE_RANK, timecodestamper, decoder rank, GPU devices
 ```
 hide_directive-->
 

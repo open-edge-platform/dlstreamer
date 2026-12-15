@@ -2,7 +2,7 @@
 ```{eval-rst}
 .. meta::
    :description: Describes the gvafpscounter element, which measures frames per second across multiple streams in a single process.
-   :keywords: gvafpscounter, frames per second, FPS, latency, standard deviation, named pipe
+   :keywords: DL Streamer, gvafpscounter, frames per second, FPS, latency, standard deviation, named pipe
 ```
 hide_directive-->
 

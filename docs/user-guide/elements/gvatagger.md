@@ -1,8 +1,8 @@
 <!--hide_directive
 ```{eval-rst}
 .. meta::
-   :description: Reference for the gvatagger element, which tags H.264 and H.265 access units with GvaTriggerMeta based on NAL unit sizes so that downstream elements can skip inference on quiet frames.
-   :keywords: gvatagger, GvaTriggerMeta, motion, keyframe, H.264, H.265, exponential moving average, skip inference
+   :description: Describes the gvatagger element, which tags H.264 and H.265 access units with GvaTriggerMeta based on NAL unit sizes so that downstream elements can skip inference on quiet frames.
+   :keywords: DL Streamer, gvatagger, GvaTriggerMeta, motion, keyframe, H.264, H.265, exponential moving average, skip inference
 ```
 hide_directive-->
 

@@ -1,8 +1,8 @@
 <!--hide_directive
 ```{eval-rst}
 .. meta::
-   :description: Reference for the gvamono3d element, which performs monocular 3D object detection and annotates 2D bounding boxes with 3D cuboids.
-   :keywords: gvamono3d, monocular 3D object detection, MonoDETR, 3D cuboid, camera calibration, KITTI
+   :description: Describes the gvamono3d element, which performs monocular 3D object detection and annotates 2D bounding boxes with 3D cuboids.
+   :keywords: DL Streamer, gvamono3d, monocular 3D object detection, MonoDETR, 3D cuboid, camera calibration, KITTI
 ```
 hide_directive-->
 

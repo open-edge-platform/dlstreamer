@@ -2,7 +2,7 @@
 ```{eval-rst}
 .. meta::
    :description: Describes the gvaanalytics element, which analyzes video frames and applies analytics rules such as tripwire crossings, zone violations, and optional dwell-time tracking.
-   :keywords: gvaanalytics, analytics, tripwire, zone, dwell time, track-timeout, evaluation-point, JSON configuration.
+   :keywords: DL Streamer, gvaanalytics, analytics, tripwire, zone, dwell time, track-timeout, evaluation-point, JSON configuration
 ```
 hide_directive-->
 

@@ -1,8 +1,8 @@
 <!--hide_directive
 ```{eval-rst}
 .. meta::
-   :description: Runs BEVFusion camera and LiDAR 3D object detection on a gvastreammux batch of six surround-view cameras and one LiDAR, and attaches the detections to the LiDAR stream.
-   :keywords: g3dbevfusion, BEVFusion, LiDAR, camera, 3D object detection, gvastreammux, OpenVINO, nuScenes, Deep Learning Streamer
+   :description: Describes the g3dbevfusion element, which runs BEVFusion camera and LiDAR 3D object detection on a gvastreammux batch of six surround-view cameras and one LiDAR, and attaches the detections to the LiDAR stream.
+   :keywords: DL Streamer, g3dbevfusion, BEVFusion, LiDAR, camera, 3D object detection, gvastreammux, OpenVINO™, nuScenes
 ```
 hide_directive-->
 

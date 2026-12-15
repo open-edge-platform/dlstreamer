@@ -1,8 +1,8 @@
 <!--hide_directive
 ```{eval-rst}
 .. meta::
-   :description: Performs object tracking using zero-term, zero-term-imageless, short-term-imageless, or DeepSORT tracking algorithms.
-   :keywords: gvatrack, object tracking, zero-term, zero-term-imageless, short-term-imageless, DeepSORT, Deep Learning Streamer
+   :description: Describes the gvatrack element, which performs object tracking using zero-term, zero-term-imageless, short-term-imageless, or DeepSORT tracking algorithms.
+   :keywords: DL Streamer, gvatrack, object tracking, zero-term, zero-term-imageless, short-term-imageless, DeepSORT
 ```
 hide_directive-->
 

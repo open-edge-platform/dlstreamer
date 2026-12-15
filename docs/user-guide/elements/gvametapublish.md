@@ -1,8 +1,8 @@
 <!--hide_directive
 ```{eval-rst}
 .. meta::
-   :description: Reference for the gvametapublish element, which publishes JSON metadata to MQTT or Kafka message brokers or files.
-   :keywords: gvametapublish, JSON, metadata, MQTT, Kafka, TLS, file publishing
+   :description: Describes the gvametapublish element, which publishes JSON metadata to MQTT or Kafka message brokers or files.
+   :keywords: DL Streamer, gvametapublish, JSON, metadata, MQTT, Kafka, TLS, file publishing
 ```
 hide_directive-->
 

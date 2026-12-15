@@ -1,8 +1,8 @@
 <!--hide_directive
 ```{eval-rst}
 .. meta::
-   :description: Learn how to use the GStreamer framework vacompositor element to merge multiple video outputs into a single display.
-   :keywords: vacompositor, GStreamer, compositor, video merging, sink pad, autovideosink, gvadetect
+   :description: Describes the GStreamer vacompositor element, which merges multiple video outputs into a single display.
+   :keywords: DL Streamer, vacompositor, GStreamer, compositor, video merging, sink pad, autovideosink, gvadetect
 ```
 hide_directive-->
 

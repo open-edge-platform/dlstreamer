@@ -1,7 +1,7 @@
 <!--hide_directive
 ```{eval-rst}
 .. meta::
-   :description: Run deep learning inference on video with the gvainference element in DL Streamer using any model with RGB or BGR input, including the Windows D3D11 and D3D12 pre-processing options.
+   :description: Describes the gvainference element, which runs deep learning inference on video using any model with RGB or BGR input, including the Windows D3D11 and D3D12 pre-processing options.
    :keywords: DL Streamer, gvainference, deep learning inference, pre-process-backend, inference-interval, model-instance-id, batch-size, D3D11, D3D12
 ```
 hide_directive-->

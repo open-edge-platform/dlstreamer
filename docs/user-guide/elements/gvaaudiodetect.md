@@ -1,7 +1,7 @@
 <!--hide_directive
 ```{eval-rst}
 .. meta::
-   :description: Reference for the gvaaudiodetect element in DL Streamer, which performs audio event detection using the AclNet model, including pad capabilities and properties.
+   :description: Describes the gvaaudiodetect element, which performs audio event detection using the AclNet model, including pad capabilities and properties.
    :keywords: DL Streamer, gvaaudiodetect, audio event detection, AclNet, sliding-window, threshold
 ```
 hide_directive-->

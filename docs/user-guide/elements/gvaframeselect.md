@@ -1,7 +1,7 @@
 <!--hide_directive
 ```{eval-rst}
 .. meta::
-   :description: Select up to frame-budget evenly spaced frames from each block of input frames with the gvaframeselect element in DL Streamer, and attach one shared region of interest to the forwarded frames.
+   :description: Describes the gvaframeselect element, which selects up to frame-budget evenly spaced frames from each block of input frames and attaches one shared region of interest to the forwarded frames.
    :keywords: DL Streamer, gvaframeselect, frame selection, shared ROI, frame-budget, sub-stream-frames, roi-padding, gvaeventrecorder, gvaroiscale
 ```
 hide_directive-->

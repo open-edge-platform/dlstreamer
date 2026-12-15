@@ -2,7 +2,7 @@
 ```{eval-rst}
 .. meta::
    :description: Describes the g3dradarprocess element, which processes millimeter-wave radar signal data and generates point clouds, clusters, and tracking results.
-   :keywords: g3dradarprocess, radar, mmWave, point cloud, clustering, tracking, GstRadarProcessMeta, radar-config.
+   :keywords: DL Streamer, g3dradarprocess, radar, mmWave, point cloud, clustering, tracking, GstRadarProcessMeta, radar-config
 ```
 hide_directive-->
 

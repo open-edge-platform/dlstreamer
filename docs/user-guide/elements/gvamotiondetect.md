@@ -1,7 +1,7 @@
 <!--hide_directive
 ```{eval-rst}
 .. meta::
-   :description: Detect motion regions of interest in NV12 video frames with the gvamotiondetect element in DL Streamer, using a GPU path on Linux and Windows or a system-memory fallback.
+   :description: Describes the gvamotiondetect element, which detects motion regions of interest in NV12 video frames, using a GPU path on Linux and Windows or a system-memory fallback.
    :keywords: DL Streamer, gvamotiondetect, motion detection, ROI, NV12, VAMemory, D3D11Memory, D3D12Memory, analytics metadata
 ```
 hide_directive-->

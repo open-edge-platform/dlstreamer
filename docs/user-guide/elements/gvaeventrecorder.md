@@ -2,7 +2,7 @@
 ```{eval-rst}
 .. meta::
    :description: Describes the gvaeventrecorder element, which caches pre-event, event, and post-event video frames, triggers on detected classes, and writes event clips to disk.
-   :keywords: gvaeventrecorder, event recording, pre-event frames, post-event frames, cooldown, event clips, gvaframeselect, gvaroiscale, VLM
+   :keywords: DL Streamer, gvaeventrecorder, event recording, pre-event frames, post-event frames, cooldown, event clips, gvaframeselect, gvaroiscale, VLM
 ```
 hide_directive-->
 

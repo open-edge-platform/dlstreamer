@@ -2,7 +2,7 @@
 ```{eval-rst}
 .. meta::
    :description: Describes the gvafpsthrottle element, which limits the framerate of a pipeline by sleeping between buffers.
-   :keywords: gvafpsthrottle, framerate, throttling, target-fps, buffers, videorate
+   :keywords: DL Streamer, gvafpsthrottle, framerate, throttling, target-fps, buffers, videorate
 ```
 hide_directive-->
 

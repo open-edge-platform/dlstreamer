@@ -1,8 +1,8 @@
 <!--hide_directive
 ```{eval-rst}
 .. meta::
-   :description: Overlays metadata on video frames to visualize inference results, with CPU and GPU renderers, configurable labels and colors, label filtering, and region blurring.
-   :keywords: gvawatermark, watermark, overlay, bounding box, label, color table, blur, GPU, OpenCL, Deep Learning Streamer
+   :description: Describes the gvawatermark element, which overlays metadata on video frames to visualize inference results, with CPU and GPU renderers, configurable labels and colors, label filtering, and region blurring.
+   :keywords: DL Streamer, gvawatermark, watermark, overlay, bounding box, label, color table, blur, GPU, OpenCL
 ```
 hide_directive-->
 

@@ -1,8 +1,8 @@
 <!--hide_directive
 ```{eval-rst}
 .. meta::
-   :description: Reference for the gvastreamdemux element, which routes a single muxed stream back to per-source output pads based on the GstAnalyticsBatchMeta attached by gvastreammux.
-   :keywords: gvastreamdemux, gvastreammux, GstAnalyticsBatchMeta, demuxer, multi-stream pipeline, per-source output, heterogeneous sources
+   :description: Describes the gvastreamdemux element, which routes a single muxed stream back to per-source output pads based on the GstAnalyticsBatchMeta attached by gvastreammux.
+   :keywords: DL Streamer, gvastreamdemux, gvastreammux, GstAnalyticsBatchMeta, demuxer, multi-stream pipeline, per-source output, heterogeneous sources
 ```
 hide_directive-->
 

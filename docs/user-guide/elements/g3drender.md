@@ -2,7 +2,7 @@
 ```{eval-rst}
 .. meta::
    :description: Describes the g3drender element, which renders a LiDAR point cloud, with optional camera streams and detection metadata, into a BGR video frame in bird's-eye view, perspective, or camera projection mode.
-   :keywords: g3drender, LiDAR, point cloud, BEV, bird's-eye view, perspective, cam-proj, 3D detection boxes, GstAnalyticsBatchMeta.
+   :keywords: DL Streamer, g3drender, LiDAR, point cloud, BEV, bird's-eye view, perspective, cam-proj, 3D detection boxes, GstAnalyticsBatchMeta
 ```
 hide_directive-->
 

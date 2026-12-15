@@ -1,7 +1,7 @@
 <!--hide_directive
 ```{eval-rst}
 .. meta::
-   :description: Reference for the gvaclassify element in DL Streamer, which performs object classification on regions of interest or full frames, including Windows pre-processing backends, runtime property changes, and CLIP zero-shot classification.
+   :description: Describes the gvaclassify element, which performs object classification on regions of interest or full frames, including Windows pre-processing backends, runtime property changes, and CLIP zero-shot classification.
    :keywords: DL Streamer, gvaclassify, object classification, pre-process-backend, inference-interval, CLIP, zero-shot classification, safetensors
 ```
 hide_directive-->

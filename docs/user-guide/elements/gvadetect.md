@@ -2,7 +2,7 @@
 ```{eval-rst}
 .. meta::
    :description: Describes the gvadetect element, which performs object detection using SSD-like, YOLO, YOLOX, and FasterRCNN-like models, and how to change its properties at runtime.
-   :keywords: gvadetect, object detection, SSD, YOLO, YOLOX, FasterRCNN, Windows, D3D11, D3D12, set-runtime-property, threshold, inference-interval
+   :keywords: DL Streamer, gvadetect, object detection, SSD, YOLO, YOLOX, FasterRCNN, Windows, D3D11, D3D12, set-runtime-property, threshold, inference-interval
 ```
 hide_directive-->
 

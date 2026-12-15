@@ -1,8 +1,8 @@
 <!--hide_directive
 ```{eval-rst}
 .. meta::
-   :description: Reference for the gvastreammux element, which muxes multiple video or heterogeneous streams into a single pipeline by assembling PTS-aligned batches tagged with GstAnalyticsBatchMeta.
-   :keywords: gvastreammux, gvastreamdemux, muxer, batching, multi-stream, sync-mode, output-mode, passthrough, container, GstAnalyticsBatchMeta, heterogeneous sources
+   :description: Describes the gvastreammux element, which muxes multiple video or heterogeneous streams into a single pipeline by assembling PTS-aligned batches tagged with GstAnalyticsBatchMeta.
+   :keywords: DL Streamer, gvastreammux, gvastreamdemux, muxer, batching, multi-stream, sync-mode, output-mode, passthrough, container, GstAnalyticsBatchMeta, heterogeneous sources
 ```
 hide_directive-->
 
