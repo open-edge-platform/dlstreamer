@@ -448,6 +448,25 @@ static gboolean gst_gva_watermark3d_render_sink_event(GstBaseTransform *trans, G
 //
 static void gst_gva_watermark3d_render_finalize(GObject *object);
 
+static gboolean gst_gva_watermark3d_render_start(GstBaseTransform *trans) {
+    auto *self = GST_GVA_WATERMARK3D_RENDER(trans);
+    if (self->calibration_file && *self->calibration_file &&
+        !g_file_test(self->calibration_file, G_FILE_TEST_IS_REGULAR)) {
+        GST_ELEMENT_ERROR(self, RESOURCE, NOT_FOUND,
+                          ("calibration-file '%s' does not exist or is not a regular file", self->calibration_file),
+                          (NULL));
+        return FALSE;
+    }
+    if (self->intrinsics_file && *self->intrinsics_file && !g_file_test(self->intrinsics_file, G_FILE_TEST_IS_REGULAR)) {
+        GST_ELEMENT_ERROR(self, RESOURCE, NOT_FOUND,
+                          ("intrinsics-file '%s' does not exist or is not a regular file", self->intrinsics_file),
+                          (NULL));
+        return FALSE;
+    }
+    auto *parent = GST_BASE_TRANSFORM_CLASS(gst_gva_watermark3d_render_parent_class);
+    return parent->start ? parent->start(trans) : TRUE;
+}
+
 static void gst_gva_watermark3d_render_class_init(GstGvaWatermark3DRenderClass *klass) {
     GST_DEBUG_CATEGORY_INIT(gst_gva_watermark3d_render_debug_category, "gvawatermark3drender", 0,
                             "3D Watermark render filter");
@@ -463,6 +482,7 @@ static void gst_gva_watermark3d_render_class_init(GstGvaWatermark3DRenderClass *
                                           "Intel® Corporation");
 
     video_filter_class->transform_frame = gst_gva_watermark3d_render_transform_frame;
+    GST_BASE_TRANSFORM_CLASS(klass)->start = gst_gva_watermark3d_render_start;
     GST_BASE_TRANSFORM_CLASS(klass)->sink_event = gst_gva_watermark3d_render_sink_event;
 
     GObjectClass *gobject_class = G_OBJECT_CLASS(klass);
