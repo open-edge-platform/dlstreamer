@@ -8,12 +8,13 @@ If you installed via APT, just use its uninstall command:
 sudo apt remove intel-dlstreamer
 ```
 
-If you want to remove OpenVINO™ as well, please use the following
+If you want to remove OpenVINO™ GenAI as well, please use the following
 commands:
 
 ```bash
-sudo apt remove -y openvino* libopenvino-* python3-openvino*
-sudo apt-get autoremove
+sudo rm -rf /opt/intel/openvino_genai /opt/intel/openvino
+sudo rm -f /etc/ld.so.conf.d/openvino.conf
+sudo ldconfig
 ```
 
 ## Option #2: Remove Deep Learning Streamer Pipeline Framework Docker image

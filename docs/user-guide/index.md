@@ -85,7 +85,7 @@ leading solutions, including [Open Visual
 Cloud](https://github.com/OpenVisualCloud) Media Analytics services,
 [NTT Software Innovation
 Center](https://www.global.ntt/innovation/innovating-today/),
-[Videonetics Technology Pvt. Limited](https://www.videonetics.com/),
+[Videonetics Technology Pvt. Limited](https://www.videonetics.ai/),
 AIVID TECHVISION and others.
 
 <div align="center">
@@ -106,7 +106,7 @@ AIVID TECHVISION and others.
 > others.*
 
 ## Initial steps
-
+ 
 New to Deep Learning Streamer? Start here:
 
 - [Install Guide](./install/install_guide_index.md) — install DL Streamer on your system.

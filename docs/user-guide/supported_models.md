@@ -256,6 +256,8 @@ The following models are also supported and covered by DL Streamer validation, b
   No `model-proc` file is needed. Demo app: [Custom Post-Processing Library Sample - Classification](https://github.com/open-edge-platform/dlstreamer/tree/main/samples/gstreamer/gst_launch/custom_postproc/classify).
 - Mars-small128 (`mars-small128`), feature extraction model for Deep SORT tracking.
   No `model-proc` file is needed. Demo app: [Deep SORT Tracking](https://github.com/open-edge-platform/dlstreamer/blob/main/docs/user-guide/dev_guide/object_tracking.md#deep-sort-tracking).
+- PointPillars (`pointpillars`), LiDAR 3D object detection, from openvino_contrib's `modules/3d/pointPillars`. Not provided by the model download scripts; prepare the model and its extension library for your OpenVINO version with `g3dinference_prepare_model.sh` from the demo app.
+  No `model-proc` file is needed. Demo app: [PointPillars Inference with g3dinference](https://github.com/open-edge-platform/dlstreamer/tree/main/samples/gstreamer/gst_launch/g3dinference).
 
 ## Legal Information
 

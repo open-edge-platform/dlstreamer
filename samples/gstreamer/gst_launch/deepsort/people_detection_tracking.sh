@@ -23,7 +23,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-MODELS_DIR="${HOME}/models"
+MODELS_DIR="${MODELS_PATH:-${HOME}/models}"
 RESULTS_DIR="${SCRIPT_DIR}/results"
 
 # ── Help ─────────────────────────────────────────────────────────────────────

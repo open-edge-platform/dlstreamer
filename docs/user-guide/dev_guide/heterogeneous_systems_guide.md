@@ -128,7 +128,7 @@ Runs a large vision model at a low frame rate (0.5 fps) to answer a
 natural-language question about the video content. This is the heaviest inference
 task and the primary driver of GT0 utilization.
 
-Based on the DL Streamer [VLM alerts sample](https://github.com/open-edge-platform/dlstreamer/blob/main/samples/gstreamer/python/vlm_alerts).
+Based on the DL Streamer [VLM alerts sample](https://github.com/open-edge-platform/dlstreamer/tree/main/samples/gstreamer/python/vlm_alerts).
 
 ```text
 filesrc location=Videos/police_highway_1280_720_60fps_loop10.mp4 ! decodebin3
@@ -440,7 +440,7 @@ helps distinguish these cases.
 ### 6. Optimize individual sub-pipelines with the DL Streamer Optimizer
 
 Each sub-pipeline can be tuned independently using the
-[DL Streamer Optimizer](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/dlstreamer/dev_guide/optimizer.html).
+[DL Streamer Optimizer](./optimizer.md).
 A standalone NPU sub-pipeline is a good starting point: its `nireq` and
 `batch-size` can be tuned to maximize NPU throughput without affecting the
 adjacent GPU workloads.
@@ -462,7 +462,7 @@ adjacent GPU workloads.
 
 ## References
 
-- [DL Streamer Optimizer](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/dlstreamer/dev_guide/optimizer.html)
+- [DL Streamer Optimizer](./optimizer.md)
 - [VLM Alerts Sample](https://github.com/open-edge-platform/dlstreamer/blob/main/samples/gstreamer/python/vlm_alerts)
 - [Face Detection and Classification Sample](https://github.com/open-edge-platform/dlstreamer/tree/main/samples/gstreamer/python/face_detection_and_classification)
 - [Intel OpenVINO](https://github.com/openvinotoolkit/openvino)

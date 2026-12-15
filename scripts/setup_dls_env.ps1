@@ -26,8 +26,16 @@ $DLSTREAMER_ROOT = (Resolve-Path (Join-Path $DLL_DIR "..")).Path
 $env:DLSTREAMER_DIR = $DLSTREAMER_ROOT
 Write-Host "Set DLSTREAMER_DIR: $DLSTREAMER_ROOT"
 
-$env:GST_PLUGIN_PATH = $DLL_DIR
-Write-Host "Set GST_PLUGIN_PATH: $DLL_DIR"
+# GST_PLUGIN_PATH holds only the plugin loader stubs. The GStreamer plugin scanner loads every DLL
+# in GST_PLUGIN_PATH, so it must not point at DLL_DIR, whose DLLs could otherwise pick up
+# same-named DLLs from the current directory (see cmake/windows_plugin_stub.cmake).
+$PLUGIN_DIR = Join-Path $DLL_DIR "gstreamer-1.0"
+if (-Not (Test-Path $PLUGIN_DIR)) {
+	Write-Host "Error: Could not find DL Streamer plugins in $PLUGIN_DIR. Please ensure DL Streamer is installed correctly."
+	exit 1
+}
+$env:GST_PLUGIN_PATH = $PLUGIN_DIR
+Write-Host "Set GST_PLUGIN_PATH: $PLUGIN_DIR"
 
 $envMsvcX64 = [Environment]::GetEnvironmentVariable('GSTREAMER_1_0_ROOT_MSVC_X86_64', 'Machine').TrimEnd('\')
 If (-Not $envMsvcX64) {
@@ -91,7 +99,7 @@ if ($ourDlls) {
 if ($Persist) {
 	Write-Host "Persisting environment variables to user scope..."
 	[Environment]::SetEnvironmentVariable('DLSTREAMER_DIR', $DLSTREAMER_ROOT, [System.EnvironmentVariableTarget]::User)
-	[Environment]::SetEnvironmentVariable('GST_PLUGIN_PATH', $DLL_DIR, [System.EnvironmentVariableTarget]::User)
+	[Environment]::SetEnvironmentVariable('GST_PLUGIN_PATH', $PLUGIN_DIR, [System.EnvironmentVariableTarget]::User)
 	$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 	$userEntries = $userPath -split ';' | Where-Object { $_ -and $_ -ne $DLL_DIR -and $_ -ne $GSTREAMER_BIN_DIR }
 	$newUserPath = (@($DLL_DIR, $GSTREAMER_BIN_DIR) + $userEntries) -join ';'

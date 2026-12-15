@@ -28,13 +28,14 @@ gst-inspect-1.0 g3dobjectfuser
 
 ### 2. Prepare the PointPillars demo assets
 
-The sample reuses the assets prepared by the `g3dinference` sample. Run its prepare script once:
+The sample reuses the assets of the [`g3dinference` sample](../g3dinference/README.md): the PointPillars model directory and the KITTI demo frame (`000002.bin`, `000002.png`, `000002.txt`, a point cloud with its camera image and calibration). Prepare them once, passing the OpenVINO version of your DL Streamer (see the `g3dinference` README for the requirements):
 
 ```bash
-../g3dinference/g3dinference_prepare.sh
+../g3dinference/g3dinference_prepare_model.sh 2026.5.0
+../g3dinference/g3dinference_prepare_data.sh
 ```
 
-This downloads/builds the PointPillars models, the OpenVINO extension, and the `pointpillars_ov_config.json`, and copies the demo frame (`000002.bin`, `000002.png`, `000002.txt`) into `../g3dinference/.pointpillars/data`.
+This creates `../g3dinference/pointpillars_ov_model_<openvino-version>/` and `../g3dinference/pointpillars_demo_data/`.
 
 ### 3. Camera detection model
 
@@ -43,7 +44,7 @@ The camera branch needs a compatible OpenVINO IR object-detection model, prepare
 ## Run
 
 ```bash
-export MODELS_PATH=~/models     # where YOLO / PointPillars models live
+export MODELS_PATH=~/models     # where the YOLO model lives
 ./g3dobjectfuser.sh
 ```
 
@@ -55,10 +56,11 @@ The script:
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `MODELS_PATH` | `../models` next to the repo | Model root for YOLO and PointPillars |
+| `MODELS_PATH` | `../models` next to the repo | Model root for YOLO |
 | `YOLO_NAME` | `yolo11n` | YOLO model to download/use |
 | `DEVICE` | `CPU` | OpenVINO device for both detectors |
-| `PP_CONFIG` | `../g3dinference/.pointpillars/config/pointpillars_ov_config.json` | PointPillars runtime config |
+| `PP_CONFIG` | the most recent `../g3dinference/pointpillars_ov_model_*/pointpillars_ov_config.json` | PointPillars runtime config |
+| `POINTPILLARS_DATA_DIR` | `../g3dinference/pointpillars_demo_data` | Directory with the KITTI demo frame |
 | `OUTPUT_JSON` | `./g3dobjectfuser_output.json` | Output JSON path |
 | `FRAME_INDEX` | `2` | KITTI demo frame index |
 | `TRACKING_SPACE` | `bev` | LiDAR tracker frame: `bev` (top-down, camera-independent) or `image` (projected into the camera plane) |

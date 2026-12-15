@@ -59,11 +59,35 @@ std::shared_ptr<InferenceRefs> registerElementUnlocked(GvaBaseInference *base_in
     return infRefs;
 }
 
+// Elements that will share an instance are known from start(): every started element is registered under
+// "<model-instance-id>_<caps feature>", and the caps feature is still unknown at that point. Counting only the
+// refs of the final key would report a single element until the second one reaches set_caps - which, with
+// several instances in one pipeline, happens only after the other instances' model compilation (serialised by
+// inference_pool_mutex_). In that window a push from the completion thread holds output_frames_mutex and blocks
+// on a prerolling queue, and the late element then deadlocks on that mutex before it can preroll.
+size_t countElementsWithIdUnlocked(const char *model_instance_id) {
+    std::set<GvaBaseInference *> elements;
+    for (const auto &entry : inference_pool_)
+        for (GvaBaseInference *element : entry.second->refs)
+            if (g_strcmp0(element->model_instance_id, model_instance_id) == 0)
+                elements.insert(element);
+    return elements.size();
+}
+
+void updateElementCountsUnlocked() {
+    for (const auto &entry : inference_pool_) {
+        const auto &infRefs = entry.second;
+        if (infRefs->proxy && !infRefs->refs.empty())
+            infRefs->proxy->SetElementCount(countElementsWithIdUnlocked((*infRefs->refs.begin())->model_instance_id));
+    }
+}
+
 gboolean registerElement(GvaBaseInference *base_inference) {
     assert(base_inference != nullptr && "Expected a valid pointer to gva_base_inference");
     try {
         std::lock_guard<std::mutex> guard(inference_pool_mutex_);
         registerElementUnlocked(base_inference);
+        updateElementCountsUnlocked();
     } catch (const std::exception &e) {
         GST_ELEMENT_ERROR(base_inference, LIBRARY, INIT, ("base_inference based element registration failed"),
                           ("%s", Utils::createNestedErrorMsg(e).c_str()));
@@ -192,6 +216,7 @@ std::shared_ptr<InferenceImpl> acquire_inference_instance(GvaBaseInference *base
             infRefs->proxy =
                 std::make_shared<InferenceImpl>(base_inference); // one instance for all elements with same inference-id
         }
+        infRefs->proxy->SetElementCount(countElementsWithIdUnlocked(base_inference->model_instance_id));
         infRefs->context = InferenceImpl::GetDisplay(base_inference);
 
         return infRefs->proxy;
@@ -219,6 +244,7 @@ void release_inference_instance(GvaBaseInference *base_inference) {
                 ++it;
             }
         }
+        updateElementCountsUnlocked();
     } catch (const std::exception &e) {
         GST_ELEMENT_ERROR(base_inference, LIBRARY, SHUTDOWN, ("base_inference failed on releasing inference instance"),
                           ("%s", Utils::createNestedErrorMsg(e).c_str()));

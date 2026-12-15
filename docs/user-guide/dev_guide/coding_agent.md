@@ -14,7 +14,7 @@ ready-to-run projects — including model download scripts, application code, an
 You need a development machine with one of the following coding environments installed:
 
 - [Visual Studio Code](https://code.visualstudio.com/) with the [GitHub Copilot Chat](https://marketplace.visualstudio.com/items?itemName=GitHub.copilot-chat) extension
-- [Cursor](https://www.cursor.com/)
+- [Cursor](https://cursor.com/)
 - [Claude Code](https://code.claude.com/docs)
 
 > [!TIP]
@@ -127,7 +127,7 @@ A good prompt should include:
 
 #### Example Prompts
 
-See the [example prompts in the DL Streamer Coding Agent repository](https://github.com/open-edge-platform/dlstreamer/tree/main/.github/skills/dlstreamer-coding-agent/examples) for ready-to-use prompt templates, including:
+See the [example prompts in the DL Streamer Coding Agent repository](https://github.com/open-edge-platform/dlstreamer/tree/main/.github/skills/dlstreamer-coding-agent/example-prompts) for ready-to-use prompt templates, including:
 
 - **License Plate Recognition** — Detection + OCR pipeline with JSON and annotated video output
 - **Event-Based Smart NVR** — Person detection with triggered video recording

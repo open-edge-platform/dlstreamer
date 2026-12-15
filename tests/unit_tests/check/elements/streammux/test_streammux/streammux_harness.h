@@ -150,6 +150,16 @@ class StreammuxHarness {
         g_signal_emit_by_name(it->second.element, "end-of-stream", &ret);
     }
 
+    /* Stop a source and start it again, still linked to the same sink pad, so
+     * it begins a new stream: a fresh stream-start, caps and segment. That is
+     * what an application does to reconnect a camera without releasing the
+     * pad. appsrc refuses buffers after its own EOS until it is restarted. */
+    void restartSource(guint index) {
+        auto it = _sources.find(index);
+        ASSERT_NE(it, _sources.end());
+        gst_element_set_state(it->second.element, GST_STATE_NULL);
+        gst_element_sync_state_with_parent(it->second.element);
+    }
     void releaseSource(guint index) {
         auto it = _sources.find(index);
         ASSERT_NE(it, _sources.end());

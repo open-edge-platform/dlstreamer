@@ -20,7 +20,7 @@ param(
 )
 
 $GSTREAMER_VERSION = "1.28.8"
-$OPENVINO_NIGHTLY_VERSION = "2026.5.0.0rc2"
+$OPENVINO_GENAI_VERSION = "2026.5.0.0"
 $PYTHON_VERSION = "3.12.7"
 $OPENVINO_DEST_FOLDER = "$env:LOCALAPPDATA\Programs\openvino"
 $GSTREAMER_DEST_FOLDER = "$env:ProgramFiles\gstreamer\1.0\msvc_x86_64"
@@ -53,12 +53,49 @@ function Update-Path {
 
 function Install-WinGet {
 	# Install or repair the WinGet CLI via the Microsoft.WinGet.Client module.
+	# Failures are not fatal: Repair-WinGetSource reports if WinGet is still unusable.
 	$progressPreference = 'silentlyContinue'
-	Install-PackageProvider -Name NuGet -Force | Out-Null
-	Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery | Out-Null
-	Write-Host "Using Repair-WinGetPackageManager cmdlet to bootstrap WinGet..."
-	Repair-WinGetPackageManager -AllUsers
+	try {
+		Install-PackageProvider -Name NuGet -Force | Out-Null
+		Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery | Out-Null
+		Write-Host "Using Repair-WinGetPackageManager cmdlet to bootstrap WinGet..."
+		Repair-WinGetPackageManager -AllUsers
+	}
+	catch {
+		Write-Host "Warning: failed to install/repair WinGet: $($_.Exception.Message)"
+	}
 	Update-Path
+}
+
+function Stop-StaleWinGetServer {
+	# App Installer processes of one user share a Desktop AppX container. If WinGet
+	# is left running in another session of the same user (e.g. the
+	# WindowsPackageManagerServer.exe COM server of an interactive/RDP session while
+	# this script runs from a service in session 0), launching winget.exe here fails
+	# with "Access is denied" (AppModel-Runtime event 212: "Cannot add process to
+	# Desktop AppX container"). Stopping those processes releases the container.
+	$sessionId = (Get-Process -Id $PID).SessionId
+	$user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+	$stale = Get-Process -Name WindowsPackageManagerServer, winget -IncludeUserName -ErrorAction SilentlyContinue |
+		Where-Object { $_.UserName -eq $user -and $_.SessionId -ne $sessionId }
+	foreach ($p in $stale) {
+		Write-Host "Stopping $($p.Name) (PID $($p.Id)) of $user in session $($p.SessionId), started $($p.StartTime)"
+		Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+	}
+	if ($stale) {
+		Start-Sleep -Seconds 3
+	}
+	return [bool]$stale
+}
+
+function Reset-WinGetSource {
+	try {
+		winget source reset --force 2>&1 | Out-Host
+		winget source update 2>&1 | Out-Host
+	}
+	catch {
+		Write-Host "WinGet failed to run: $($_.Exception.Message)"
+	}
 }
 
 function Test-WinGetSourceHealthy {
@@ -67,7 +104,13 @@ function Test-WinGetSourceHealthy {
 	if (-Not (Get-Command winget -ErrorAction SilentlyContinue)) {
 		return $false
 	}
-	$output = winget search --id Git.Git --source winget --accept-source-agreements --disable-interactivity 2>&1
+	try {
+		$output = winget search --id Git.Git --source winget --accept-source-agreements --disable-interactivity 2>&1
+	}
+	catch {
+		Write-Host "WinGet failed to run: $($_.Exception.Message)"
+		return $false
+	}
 	return (($output | Out-String) -notmatch '0x8a15000f|Failed when opening source')
 }
 
@@ -76,10 +119,13 @@ function Repair-WinGetSource {
 		return $true
 	}
 
-	Write-Host "WinGet source error detected - reinstalling WinGet..."
+	if ((Stop-StaleWinGetServer) -and (Test-WinGetSourceHealthy)) {
+		return $true
+	}
+
+	Write-Host "WinGet unusable or source error detected - reinstalling WinGet..."
 	Install-WinGet
-	winget source reset --force 2>&1 | Out-Host
-	winget source update 2>&1 | Out-Host
+	Reset-WinGetSource
 	if (Test-WinGetSourceHealthy) {
 		return $true
 	}
@@ -387,13 +433,13 @@ Write-Host "GStreamer setup type: $gstSetupType"
 # ============================================================================
 # OpenVINO
 # ============================================================================
-# NOTE: only the OpenVINO GenAI nightly archive is installed (no stable
-# release fallback). The archive's own runtime/version.txt uses a different
-# version scheme (e.g. "2026.5.0-23642-<hash>") than $OPENVINO_NIGHTLY_VERSION
-# (the PEP440-style dev version used in the download URL/filename), so the
-# two can't be compared directly; instead, a marker file recording the exact
-# nightly version we installed is used to decide whether a reinstall is needed.
-$OPENVINO_VERSION_MARKER = "$OPENVINO_DEST_FOLDER\.nightly_version"
+# NOTE: only the OpenVINO GenAI archive is installed (no separate "plain"
+# runtime archive). The archive's own runtime/version.txt uses a different
+# version scheme (e.g. "2026.5.0-23642-<hash>") than $OPENVINO_GENAI_VERSION
+# (the version used in the download URL/filename), so the two can't be
+# compared directly; instead, a marker file recording the exact GenAI
+# version we installed is used to decide whether a reinstall is needed.
+$OPENVINO_VERSION_MARKER = "$OPENVINO_DEST_FOLDER\.genai_version"
 $OPENVINO_NEEDS_INSTALL = $true
 if (-Not (Test-Path "$OPENVINO_DEST_FOLDER\setupvars.ps1")) {
 	Write-Host "OpenVINO not found - installation needed"
@@ -403,13 +449,13 @@ else {
 	Write-Host "OpenVINO found in folder $OPENVINO_DEST_FOLDER"
 
 	if (Test-Path $OPENVINO_VERSION_MARKER) {
-		$INSTALLED_NIGHTLY_VERSION = (Get-Content $OPENVINO_VERSION_MARKER -First 1).Trim()
-		if ($INSTALLED_NIGHTLY_VERSION -eq $OPENVINO_NIGHTLY_VERSION) {
-			Write-Host "OpenVINO GenAI nightly $INSTALLED_NIGHTLY_VERSION verified - matches required $OPENVINO_NIGHTLY_VERSION"
+		$INSTALLED_GENAI_VERSION = (Get-Content $OPENVINO_VERSION_MARKER -First 1).Trim()
+		if ($INSTALLED_GENAI_VERSION -eq $OPENVINO_GENAI_VERSION) {
+			Write-Host "OpenVINO GenAI $INSTALLED_GENAI_VERSION verified - matches required $OPENVINO_GENAI_VERSION"
 			$OPENVINO_NEEDS_INSTALL = $false
 		}
 		else {
-			Write-Host "OpenVINO nightly version mismatch - installed: $INSTALLED_NIGHTLY_VERSION, required: $OPENVINO_NIGHTLY_VERSION"
+			Write-Host "OpenVINO GenAI version mismatch - installed: $INSTALLED_GENAI_VERSION, required: $OPENVINO_GENAI_VERSION"
 			$OPENVINO_NEEDS_INSTALL = $true
 		}
 	}
@@ -419,7 +465,7 @@ else {
 }
 
 if ($OPENVINO_NEEDS_INSTALL) {
-	Write-Section "Installing OpenVINO GenAI nightly ${OPENVINO_NIGHTLY_VERSION}"
+	Write-Section "Installing OpenVINO GenAI ${OPENVINO_GENAI_VERSION}"
 
 	# Remove existing OpenVINO installation if present
 	if (Test-Path "${OPENVINO_DEST_FOLDER}") {
@@ -427,14 +473,14 @@ if ($OPENVINO_NEEDS_INSTALL) {
 		Remove-Item -LiteralPath "${OPENVINO_DEST_FOLDER}" -Recurse -Force
 	}
 
-	$OPENVINO_INSTALLER = "${DLSTREAMER_TMP}\openvino_genai_windows_${OPENVINO_NIGHTLY_VERSION}_x86_64.zip"
-	Write-Host "Downloading OpenVINO GenAI nightly ${OPENVINO_NIGHTLY_VERSION}..."
-	Invoke-DownloadFile -OutFile $OPENVINO_INSTALLER -Uri "https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/pre-release/${OPENVINO_NIGHTLY_VERSION}/openvino_genai_windows_${OPENVINO_NIGHTLY_VERSION}_x86_64.zip"
+	$OPENVINO_INSTALLER = "${DLSTREAMER_TMP}\openvino_genai_windows_${OPENVINO_GENAI_VERSION}_x86_64.zip"
+	Write-Host "Downloading OpenVINO GenAI ${OPENVINO_GENAI_VERSION}..."
+	Invoke-DownloadFile -OutFile $OPENVINO_INSTALLER -Uri "https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/2026.5/windows/openvino_genai_windows_${OPENVINO_GENAI_VERSION}_x86_64.zip"
 
-	Write-Host "Extracting OpenVINO GenAI nightly ${OPENVINO_NIGHTLY_VERSION}..."
-	# The archive's top-level folder is named after the nightly version with
+	Write-Host "Extracting OpenVINO GenAI ${OPENVINO_GENAI_VERSION}..."
+	# The archive's top-level folder is named after the GenAI version with
 	# no extra suffix (matches the downloaded zip's filename stem).
-	$EXTRACTED_FOLDER = "$env:TEMP\openvino_genai_windows_${OPENVINO_NIGHTLY_VERSION}_x86_64"
+	$EXTRACTED_FOLDER = "$env:TEMP\openvino_genai_windows_${OPENVINO_GENAI_VERSION}_x86_64"
 	if (Test-Path $EXTRACTED_FOLDER) {
 		Remove-Item -LiteralPath $EXTRACTED_FOLDER -Recurse -Force
 	}
@@ -445,12 +491,12 @@ if ($OPENVINO_NEEDS_INSTALL) {
 			New-Item -ItemType Directory -Path $OPENVINO_PARENT -Force | Out-Null
 		}
 		Move-Item -Path $EXTRACTED_FOLDER -Destination $OPENVINO_DEST_FOLDER -Force
-		Set-Content -Path $OPENVINO_VERSION_MARKER -Value $OPENVINO_NIGHTLY_VERSION
+		Set-Content -Path $OPENVINO_VERSION_MARKER -Value $OPENVINO_GENAI_VERSION
 	}
 	Write-Section "Done"
 }
 else {
-	Write-Section "OpenVINO GenAI nightly ${OPENVINO_NIGHTLY_VERSION} already installed"
+	Write-Section "OpenVINO GenAI ${OPENVINO_GENAI_VERSION} already installed"
 }
 
 # ============================================================================
@@ -763,8 +809,10 @@ if ($LASTEXITCODE -eq 0) {
 		}
 		[Environment]::SetEnvironmentVariable('Path', $userPath, [System.EnvironmentVariableTarget]::User)
 
-		[Environment]::SetEnvironmentVariable('GST_PLUGIN_PATH', $DLS_BIN, [System.EnvironmentVariableTarget]::User)
-		Write-Host "Set GST_PLUGIN_PATH = $DLS_BIN"
+		# Plugin loader stubs only, see cmake/windows_plugin_stub.cmake
+		$DLS_PLUGINS = Join-Path $DLS_BIN "gstreamer-1.0"
+		[Environment]::SetEnvironmentVariable('GST_PLUGIN_PATH', $DLS_PLUGINS, [System.EnvironmentVariableTarget]::User)
+		Write-Host "Set GST_PLUGIN_PATH = $DLS_PLUGINS"
 
 		Write-Section "Done"
 	}

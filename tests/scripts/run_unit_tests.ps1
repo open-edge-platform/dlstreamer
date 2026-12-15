@@ -52,7 +52,7 @@ try {
     $openvinoRuntimeDir = Join-Path $OpenVINODir "runtime"
     $env:OPENVINO_LIB_PATHS = "$openvinoRuntimeDir\bin\intel64\Release;$openvinoRuntimeDir\3rdparty\tbb\bin"
     $env:PATH = "$binDir;$env:OPENVINO_LIB_PATHS;$env:PATH"
-    $env:GST_PLUGIN_PATH = $binDir
+    $env:GST_PLUGIN_PATH = Join-Path $binDir "gstreamer-1.0"
     $env:GST_REGISTRY = Join-Path ([System.IO.Path]::GetTempPath()) "gst_registry_dlstreamer_unit_tests.bin"
     Remove-Item $env:GST_REGISTRY -Force -ErrorAction SilentlyContinue
     $env:GST_DEBUG = "3"

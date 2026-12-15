@@ -23,9 +23,14 @@
 #include <string>
 #include <vector>
 
-/* The vendor backend library is loaded by bare name at runtime:
- *   - Windows: g3dlidar_<vendor>.dll
- *   - Linux:   libg3dlidar_<vendor>.so
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+/* The vendor backend library is loaded at runtime:
+ *   - Windows: g3dlidar_<vendor>.dll, by absolute path from the directory of this plugin if it is
+ *     there (where the build and the installer put it), otherwise by bare name
+ *   - Linux:   libg3dlidar_<vendor>.so, by bare name
  * The <vendor> comes from the config, so the element is vendor-agnostic. */
 #ifdef _WIN32
 #define G3D_BACKEND_LIB_PREFIX "g3dlidar_"
@@ -33,6 +38,30 @@
 #else
 #define G3D_BACKEND_LIB_PREFIX "libg3dlidar_"
 #define G3D_BACKEND_LIB_SUFFIX ".so"
+#endif
+
+#ifdef _WIN32
+/* Returns <directory of this module>\<name> if that file exists, otherwise <name>. */
+static std::string g3d_backend_lib_path(const std::string &name) {
+    HMODULE self = nullptr;
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCSTR>(&g3d_backend_lib_path), &self))
+        return name;
+    char module_path[MAX_PATH];
+    DWORD len = GetModuleFileNameA(self, module_path, MAX_PATH);
+    if (len == 0 || len >= MAX_PATH)
+        return name;
+    std::string path(module_path, len);
+    size_t sep = path.find_last_of("\\/");
+    if (sep == std::string::npos)
+        return name;
+    path = path.substr(0, sep + 1) + name;
+    return GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES ? path : name;
+}
+#else
+static std::string g3d_backend_lib_path(const std::string &name) {
+    return name;
+}
 #endif
 
 GST_DEBUG_CATEGORY_STATIC(gst_g3d_lidar_src_debug);
@@ -457,9 +486,10 @@ static gboolean gst_g3d_lidar_src_start(GstBaseSrc *src) {
 
     /* Derive the backend library name from the vendor and load it. Each vendor
      * backend (g3dlidar_<vendor>.dll on Windows, libg3dlidar_<vendor>.so on Linux) implements the C ABI in
-     * <dlstreamer/lidar/g3d_lidar_backend_api.h>. Loaded by bare name so the
-     * platform dynamic loader searches its standard library paths. */
-    std::string backend_lib = G3D_BACKEND_LIB_PREFIX + cfg.vendor + G3D_BACKEND_LIB_SUFFIX;
+     * <dlstreamer/lidar/g3d_lidar_backend_api.h>. On Linux it is loaded by bare name
+     * so the dynamic loader searches its standard library paths; on Windows from the
+     * plugin's own directory when it is there, see g3d_backend_lib_path(). */
+    std::string backend_lib = g3d_backend_lib_path(G3D_BACKEND_LIB_PREFIX + cfg.vendor + G3D_BACKEND_LIB_SUFFIX);
     self->priv->sdk_handle = dlopen(backend_lib.c_str(), RTLD_LAZY);
     if (!self->priv->sdk_handle) {
         GST_ELEMENT_ERROR(self, LIBRARY, INIT, (NULL),

@@ -1,0 +1,7 @@
+{
+  "name": "dls-pr-descriptor",
+  "private": true,
+  "dependencies": {
+    "@github/copilot": "1.0.118"
+  }
+}
