@@ -72,6 +72,7 @@ Element Properties:
                         String. Default: null
 ```
 
+> [!IMPORTANT]
 > **Upgrade note (behavior change):** when `method=file`, `file-path` is now rejected if it
 > resolves to a symlink (mitigates symlink-planting attacks that could redirect the write to an
 > unintended file). If you intentionally point `file-path` at a symlink, replace it with a bind
@@ -82,6 +83,7 @@ conform to the following JSON schema. Values specified in the
 configuration file override values assigned to the individual properties
 listed above.
 
+> [!IMPORTANT]
 > **Upgrade note (behavior change):** `ssl_verify` and `ssl_enable_server_cert_auth` now
 > default to `1` (enabled) instead of `0` whenever `TLS` is `true`. If you already use
 > `"TLS": true` with a self-signed or otherwise unverifiable broker certificate and did **not**
@@ -141,7 +143,7 @@ listed above.
       "type": ["string", "null"],
       "description": "The path to the client's private key file. Default: null."
     },
-    
+
   },
   "required": ["address"]
 }
