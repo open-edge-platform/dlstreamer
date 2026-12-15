@@ -61,6 +61,7 @@ triage cause says infrastructure stays "infrastructure" unless the diff clearly 
 - For GT differences relate the verdict to the changed files: say whether refreshing the GT looks justified or a \
 regression should be investigated. You have not seen any images; never claim you did.
 - Do not speculate about package versions, releases or facts that are not in the input.
+- A test listed for several platforms has the same result on all of them: assess it once.
 - <changed_files> is the complete list of files changed by the PR unless it says it is truncated. The diff may be \
 truncated. Per failure group, evidence_files_changed_by_pr and evidence_files_not_changed_by_pr are computed facts: \
 use them instead of guessing from the diff text whether a file was changed.
@@ -127,6 +128,11 @@ def _short(text, limit):
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
+def _only_functional(report):
+    """A platform job whose only finding is 'N functional test(s) failed': the test rows already cover it."""
+    return len(report.findings) == 1 and "functional test(s) failed" in report.findings[0].title
+
+
 def build_context(data, reports, changed=None, complete=True):
     """Failure groups (same root cause = one group) and failed tests, with ids the model must use.
 
@@ -135,6 +141,8 @@ def build_context(data, reports, changed=None, complete=True):
     """
     grouped, order = {}, []
     for rep in reports:
+        if _only_functional(rep):
+            continue
         key = triage.group_key(rep) or f"job:{rep.name}"
         if key not in grouped:
             grouped[key] = []
@@ -162,12 +170,15 @@ def build_context(data, reports, changed=None, complete=True):
             if complete:
                 groups[-1]["evidence_files_not_changed_by_pr"] = [p for p in paths if p not in changed][:8]
 
+    merged = {}
+    for failure in (data.get("functional") or {}).get("failures", []):
+        merged.setdefault(triage.failure_group_key(failure["test"], failure["mode"], failure.get("gt")), []).append(failure)
     tests = []
-    for index, failure in enumerate((data.get("functional") or {}).get("failures", [])[:MAX_TESTS], 1):
-        tid = f"t{index}"
-        gt = failure.get("gt") or {}
-        labels[tid] = f"{failure['test']} ({failure['label']}, {failure['mode']})"
-        tests.append({"id": tid, "test": failure["test"], "platform": f"{failure['label']}_{failure['mode']}",
+    for index, members in enumerate(list(merged.values())[:MAX_TESTS], 1):
+        first, tid = members[0], f"t{index}"
+        gt = first.get("gt") or {}
+        labels[tid] = f"{first['test']} ({', '.join(sorted({m['label'] for m in members}))}, {first['mode']})"
+        tests.append({"id": tid, "test": first["test"], "platforms": sorted(f"{m['label']}_{m['mode']}" for m in members),
                       "verdict": gt.get("verdict", "none"), "details": _short(gt.get("details", ""), 300)})
     return {"groups": groups, "tests": tests}, labels
 

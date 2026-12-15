@@ -903,6 +903,12 @@ def _details(summary, body):
     return ["<details>", f"<summary>{summary}</summary>", ""] + body + ["", "</details>", ""]
 
 
+def failure_group_key(test, mode, gt):
+    """Failures with the same test, mode, verdict and numbers on several platforms share one cause."""
+    gt = gt or {}
+    return test, mode, gt.get("verdict"), gt.get("details")
+
+
 def _verdict_rank(failure):
     order = [*VERDICT_STYLE, None]
     verdict = failure.gt["verdict"] if failure.gt else None
@@ -916,11 +922,17 @@ def _functional_section(functional):
     out = []
     if functional.failures:
         out += ["### Functional test failures", "",
-                "| Test | Platform | GT verdict | Details | Scope |", "|---|---|---|---|---|"]
+                "| Test | Platforms | GT verdict | Details | Scope |", "|---|---|---|---|---|"]
+        groups = {}
+        for failure in functional.failures:
+            groups.setdefault(failure_group_key(failure.test, failure.mode, failure.gt), []).append(failure)
+        ordered = sorted(groups.values(), key=lambda g: (_verdict_rank(g[0]), g[0].test, g[0].platform))
         rows = 0
-        for failure in sorted(functional.failures, key=lambda f: (_verdict_rank(f), f.test, f.platform)):
+        for members in ordered:
             if rows >= MAX_TABLE_ROWS:
                 break
+            failure = members[0]
+            platforms = ", ".join(sorted({m.platform for m in members}))
             failed_in_mode = len({f.platform for f in functional.failures if f.test == failure.test
                                   and f.mode == failure.mode})
             total_in_mode = sum(1 for p in functional.platforms if f"_{failure.mode}_" in p)
@@ -929,10 +941,10 @@ def _functional_section(functional):
             icon, _label = verdict_style(gt)
             verdict = f"{icon} **{gt['verdict'].upper()}**" if gt else f"{icon} **NO REPORT**"
             details = gt["details"] if gt else "test most likely crashed or produced no output - see the test log"
-            out.append(f"| `{_cell(failure.test)}` | {_cell(failure.platform)} | {verdict} | {_cell(details)} | {scope} |")
+            out.append(f"| `{_cell(failure.test)}` | {_cell(platforms)} | {verdict} | {_cell(details)} | {scope} |")
             rows += 1
-        if len(functional.failures) > rows:
-            out.append(f"\n...and {len(functional.failures) - rows} more row(s) in triage.json.")
+        if len(ordered) > rows:
+            out.append(f"\n...and {len(ordered) - rows} more row(s) in triage.json.")
         out.append("")
 
         explained = {}

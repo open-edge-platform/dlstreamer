@@ -110,6 +110,17 @@ class DemoRunTest(unittest.TestCase):
         self.assertLess(table.index("python_prompted_detection_NPU"), table.index("classification_resnet_GPU"))
         self.assertLess(table.index("classification_resnet_GPU"), table.index("detection_yolo11s_CPU"))
 
+    def test_identical_failures_on_several_platforms_share_one_row(self):
+        gt = {"verdict": "cosmetic", "details": "195/389 frames differ", "text": "t"}
+        functional = triage.Functional(platforms={"ARL_on_host_ubuntu24", "PTL_on_host_ubuntu26"})
+        functional.failures = [triage.FailedTest("yolo11s_CPU", "ARL", "on_host", "ubuntu24", "1s", gt),
+                               triage.FailedTest("yolo11s_CPU", "PTL", "on_host", "ubuntu26", "1s", gt),
+                               triage.FailedTest("yolo11s_CPU", "WCL", "on_host", "ubuntu26", "1s",
+                                                 dict(gt, details="other numbers"))]
+        rows = [line for line in triage._functional_section(functional) if line.startswith("| `yolo11s")]  # pylint: disable=protected-access
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(any("ARL_on_host_ubuntu24, PTL_on_host_ubuntu26" in row for row in rows))
+
     def test_comment_is_short_and_has_no_evidence(self):
         comment = triage.render_comment(self.reports, self.functional, {"run_id": "9", "run_url": "u"}, self.omitted)
         self.assertTrue(comment.startswith(triage.MARKER))

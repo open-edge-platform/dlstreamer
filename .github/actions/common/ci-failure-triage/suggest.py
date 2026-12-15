@@ -142,13 +142,16 @@ def plan(hunks, ranges):
 
 
 def review_body(count, rest):
-    lines = [MARKER, "### \U0001F6E0 Automatic fixes (code style / license headers)", ""]
+    paragraphs = [f"{MARKER}\n### \U0001F6E0 Automatic fixes (code style / license headers)"]
     if count:
-        lines.append(f"{count} suggestion(s) below: use \"Add suggestion to batch\" and then \"Commit suggestions\".")
+        paragraphs.append(f"{count} suggestion(s) below. To apply chosen ones in a single commit: open the "
+                          "**Files changed** tab, click **Add suggestion to batch** on each of them, then "
+                          "**Commit suggestions**.")
     if rest:
-        lines.append(f"{rest} more change(s) touch lines outside this PR's diff and cannot be shown as suggestions. "
-                     "Download the `autofix` artifact from the CI run summary and run `git apply autofix.patch`.")
-    return "\n".join(lines) + "\n"
+        paragraphs.append(f"{rest} more change(s) touch lines outside this PR's diff and cannot be shown as suggestions.")
+    paragraphs.append("To apply everything at once: download the `autofix` artifact from the CI run summary and run "
+                      "`git apply autofix.patch`.")
+    return "\n\n".join(paragraphs) + "\n"
 
 
 def _stream(endpoint, jq):
