@@ -957,13 +957,22 @@ def _verdict_rank(failure):
     return (0 if crash_like else 1, order.index(verdict) if verdict in order else len(order))
 
 
-def _functional_section(functional):
+def _visual_cell(members, visual):
+    links = []
+    for member in sorted(members, key=lambda m: m.platform):
+        anchor = visual["anchors"].get(f"{member.test}|{member.label}_{member.mode}")
+        if anchor:
+            links.append(f"[{_cell(member.label)}]({visual['url']}#{anchor})")
+    return " ".join(links) or "-"
+
+
+def _functional_section(functional, visual=None):
     if not functional.failures and not functional.flaky:
         return []
     out = []
     if functional.failures:
-        out += ["### Functional test failures", "",
-                "| Test | Platforms | GT verdict | Details | Scope |", "|---|---|---|---|---|"]
+        columns = ["Test", "Platforms", "GT verdict", "Details", "Scope"] + (["Frames"] if visual else [])
+        out += ["### Functional test failures", "", "| " + " | ".join(columns) + " |", "|" + "---|" * len(columns)]
         groups = {}
         for failure in functional.failures:
             groups.setdefault(failure_group_key(failure.test, failure.mode, failure.gt), []).append(failure)
@@ -982,7 +991,8 @@ def _functional_section(functional):
             icon, _label = verdict_style(gt)
             verdict = f"{icon} **{gt['verdict'].upper()}**" if gt else f"{icon} **NO REPORT**"
             details = gt["details"] if gt else "test most likely crashed or produced no output - see the test log"
-            out.append(f"| `{_cell(failure.test)}` | {_cell(platforms)} | {verdict} | {_cell(details)} | {scope} |")
+            frames = f" {_visual_cell(members, visual)} |" if visual else ""
+            out.append(f"| `{_cell(failure.test)}` | {_cell(platforms)} | {verdict} | {_cell(details)} | {scope} |{frames}")
             rows += 1
         if len(ordered) > rows:
             out.append(f"\n...and {len(ordered) - rows} more row(s) in triage.json.")
@@ -1004,7 +1014,7 @@ def _functional_section(functional):
     return out
 
 
-def render(reports, functional, info, omitted):
+def render(reports, functional, info, omitted, visual=None):
     out = [MARKER, "## \U0001F50E CI failure triage", "", _run_header(info, omitted), ""]
     if not reports:
         return "\n".join(out + ["No failed jobs."]) + "\n"
@@ -1012,7 +1022,7 @@ def render(reports, functional, info, omitted):
         out += [line, ""]
     out += [AI_SLOT_START + AI_SLOT_END, ""]
     out += _glance(reports)
-    out += _functional_section(functional)
+    out += _functional_section(functional, visual)
 
     out += ["### Details per job (click to expand)", ""]
     groups = {}
@@ -1039,7 +1049,7 @@ def render(reports, functional, info, omitted):
     return "\n".join(out) + "\n"
 
 
-def render_comment(reports, functional, info, omitted):
+def render_comment(reports, functional, info, omitted, visual=None):
     """Short PR comment: counts and one line per failed job, replaced by the AI assessment when there is one."""
     out = [MARKER, "## \U0001F50E CI failure triage", "", _run_header(info, omitted), ""]
     for line in _overview_of(reports, functional):
@@ -1050,6 +1060,8 @@ def render_comment(reports, functional, info, omitted):
     if len(reports) > MAX_COMMENT_JOBS:
         out.append(f"- ...and {len(reports) - MAX_COMMENT_JOBS} more")
     out += [AI_SLOT_END, ""]
+    if visual:
+        out += [f"Frames of the failed functional tests (groundtruth vs test output): [visual report]({visual['url']}).", ""]
     where = f"[run summary]({info['run_url']})" if info.get("run_url") else "run summary"
     out.append(f"Evidence, GT details and next steps: {where} (job \"CI failure triage\") "
                "and the `ci-failure-triage` artifact.")
@@ -1172,6 +1184,21 @@ def post_comment(repo, pr, body_path, update_only):
 
 
 # --------------------------------------------------------------------------- main
+
+def load_visual(url, index_path):
+    """{'url', 'anchors'} of the uploaded visual report; None without a plausible URL or any anchor."""
+    if not re.match(r"^https://[^\s()<>\"']+$", url or ""):
+        return None
+    try:
+        with open(index_path, encoding="utf-8") as handle:
+            anchors = json.load(handle).get("anchors")
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+    if not isinstance(anchors, dict):
+        return None
+    anchors = {k: v for k, v in anchors.items() if isinstance(v, str) and re.match(r"^visual-\d+$", v)}
+    return {"url": url, "anchors": anchors} if anchors else None
+
 
 def load_history(path):
     """Base-branch summary written by history.py; None when the file is missing or unusable."""
@@ -1297,6 +1324,8 @@ def main(argv=None):
     parser.add_argument("--summary", action="store_true", help="skip the analysis, write triage-out/summary.md")
     parser.add_argument("--annotate", action="store_true", help="skip the analysis, print a ::warning annotation")
     parser.add_argument("--history", default="", help="base-branch history JSON written by history.py")
+    parser.add_argument("--visual-url", default="", help="URL of the uploaded visual_report.html")
+    parser.add_argument("--visual-index", default="", help="index JSON written by visual_report.py")
     args = parser.parse_args(argv)
 
     if args.pr and not args.pr.isdigit():
@@ -1316,11 +1345,12 @@ def main(argv=None):
     reports, functional, omitted = build(source, args.artifacts_dir)
     summary = load_history(args.history)
     apply_history(reports, functional, summary)
+    visual = load_visual(args.visual_url, args.visual_index)
 
     os.makedirs(args.out_dir, exist_ok=True)
-    markdown = render(reports, functional, info, omitted)
+    markdown = render(reports, functional, info, omitted, visual)
     if reports:
-        comment = render_comment(reports, functional, info, omitted)
+        comment = render_comment(reports, functional, info, omitted, visual)
     else:
         comment = (f"{MARKER}\n## \u2705 CI failure triage\n\nNo failed jobs in the latest run"
                    + (f" ([run {args.run_id}]({run_url}))" if run_url else "") + ". Earlier failures are resolved.\n")

@@ -963,8 +963,28 @@ jobs:
           name: DIFF_REPORTS_DLS_functional_tests
           path: triage-input/artifacts/DIFF_REPORTS_DLS_functional_tests
 
-      - name: Reset the base-branch history
-        run: rm -f triage-input/history.json
+      - name: Reset the triage inputs
+        run: rm -rf triage-input/history.json triage-visual
+
+      - name: Build the visual report of failed functional tests
+        if: contains(needs.*.result, 'failure')
+        continue-on-error: true
+        run: |
+          python3 .github/actions/common/ci-failure-triage/visual_report.py \
+            --artifacts-dir triage-input/artifacts \
+            --out triage-visual/visual_report.html --index triage-visual/visual.json
+
+      # One unzipped HTML file (frames embedded); the artifact is named after the file.
+      - name: Upload the visual report
+        id: visual
+        if: hashFiles('triage-visual/visual_report.html') != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          path: triage-visual/visual_report.html
+          archive: false
+          overwrite: true
+          retention-days: 7
 
       - name: Collect base-branch history
         if: ${{ github.event_name == 'pull_request' && contains(needs.*.result, 'failure') }}
@@ -984,10 +1004,12 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          VISUAL_URL: ${{ steps.visual.outputs.artifact-url }}
         run: |
           python3 .github/actions/common/ci-failure-triage/triage.py \
             --repo "$REPO" --run-id "$RUN_ID" --sha "$SHA" \
-            --artifacts-dir triage-input/artifacts --history triage-input/history.json --out-dir triage-out
+            --artifacts-dir triage-input/artifacts --history triage-input/history.json \
+            --visual-url "$VISUAL_URL" --visual-index triage-visual/visual.json --out-dir triage-out
 
       # Fork PRs get a read-only token and no secrets: they only get the run summary.
       - name: Post triage comment
