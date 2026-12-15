@@ -140,6 +140,26 @@ class ProposeTest(unittest.TestCase):
         self.assertEqual(ai_fix.propose(self.repo, [issue()], "m", "c", ask=lambda *_: "nonsense"), [])
         self.assertEqual(ai_fix.propose(self.repo, [issue(path="gone.py")], "m", "c", ask=lambda *_: answer()), [])
 
+    def test_skipped_errors_say_why(self):
+        def skipped_for(reply):
+            skipped = []
+            ai_fix.propose(self.repo, [issue()], "m", "c", ask=lambda *_: reply, skipped=skipped)
+            return skipped[0]["reason"]
+
+        self.assertIn("not a JSON", skipped_for("sorry"))
+        self.assertIn("declined", skipped_for(json.dumps({"replacement": None})))
+        self.assertIn("failed the checks", skipped_for(answer(replacement=["x  # noqa"])))
+
+        def boom(*_args):
+            raise RuntimeError("copilot exited with 1")
+
+        skipped = []
+        ai_fix.propose(self.repo, [issue()], "m", "c", ask=boom, skipped=skipped)
+        self.assertIn("model call failed", skipped[0]["reason"])
+        skipped = []
+        ai_fix.propose(self.repo, [issue(path="gone.py")], "m", "c", ask=lambda *_: answer(), skipped=skipped)
+        self.assertIn("unreadable", skipped[0]["reason"])
+
     def test_windows_line_endings_are_not_proposed(self):
         with open(os.path.join(self.repo, "a.py"), "w", encoding="utf-8", newline="") as handle:
             handle.write(SOURCE.replace("\n", "\r\n"))
@@ -248,6 +268,13 @@ class DetectAndCliTest(unittest.TestCase):
         self.assertTrue(results[0]["accepted"])
         self.assertIn("-    return missing_value", patch)
         self.assertIn("+    return None", patch)
+
+    def test_missing_tools_are_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.make_repo(directory)
+            missing = set()
+            self.assertEqual(ai_fix.detect(directory, "main", runner=lambda *_: None, missing=missing), [])
+        self.assertEqual(missing, {"pylint"})
 
     def test_detect_command_reports_the_count_to_the_workflow(self):
         with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as out:

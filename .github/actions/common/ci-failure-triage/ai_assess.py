@@ -38,11 +38,12 @@ ASSESSMENTS = {
     "pr-related": "likely caused by this PR",
     "infrastructure": "infrastructure / external service",
     "test-or-config": "test or configuration",
+    "pre-existing": "already failing on the base branch",
     "unclear": "unclear",
 }
 CONFIDENCES = ("low", "medium", "high")
 ASSESSMENT_ICONS = {"pr-related": "\U0001F534", "infrastructure": "\U0001F7E1", "test-or-config": "\U0001F7E0",
-                    "unclear": "\u26AA"}
+                    "pre-existing": "\U0001F7E3", "unclear": "\u26AA"}
 
 PROMPT_INSTRUCTIONS = """\
 You assist the reviewer of a pull request in DL Streamer (GStreamer plugins and samples for video analytics built on \
@@ -64,7 +65,8 @@ regression should be investigated. You have not seen any images; never claim you
 - A test listed for several platforms has the same result on all of them: assess it once.
 - main_history, when present, says how often the same job or test failed on the base branch recently. A failure \
 that also happens there is unlikely to be caused by this PR unless the diff touches the failing component; one that \
-does not happen there makes the PR more likely.
+does not happen there makes the PR more likely. Answer "pre-existing" (not "infrastructure") when it fails on the \
+base branch in most recent runs, the diff does not touch the failing component and nothing points to an outage.
 - <changed_files> is the complete list of files changed by the PR unless it says it is truncated. The diff may be \
 truncated. Per failure group, evidence_files_changed_by_pr and evidence_files_not_changed_by_pr are computed facts: \
 use them instead of guessing from the diff text whether a file was changed.
@@ -72,7 +74,7 @@ use them instead of guessing from the diff text whether a file was changed.
 Answer with ONLY a JSON object (no markdown fence, no text around it):
 {"summary": "<max 400 chars, what is most likely going on and what to do first>",
  "items": [{"subject": "<an id from <triage>, e.g. g1 or t2>",
-            "assessment": "pr-related | infrastructure | test-or-config | unclear",
+            "assessment": "pr-related | infrastructure | test-or-config | pre-existing | unclear",
             "confidence": "low | medium | high",
             "reason": "<max 300 chars, cite the changed file or the evidence>",
             "next_step": "<max 200 chars>"}]}

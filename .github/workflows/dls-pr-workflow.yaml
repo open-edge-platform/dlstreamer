@@ -836,6 +836,9 @@ jobs:
     timeout-minutes: 20
     continue-on-error: true
     steps:
+      - name: Remove files left by earlier runs
+        run: rm -rf ai-fix dlstreamer-repo
+
       - name: Check out the PR head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # 7.0.1
         with:
@@ -882,13 +885,14 @@ jobs:
             --copilot-bin dlstreamer-repo/.github/actions/common/pr-descriptor/node_modules/.bin/copilot ${MODEL:+--model "$MODEL"}
 
       - name: Keep the fixes that the tools confirm
+        id: validate
         run: |
           python3 dlstreamer-repo/.github/actions/common/ci-failure-triage/ai_fix.py validate \
             --repo-dir dlstreamer-repo --proposals ai-fix/proposals.json --patch ai-fix/ai-fix.patch \
             --report ai-fix/report.json
 
       - name: Upload the patch
-        if: always()
+        if: steps.validate.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: ai-fix

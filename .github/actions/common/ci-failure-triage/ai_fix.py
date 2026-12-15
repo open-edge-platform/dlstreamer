@@ -81,13 +81,17 @@ def run_tool(tool, repo, rel):
             for m in matches if m]
 
 
-def detect(repo, base, runner=None):
+def detect(repo, base, runner=None, missing=None):
     """Errors on lines the PR added, at most MAX_ISSUES_PER_FILE per file and MAX_ISSUES in total."""
     runner = runner or run_tool
     issues = []
     for rel in autofix.changed_files(repo, base):
         tool = tool_for(rel)
-        found = runner(tool, repo, rel) if tool else None
+        found = runner(tool, repo, rel) if tool else []
+        if found is None:
+            if missing is not None:
+                missing.add(tool)
+            continue
         if not found:
             continue
         added = autofix.added_lines(repo, base, rel)
@@ -123,8 +127,7 @@ def _is_int(value):
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def parse_edit(text, issue, first, last):
-    """Validated edit from the model's JSON answer, or None."""
+def _load_answer(text):
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end <= start:
         return None
@@ -132,7 +135,13 @@ def parse_edit(text, issue, first, last):
         data = json.loads(text[start:end + 1])
     except ValueError:
         return None
-    if not isinstance(data, dict):
+    return data if isinstance(data, dict) else None
+
+
+def parse_edit(text, issue, first, last):
+    """Validated edit from the model's JSON answer, or None."""
+    data = _load_answer(text)
+    if data is None:
         return None
     begin, finish, replacement = data.get("start_line"), data.get("end_line"), data.get("replacement")
     if not _is_int(begin) or not _is_int(finish):
@@ -150,11 +159,19 @@ def parse_edit(text, issue, first, last):
             "note": ai_assess.clean_text(data.get("note"), 150)}
 
 
-def propose(repo, issues, model, binary, ask=ai_assess.run_copilot):
+def propose(repo, issues, model, binary, ask=ai_assess.run_copilot, skipped=None):
+    """One validated edit per error; `skipped`, when given, collects why an error got none (for the artifact)."""
     proposals = []
+
+    def skip(issue, reason, answer=""):
+        if skipped is not None:
+            skipped.append({"path": issue["path"], "line": issue["line"], "code": issue["code"], "reason": reason,
+                            "answer": answer[:500]})
+
     for issue in issues:
         text = read_text(repo, issue["path"])
         if text is None:
+            skip(issue, "file unreadable or has Windows line endings")
             continue
         lines = text.split("\n")
         first, last = max(1, issue["line"] - WINDOW), min(len(lines), issue["line"] + WINDOW)
@@ -162,10 +179,19 @@ def propose(repo, issues, model, binary, ask=ai_assess.run_copilot):
             answer = ask(build_prompt(issue, lines, first, last), model, binary)
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
             print(f"warning: no proposal for {issue['path']}:{issue['line']}: {exc}", file=sys.stderr)
+            skip(issue, f"model call failed: {exc}"[:300])
             continue
         edit = parse_edit(answer, issue, first, last)
         if edit:
             proposals.append({"issue": issue, **edit})
+            continue
+        data = _load_answer(answer)
+        if data is None:
+            skip(issue, "the answer is not a JSON object", answer)
+        elif data.get("replacement") is None:
+            skip(issue, "the model declined to fix it", answer)
+        else:
+            skip(issue, "the answer failed the checks (range, size, suppression comment or characters)", answer)
     return proposals
 
 
@@ -267,12 +293,15 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     if args.command == "detect":
+        missing = set()
         try:
-            issues = detect(args.repo_dir, args.base)
+            issues = detect(args.repo_dir, args.base, missing=missing)
         except (RuntimeError, subprocess.TimeoutExpired) as exc:
             print(f"warning: detection failed: {exc}", file=sys.stderr)
             issues = []
-        _dump_json(args.out, {"issues": issues})
+        if missing:
+            print(f"warning: not installed, files skipped: {', '.join(sorted(missing))}", file=sys.stderr)
+        _dump_json(args.out, {"issues": issues, "missing_tools": sorted(missing)})
         print(f"ai-fix: {len(issues)} error(s) on lines added by the PR")
         if os.environ.get("GITHUB_OUTPUT"):
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
@@ -283,9 +312,12 @@ def main(argv=None):
             print("ai-fix: nothing to propose (no errors or no token)")
             _dump_json(args.out, {"proposals": []})
             return 0
-        proposals = propose(args.repo_dir, issues, args.model, args.copilot_bin)
-        _dump_json(args.out, {"proposals": proposals})
+        skipped = []
+        proposals = propose(args.repo_dir, issues, args.model, args.copilot_bin, skipped=skipped)
+        _dump_json(args.out, {"proposals": proposals, "skipped": skipped})
         print(f"ai-fix: {len(proposals)} proposal(s) for {len(issues)} error(s)")
+        for item in skipped:
+            print(f"ai-fix: no proposal for {item['path']}:{item['line']} {item['code']}: {item['reason']}")
     else:
         proposals = (_load_json(args.proposals, {}) or {}).get("proposals") or []
         report = validate(args.repo_dir, proposals)
