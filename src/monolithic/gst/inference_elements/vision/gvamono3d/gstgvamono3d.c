@@ -40,9 +40,9 @@ static gboolean gst_gva_mono3d_start(GstBaseTransform *trans) {
 
     if (gvamono3d->calibration_file && *gvamono3d->calibration_file &&
         !g_file_test(gvamono3d->calibration_file, G_FILE_TEST_IS_REGULAR)) {
-        GST_ELEMENT_ERROR(gvamono3d, RESOURCE, NOT_FOUND,
-                          ("calibration-file '%s' does not exist or is not a regular file", gvamono3d->calibration_file),
-                          (NULL));
+        GST_ELEMENT_ERROR(
+            gvamono3d, RESOURCE, NOT_FOUND,
+            ("calibration-file '%s' does not exist or is not a regular file", gvamono3d->calibration_file), (NULL));
         return FALSE;
     }
 
