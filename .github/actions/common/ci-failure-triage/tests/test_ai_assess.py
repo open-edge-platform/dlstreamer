@@ -63,6 +63,9 @@ class ContextTest(unittest.TestCase):
         self.assertIn("t1", self.labels)
         self.assertIn("detection_yolo11s_CPU", self.labels["t1"])
 
+    def test_prompt_forbids_ids_outside_the_subject_field(self):
+        self.assertIn("never write an id", ai_assess.PROMPT_INSTRUCTIONS)
+
     def test_same_result_on_several_platforms_is_one_subject(self):
         gt = {"verdict": "cosmetic", "details": "195/389 frames differ"}
         failure = {"test": "yolo11s_CPU", "mode": "on_host", "gt": gt}

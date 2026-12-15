@@ -20,6 +20,7 @@ import triage  # noqa: E402  pylint: disable=wrong-import-position,import-error
 # pylint: disable=protected-access
 DEMO = os.path.join(HERE, "fixtures", "demo_run")
 JOB_PYLINT = "DLS SCAN: pylint"
+PLATFORM_JOB = "DLS BUILD & TEST: .deb pkgs & img / [ARL] Build and test ubuntu24 .debs & deb imgs"
 TEST_KEY = "detection_yolo11s_CPU|ARL_on_host"
 
 
@@ -59,12 +60,15 @@ class CollectTest(unittest.TestCase):
         self.calls.append(endpoint)
         if "/workflows/" in endpoint:
             return "\n".join(json.dumps({"id": i, "head_sha": "b" * 40}) for i in (30, 20, 10))
-        return json.dumps({"name": JOB_PYLINT}) if "/runs/20/" in endpoint else ""
+        if "/runs/20/" in endpoint:
+            return json.dumps({"name": PLATFORM_JOB})
+        return json.dumps({"name": JOB_PYLINT}) if "/runs/10/" in endpoint else ""
 
-    def test_current_run_is_excluded_and_tests_are_read_only_for_failed_runs(self):
+    def test_current_run_is_excluded_and_tests_are_read_only_for_platform_failures(self):
         result = history.collect("o/r", "wf.yaml", "main", exclude_run="30", limit=5)
         self.assertEqual([r["id"] for r in result["runs"]], [20, 10])
         self.assertEqual(result["runs"][0]["failed_tests"], [TEST_KEY])
+        self.assertEqual(result["runs"][1]["failed_jobs"], [JOB_PYLINT])
         self.assertEqual(result["runs"][1]["failed_tests"], [])
 
     def test_limit_and_branch_are_applied(self):

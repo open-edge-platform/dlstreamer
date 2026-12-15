@@ -63,6 +63,8 @@ triage cause says infrastructure stays "infrastructure" unless the diff clearly 
 regression should be investigated. You have not seen any images; never claim you did.
 - Do not speculate about package versions, releases or facts that are not in the input.
 - A test listed for several platforms has the same result on all of them: assess it once.
+- The ids (g1, t2, ...) are only for the "subject" field. In summary, reason and next_step never write an id: name \
+the job, the test or the platform instead, because the reader does not see the ids.
 - main_history, when present, says how often the same job or test failed on the base branch recently. A failure \
 that also happens there is unlikely to be caused by this PR unless the diff touches the failing component; one that \
 does not happen there makes the PR more likely. Answer "pre-existing" (not "infrastructure") when it fails on the \

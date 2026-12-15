@@ -219,6 +219,7 @@ def run(repo, pr, sha, patch_text, kind="autofix"):
     wanted = {comment_key(c) for c in comments}
 
     kept = set()
+    deleted = 0
     for existing in bot_comments(repo, pr, marker):
         key = comment_key(existing)
         if existing.get("line") is not None and key in wanted:
@@ -226,10 +227,13 @@ def run(repo, pr, sha, patch_text, kind="autofix"):
             continue
         try:
             triage._gh(["api", "--method", "DELETE", f"repos/{repo}/pulls/comments/{existing['id']}"])
+            deleted += 1
         except RuntimeError as exc:
             print(f"warning: cannot delete a stale suggestion: {exc}", file=sys.stderr)
 
     fresh = [c for c in comments if comment_key(c) not in kept]
+    print(f"suggest[{kind}]: {len(comments)} suggestion(s) wanted, {len(kept)} already posted, {deleted} stale deleted, "
+          f"{len(fresh)} new, {rest} outside the PR diff")
     if not fresh and not rest:
         return
     body = review_body(len(fresh), rest, kind)

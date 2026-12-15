@@ -13,10 +13,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import tempfile
 import urllib.parse
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import triage  # noqa: E402  pylint: disable=wrong-import-position,import-error
@@ -24,6 +26,8 @@ import triage  # noqa: E402  pylint: disable=wrong-import-position,import-error
 # pylint: disable=protected-access
 DEFAULT_RUNS = 5
 LISTED_RUNS = 20
+# Only platform jobs produce the functional test results artifacts.
+_PLATFORM_JOB_RE = re.compile(r"\] Build and [Tt]est")
 
 
 def list_runs(repo, workflow, branch, exclude_run, limit):
@@ -55,12 +59,14 @@ def failed_tests(repo, run_id):
 
 
 def collect(repo, workflow, branch, exclude_run, limit):
-    runs = []
-    for run in list_runs(repo, workflow, branch, exclude_run, limit):
+    def one(run):
         jobs = failed_jobs(repo, run["id"])
-        tests, flaky = failed_tests(repo, run["id"]) if jobs else ([], [])
-        runs.append({"id": run["id"], "sha": run["head_sha"], "failed_jobs": jobs, "failed_tests": tests, "flaky": flaky})
-    return {"branch": branch, "runs": runs}
+        tests, flaky = failed_tests(repo, run["id"]) if any(_PLATFORM_JOB_RE.search(j) for j in jobs) else ([], [])
+        return {"id": run["id"], "sha": run["head_sha"], "failed_jobs": jobs, "failed_tests": tests, "flaky": flaky}
+
+    listed = list_runs(repo, workflow, branch, exclude_run, limit)
+    with ThreadPoolExecutor(max_workers=max(1, len(listed))) as pool:
+        return {"branch": branch, "runs": list(pool.map(one, listed))}
 
 
 def summarize(history):

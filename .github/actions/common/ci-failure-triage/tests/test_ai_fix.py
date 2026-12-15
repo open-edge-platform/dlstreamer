@@ -269,6 +269,16 @@ class DetectAndCliTest(unittest.TestCase):
         self.assertIn("-    return missing_value", patch)
         self.assertIn("+    return None", patch)
 
+    def test_the_same_error_reported_twice_for_a_line_is_one_issue(self):
+        def twice(tool, repo, rel):
+            found = fake_pylint(tool, repo, rel)
+            return found + [dict(i, message=i["message"] + " (other inference)") for i in found]
+
+        with tempfile.TemporaryDirectory() as directory:
+            self.make_repo(directory)
+            issues = ai_fix.detect(directory, "main", runner=twice)
+        self.assertEqual([i["line"] for i in issues], [6])
+
     def test_missing_tools_are_reported(self):
         with tempfile.TemporaryDirectory() as directory:
             self.make_repo(directory)

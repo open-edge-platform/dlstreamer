@@ -95,7 +95,13 @@ def detect(repo, base, runner=None, missing=None):
         if not found:
             continue
         added = autofix.added_lines(repo, base, rel)
-        issues += [i for i in found if i["line"] in added][:MAX_ISSUES_PER_FILE]
+        seen, unique = set(), []
+        for item in found:
+            key = (item["line"], item["code"])
+            if item["line"] in added and key not in seen:
+                seen.add(key)
+                unique.append(item)
+        issues += unique[:MAX_ISSUES_PER_FILE]
     return issues[:MAX_ISSUES]
 
 
