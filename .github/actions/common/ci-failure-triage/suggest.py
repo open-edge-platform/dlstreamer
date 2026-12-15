@@ -23,7 +23,22 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import triage  # noqa: E402  pylint: disable=wrong-import-position,import-error
 
 # pylint: disable=protected-access
-MARKER = "<!-- dls-autofix-suggestion -->"
+KINDS = {
+    "autofix": {
+        "marker": "<!-- dls-autofix-suggestion -->",
+        "title": "\U0001F6E0 Automatic fixes (code style / license headers)",
+        "intro": "Automatic fix suggested by CI (code style or license header).",
+        "artifact": "autofix", "patch": "autofix.patch",
+    },
+    "ai": {
+        "marker": "<!-- dls-ai-fix-suggestion -->",
+        "title": "\U0001F916 AI-proposed fixes (advisory)",
+        "intro": "Fix proposed by an AI model. The failing check (pylint or shellcheck) passes with it, but review it "
+                 "before applying.",
+        "artifact": "ai-fix", "patch": "ai-fix.patch",
+    },
+}
+MARKER = KINDS["autofix"]["marker"]
 BOT_LOGIN = "github-actions[bot]"
 MAX_SUGGESTIONS = 20
 MAX_SUGGESTION_LINES = 100
@@ -113,12 +128,11 @@ def locate(hunk, ranges):
     return None
 
 
-def build_comment(path, first, last, new_lines):
+def build_comment(path, first, last, new_lines, kind="autofix"):
     longest = max((len(m) for line in new_lines for m in re.findall(r"`+", line)), default=0)
     ticks = "`" * max(3, longest + 1)
     body = "".join(f"{line}\n" for line in new_lines)
-    text = ("Automatic fix suggested by CI (code style or license header).\n\n"
-            f"{ticks}suggestion\n{body}{ticks}\n{MARKER}")
+    text = f"{KINDS[kind]['intro']}\n\n{ticks}suggestion\n{body}{ticks}\n{KINDS[kind]['marker']}"
     comment = {"path": path, "line": last, "side": "RIGHT", "body": text}
     if first < last:
         comment.update(start_line=first, start_side="RIGHT")
@@ -129,28 +143,29 @@ def comment_key(comment):
     return (comment["path"], comment.get("start_line") or comment["line"], comment["line"], comment["body"])
 
 
-def plan(hunks, ranges):
+def plan(hunks, ranges, kind="autofix"):
     """(comments, number of changes that cannot be shown as suggestions)."""
     comments, rest = [], 0
     for hunk in hunks:
         found = locate(hunk, ranges.get(hunk.path, ())) if len(comments) < MAX_SUGGESTIONS else None
         if found:
-            comments.append(build_comment(hunk.path, *found))
+            comments.append(build_comment(hunk.path, *found, kind=kind))
         else:
             rest += 1
     return comments, rest
 
 
-def review_body(count, rest):
-    paragraphs = [f"{MARKER}\n### \U0001F6E0 Automatic fixes (code style / license headers)"]
+def review_body(count, rest, kind="autofix"):
+    info = KINDS[kind]
+    paragraphs = [f"{info['marker']}\n### {info['title']}"]
     if count:
         paragraphs.append(f"{count} suggestion(s) below. To apply chosen ones in a single commit: open the "
                           "**Files changed** tab, click **Add suggestion to batch** on each of them, then "
                           "**Commit suggestions**.")
     if rest:
         paragraphs.append(f"{rest} more change(s) touch lines outside this PR's diff and cannot be shown as suggestions.")
-    paragraphs.append("To apply everything at once: download the `autofix` artifact from the CI run summary and run "
-                      "`git apply autofix.patch`.")
+    paragraphs.append(f"To apply everything at once: download the `{info['artifact']}` artifact from the CI run summary "
+                      f"and run `git apply {info['patch']}`.")
     return "\n\n".join(paragraphs) + "\n"
 
 
@@ -162,14 +177,14 @@ def pr_files(repo, pr):
     return _stream(f"repos/{repo}/pulls/{pr}/files?per_page=100", ".[] | {filename, patch}")
 
 
-def bot_comments(repo, pr):
-    jq = (f'.[] | select(.user.login == "{BOT_LOGIN}") | select(.body | contains("{MARKER}")) '
+def bot_comments(repo, pr, marker=MARKER):
+    jq = (f'.[] | select(.user.login == "{BOT_LOGIN}") | select(.body | contains("{marker}")) '
           "| {id, path, line, start_line, body}")
     return _stream(f"repos/{repo}/pulls/{pr}/comments?per_page=100", jq)
 
 
-def bot_review_bodies(repo, pr):
-    jq = f'.[] | select(.user.login == "{BOT_LOGIN}") | select(.body | contains("{MARKER}")) | {{body}}'
+def bot_review_bodies(repo, pr, marker=MARKER):
+    jq = f'.[] | select(.user.login == "{BOT_LOGIN}") | select(.body | contains("{marker}")) | {{body}}'
     return [item["body"] for item in _stream(f"repos/{repo}/pulls/{pr}/reviews?per_page=100", jq)]
 
 
@@ -196,14 +211,15 @@ def post_review(repo, pr, sha, body, comments):
             print(f"warning: suggestion for {comment['path']}:{comment['line']} rejected: {exc}", file=sys.stderr)
 
 
-def run(repo, pr, sha, patch_text):
+def run(repo, pr, sha, patch_text, kind="autofix"):
+    marker = KINDS[kind]["marker"]
     hunks = parse_patch(patch_text)
     ranges = diff_ranges(pr_files(repo, pr)) if hunks else {}
-    comments, rest = plan(hunks, ranges)
+    comments, rest = plan(hunks, ranges, kind)
     wanted = {comment_key(c) for c in comments}
 
     kept = set()
-    for existing in bot_comments(repo, pr):
+    for existing in bot_comments(repo, pr, marker):
         key = comment_key(existing)
         if existing.get("line") is not None and key in wanted:
             kept.add(key)
@@ -216,8 +232,8 @@ def run(repo, pr, sha, patch_text):
     fresh = [c for c in comments if comment_key(c) not in kept]
     if not fresh and not rest:
         return
-    body = review_body(len(fresh), rest)
-    if not fresh and body in bot_review_bodies(repo, pr):
+    body = review_body(len(fresh), rest, kind)
+    if not fresh and body in bot_review_bodies(repo, pr, marker):
         return
     post_review(repo, pr, sha, body, fresh)
 
@@ -228,6 +244,7 @@ def main(argv=None):
     parser.add_argument("--pr", required=True)
     parser.add_argument("--sha", required=True, help="head commit of the PR the patch was made against")
     parser.add_argument("--patch", required=True)
+    parser.add_argument("--kind", choices=sorted(KINDS), default="autofix")
     args = parser.parse_args(argv)
     if not args.pr.isdigit():
         parser.error("--pr must be a number")
@@ -240,7 +257,7 @@ def main(argv=None):
     except OSError:
         patch_text = ""
     try:
-        run(args.repo, args.pr, args.sha, patch_text)
+        run(args.repo, args.pr, args.sha, patch_text, args.kind)
     except RuntimeError as exc:
         print(f"warning: automatic fix suggestions failed: {exc}", file=sys.stderr)
     return 0

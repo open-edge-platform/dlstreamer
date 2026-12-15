@@ -99,6 +99,7 @@ class JobReport:
     findings: list = field(default_factory=list)
     later_failed: int = 0
     later_steps: list = field(default_factory=list)
+    main_history: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -110,6 +111,7 @@ class FailedTest:
     duration: str
     gt: dict | None = None
     framework: dict | None = None
+    main_history: dict = field(default_factory=dict)
 
     @property
     def platform(self):
@@ -888,6 +890,44 @@ def _problem(rep):
     return rep.findings[0].title if rep.findings else ""
 
 
+def history_text(history):
+    """One line on how often the same job or test failed on the base branch recently; empty without data."""
+    if not history or not history.get("runs"):
+        return ""
+    failed, runs = history.get("failed", 0), history["runs"]
+    if failed:
+        text = f"also failing on main: {failed} of the last {runs} runs" + (" (latest too)" if history.get("latest") else " (latest passed)")
+    else:
+        text = f"not failing on main (last {runs} runs)"
+    if history.get("flaky"):
+        text += f", flaky in {history['flaky']}"
+    return text
+
+
+def worst_history(items):
+    """History of the item that failed most often on the base branch."""
+    return max((i.main_history for i in items), key=lambda h: h.get("failed", 0), default={})
+
+
+def apply_history(reports, functional, summary):
+    """Attach the base-branch history (see history.py) to the job reports and the failed tests."""
+    runs = (summary or {}).get("runs") or 0
+    if not runs:
+        return
+    latest_jobs, latest_tests = set(summary.get("latest_failed_jobs", [])), set(summary.get("latest_failed_tests", []))
+    for rep in reports:
+        rep.main_history = {"failed": summary["jobs"].get(rep.name, 0), "runs": runs, "latest": rep.name in latest_jobs}
+    for failure in functional.failures:
+        key = f"{failure.test}|{failure.label}_{failure.mode}"
+        failure.main_history = {"failed": summary["tests"].get(key, 0), "runs": runs, "latest": key in latest_tests,
+                                "flaky": summary["flaky"].get(failure.test, 0)}
+
+
+def _history_note(history):
+    text = history_text(history)
+    return f"<br><sub>{_cell(text)}</sub>" if text else ""
+
+
 def _glance(reports):
     out = ["### At a glance", "", "| Job | Problem | Likely cause |", "|---|---|---|"]
     for rep in reports:
@@ -895,7 +935,8 @@ def _glance(reports):
         evidence = rep.findings[0].evidence if rep.findings else []
         if evidence and "functional test(s) failed" not in _problem(rep):
             problem += f"<br><sub>{_cell(_shorten(evidence[0], MAX_GLANCE_EVIDENCE))}</sub>"
-        out.append(f"| {cause_icon(rep.cause)} [{_cell(rep.name)}]({rep.url}) | {problem} | {_cell(rep.cause)} |")
+        out.append(f"| {cause_icon(rep.cause)} [{_cell(rep.name)}]({rep.url}) | {problem} | "
+                   f"{_cell(rep.cause)}{_history_note(rep.main_history)} |")
     return out + [""]
 
 
@@ -936,7 +977,7 @@ def _functional_section(functional):
             failed_in_mode = len({f.platform for f in functional.failures if f.test == failure.test
                                   and f.mode == failure.mode})
             total_in_mode = sum(1 for p in functional.platforms if f"_{failure.mode}_" in p)
-            scope = f"{failed_in_mode}/{total_in_mode} {failure.mode} platform(s)"
+            scope = f"{failed_in_mode}/{total_in_mode} {failure.mode} platform(s)" + _history_note(worst_history(members))
             gt = failure.gt
             icon, _label = verdict_style(gt)
             verdict = f"{icon} **{gt['verdict'].upper()}**" if gt else f"{icon} **NO REPORT**"
@@ -1132,6 +1173,16 @@ def post_comment(repo, pr, body_path, update_only):
 
 # --------------------------------------------------------------------------- main
 
+def load_history(path):
+    """Base-branch summary written by history.py; None when the file is missing or unusable."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError, TypeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def build(source, artifacts_dir):
     jobs = source.jobs()
     failed = [j for j in jobs if j.get("conclusion") in FAILED_CONCLUSIONS and not SELF_JOB_RE.search(j.get("name", ""))]
@@ -1245,6 +1296,7 @@ def main(argv=None):
     parser.add_argument("--ai-file", default="", help="AI assessment markdown for --post-only or --summary")
     parser.add_argument("--summary", action="store_true", help="skip the analysis, write triage-out/summary.md")
     parser.add_argument("--annotate", action="store_true", help="skip the analysis, print a ::warning annotation")
+    parser.add_argument("--history", default="", help="base-branch history JSON written by history.py")
     args = parser.parse_args(argv)
 
     if args.pr and not args.pr.isdigit():
@@ -1262,6 +1314,8 @@ def main(argv=None):
 
     source = DirSource(args.source_dir) if args.source_dir else GhSource(args.repo, args.run_id)
     reports, functional, omitted = build(source, args.artifacts_dir)
+    summary = load_history(args.history)
+    apply_history(reports, functional, summary)
 
     os.makedirs(args.out_dir, exist_ok=True)
     markdown = render(reports, functional, info, omitted)
@@ -1275,7 +1329,7 @@ def main(argv=None):
         with open(os.path.join(args.out_dir, name), "w", encoding="utf-8") as handle:
             handle.write(content)
     with open(os.path.join(args.out_dir, "triage.json"), "w", encoding="utf-8") as handle:
-        json.dump({"run": info, "omitted_derived_jobs": omitted, "jobs": [asdict(r) for r in reports],
+        json.dump({"run": info, "omitted_derived_jobs": omitted, "main_history": summary, "jobs": [asdict(r) for r in reports],
                    "functional": {"platforms": sorted(functional.platforms), "flaky": functional.flaky,
                                   "failures": [asdict(f) for f in functional.failures]}}, handle, indent=2)
 

@@ -172,6 +172,23 @@ class RunTest(unittest.TestCase):
         self.assertTrue(endpoint.endswith("/pulls/7/comments"))
         self.assertEqual(comment["commit_id"], SHA)
 
+    def test_ai_suggestions_have_their_own_marker_and_wording(self):
+        comment = suggest.build_comment("a.py", 3, 3, ["x"], kind="ai")
+        self.assertIn(suggest.KINDS["ai"]["marker"], comment["body"])
+        self.assertNotIn(suggest.KINDS["autofix"]["marker"], comment["body"])
+        self.assertIn("AI model", comment["body"])
+        body = suggest.review_body(1, 0, "ai")
+        self.assertIn("`ai-fix` artifact", body)
+        self.assertIn("git apply ai-fix.patch", body)
+
+    def test_each_kind_only_looks_at_its_own_comments(self):
+        queries = []
+        triage._gh = lambda args: queries.append(" ".join(args)) or ""  # pylint: disable=protected-access
+        suggest.bot_comments("o/r", "7", suggest.KINDS["ai"]["marker"])
+        suggest.bot_review_bodies("o/r", "7", suggest.KINDS["ai"]["marker"])
+        self.assertTrue(all(suggest.KINDS["ai"]["marker"] in q for q in queries))
+        self.assertTrue(all(suggest.KINDS["autofix"]["marker"] not in q for q in queries))
+
     def test_rejects_bad_arguments(self):
         with self.assertRaises(SystemExit):
             suggest.main(["--repo", "o/r", "--pr", "1; x", "--sha", SHA, "--patch", "p"])

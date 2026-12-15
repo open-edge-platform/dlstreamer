@@ -62,6 +62,9 @@ triage cause says infrastructure stays "infrastructure" unless the diff clearly 
 regression should be investigated. You have not seen any images; never claim you did.
 - Do not speculate about package versions, releases or facts that are not in the input.
 - A test listed for several platforms has the same result on all of them: assess it once.
+- main_history, when present, says how often the same job or test failed on the base branch recently. A failure \
+that also happens there is unlikely to be caused by this PR unless the diff touches the failing component; one that \
+does not happen there makes the PR more likely.
 - <changed_files> is the complete list of files changed by the PR unless it says it is truncated. The diff may be \
 truncated. Per failure group, evidence_files_changed_by_pr and evidence_files_not_changed_by_pr are computed facts: \
 use them instead of guessing from the diff text whether a file was changed.
@@ -164,6 +167,9 @@ def build_context(data, reports, changed=None, complete=True):
                           "evidence": [_short(line, 200) for line in f.evidence[:4]]}
                          for f in first.findings[:3]],
         })
+        history = triage.history_text(triage.worst_history(members))
+        if history:
+            groups[-1]["main_history"] = history
         if changed:
             paths = evidence_files(first)
             groups[-1]["evidence_files_changed_by_pr"] = [p for p in paths if p in changed][:8]
@@ -180,6 +186,10 @@ def build_context(data, reports, changed=None, complete=True):
         labels[tid] = f"{first['test']} ({', '.join(sorted({m['label'] for m in members}))}, {first['mode']})"
         tests.append({"id": tid, "test": first["test"], "platforms": sorted(f"{m['label']}_{m['mode']}" for m in members),
                       "verdict": gt.get("verdict", "none"), "details": _short(gt.get("details", ""), 300)})
+        history = triage.history_text(max((m.get("main_history") or {} for m in members),
+                                          key=lambda h: h.get("failed", 0)))
+        if history:
+            tests[-1]["main_history"] = history
     return {"groups": groups, "tests": tests}, labels
 
 
