@@ -34,4 +34,4 @@ filesrc location=${VIDEO_FILE_4} ! decodebin3 ! \
     gvadetect model=${MODEL_FILE} device=GPU pre-process-backend=va model-instance-id=inf0 batch-size=4 ! queue ! gvawatermark ! gvafpscounter ! comp.sink_3
 ```
 
-![image](gstreamer_compositor_dls_4outputs.png)
+![image](../_images/gstreamer_compositor_dls_4outputs.png)

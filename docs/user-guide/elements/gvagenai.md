@@ -75,7 +75,7 @@ this backend.
 The diagram below shows the high-level architecture of how a chunk of frames flows
 from `gvagenai` through the `openai-http` backend to the remote server:
 
-![openai-http backend architecture diagram](http-backend-diagram.png)
+![openai-http backend architecture diagram](../_images/http-backend-diagram.png)
 
 ### Model Sharing
 
