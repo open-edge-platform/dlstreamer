@@ -191,33 +191,35 @@ void ImageInferenceAsync::SubmitImage(IFrameBase::Ptr frame,
         std::lock_guard<std::mutex> lock(_pending_submits_mutex);
         ++_pending_submits;
     }
-    // If schedule() throws (e.g. bad_alloc), no task exists to undo the count or return the image, so undo both here.
-    // Once the task is queued, schedule() cannot throw any more.
-    auto unschedule = makeScopeGuard([this, dst_image, count_finished] {
+    try {
+        _thread_pool->schedule([this, dst_image, f = std::move(frame), input_preprocessors, count_finished]() {
+            // Counts the task as finished however it ends, and only after a failed frame has been reported.
+            auto finished = makeScopeGuard([count_finished] { count_finished(); });
+            // Keep a reference: SubmitInference takes the frame, and a failed frame must still be reported downstream.
+            IFrameBase::Ptr failed = f;
+            std::string error;
+            try {
+                SubmitInference(dst_image, std::move(f), input_preprocessors);
+                return;
+            } catch (const std::exception &e) {
+                error = Utils::createNestedErrorMsg(e);
+            } catch (...) { // never a forced unwind: the pool joins its threads, it does not cancel them
+                error = "unknown exception";
+            }
+            // No infer request will ever complete for this frame. Report it as failed so that the element pushes its
+            // buffer; otherwise it stays pending forever and holds back every later frame of the element.
+            GVA_ERROR("Submitting a frame for inference failed, the frame is passed on without results: %s",
+                      error.c_str());
+            if (_error_handler && !_destroying)
+                _error_handler({failed});
+        });
+    } catch (...) {
+        // No task was queued (e.g. bad_alloc), so nothing else will undo the count or return the image. Once the task
+        // is queued, schedule() cannot throw any more.
         count_finished();
         _va_image_pool->ReleaseBuffer(dst_image);
-    });
-    _thread_pool->schedule([this, dst_image, f = std::move(frame), input_preprocessors, count_finished]() {
-        // Counts the task as finished however it ends, and only after a failed frame has been reported.
-        auto finished = makeScopeGuard([count_finished] { count_finished(); });
-        // Keep a reference: SubmitInference takes the frame, and a failed frame must still be reported downstream.
-        IFrameBase::Ptr failed = f;
-        std::string error;
-        try {
-            SubmitInference(dst_image, std::move(f), input_preprocessors);
-            return;
-        } catch (const std::exception &e) {
-            error = Utils::createNestedErrorMsg(e);
-        } catch (...) { // never a forced unwind: the pool joins its threads, it does not cancel them
-            error = "unknown exception";
-        }
-        // No infer request will ever complete for this frame. Report it as failed so that the element pushes its
-        // buffer; otherwise it stays pending forever and holds back every later frame of the element.
-        GVA_ERROR("Submitting a frame for inference failed, the frame is passed on without results: %s", error.c_str());
-        if (_error_handler && !_destroying)
-            _error_handler({failed});
-    });
-    unschedule.disable();
+        std::throw_with_nested(std::runtime_error("Unable to schedule VA-API pre-processing"));
+    }
 }
 
 const std::string &ImageInferenceAsync::GetModelName() const {
