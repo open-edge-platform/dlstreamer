@@ -534,8 +534,11 @@ jobs:
           done
 
           # Merge retry results into the final report; no retries - final report isn't produced, initial is used as-is
+          # merge_retry_reports.py belongs to the pipeline tests, so run it with their venv: pipeline_test/entry_point.sh
+          # creates it with uv from pipeline_test/requirements.txt (which has openpyxl). The tests above already created it.
+          PIPELINE_TEST_PYTHON=/tmp/dlstreamer-pipeline-test-venv/bin/python
           if [ "${#RETRY_XLSX_REPORTS[@]}" -gt 0 ]; then
-            if ! python3 ./pipeline_test/regression_test/merge_retry_reports.py \
+            if ! "$PIPELINE_TEST_PYTHON" ./pipeline_test/regression_test/merge_retry_reports.py \
                 --base "${REPORT_BASE}_initial.xlsx" \
                 --retries "${RETRY_XLSX_REPORTS[@]}" \
                 --output "${REPORT_BASE}_final.xlsx"; then
