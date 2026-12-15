@@ -978,7 +978,9 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           python3 .github/actions/common/ci-failure-triage/suggest.py \
-            --repo "$REPO" --pr "$PR_NUMBER" --sha "$HEAD_SHA" --patch triage-input/autofix/autofix.patch by job completion time, so this one is last; the annotation shows up at the top of the run page.
+            --repo "$REPO" --pr "$PR_NUMBER" --sha "$HEAD_SHA" --patch triage-input/autofix/autofix.patch
+
+      # Job summaries are ordered by job completion time, so this one is last; the annotation shows up at the top of the run page.
       - name: Write job summary
         if: ${{ !cancelled() }}
         continue-on-error: true
