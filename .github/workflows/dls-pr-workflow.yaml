@@ -784,6 +784,8 @@ jobs:
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
+      actions: read
+      pull-requests: write
     uses: ./.github/workflows/dls-ci-assistant.yaml
     with:
       mode: fixes
