@@ -1415,7 +1415,9 @@ gboolean gva_base_inference_set_caps(GstBaseTransform *trans, GstCaps *incaps, G
     gst_video_info_from_caps(&video_info, incaps);
     CapsFeature caps_feature = get_caps_feature(incaps);
 
-    // if DMA_DRM format detected, convert to 'traditional' video format
+    // if DMA_DRM format detected, convert to 'traditional' video format and keep the DRM modifier (e.g. tiling),
+    // which the video info cannot hold
+    uint64_t drm_modifier = 0;
     if (gst_video_is_dma_drm_caps(incaps)) {
         GstVideoInfoDmaDrm dma_info;
 
@@ -1424,6 +1426,8 @@ gboolean gva_base_inference_set_caps(GstBaseTransform *trans, GstCaps *incaps, G
 
         if (!gst_video_info_dma_drm_to_video_info(&dma_info, &video_info))
             return FALSE;
+
+        drm_modifier = dma_info.drm_modifier;
     }
 
     // Check if the caps are compatible with the device
@@ -1461,7 +1465,8 @@ gboolean gva_base_inference_set_caps(GstBaseTransform *trans, GstCaps *incaps, G
     // stop() drops the buffer mapper and the upstream devices, so initialize again after a restart:
     // upstream may also be on another device now.
     if (base_inference->inference && base_inference->priv->buffer_mapper && base_inference->info &&
-        gst_video_info_is_equal(base_inference->info, &video_info) && base_inference->caps_feature == caps_feature) {
+        gst_video_info_is_equal(base_inference->info, &video_info) && base_inference->caps_feature == caps_feature &&
+        base_inference->priv->drm_modifier == drm_modifier) {
         // We alredy have an inference model instance.
         return TRUE;
     }
@@ -1478,6 +1483,7 @@ gboolean gva_base_inference_set_caps(GstBaseTransform *trans, GstCaps *incaps, G
     }
     base_inference->info = gst_video_info_copy(&video_info);
     base_inference->caps_feature = caps_feature;
+    base_inference->priv->drm_modifier = drm_modifier;
 
     base_inference->priv->buffer_mapper.reset();
 
@@ -1549,7 +1555,7 @@ gboolean gva_base_inference_set_caps(GstBaseTransform *trans, GstCaps *incaps, G
 #else
         base_inference->priv->buffer_mapper =
             BufferMapperFactory::createMapper(base_inference->inference->GetInferenceMemoryType(), base_inference->info,
-                                              base_inference->priv->va_display);
+                                              base_inference->priv->va_display, base_inference->priv->drm_modifier);
 #endif
 
         if (!base_inference->priv->buffer_mapper)
@@ -1724,6 +1730,9 @@ gboolean gva_base_inference_stop(GstBaseTransform *trans) {
         self->priv->va_display.reset();
         self->priv->d3d11_device.reset();
         self->priv->d3d12_device.reset();
+        // a restarted element gets a fresh failure window and its warnings back
+        self->priv->consecutive_frame_sync_failures = 0;
+        self->priv->frame_sync_failures = 0;
     }
 
     return TRUE;
@@ -1738,6 +1747,8 @@ gboolean gva_base_inference_sink_event(GstBaseTransform *trans, GstEvent *event)
         if (base_inference->inference && (event->type == GST_EVENT_EOS || event->type == GST_EVENT_FLUSH_STOP) &&
             base_inference->frame_num > 0) {
             base_inference->inference->FlushInference();
+            // frames the completion thread left behind for a blocked output must go out before the event does
+            base_inference->inference->DrainOutput(base_inference, /*wait_all=*/true);
         }
     } catch (const std::exception &e) {
         GST_ELEMENT_ERROR(base_inference, CORE, EVENT, ("base_inference failed while handling sink"),
@@ -1768,6 +1779,15 @@ GstFlowReturn gva_base_inference_transform_ip(GstBaseTransform *trans, GstBuffer
         GST_ELEMENT_ERROR(base_inference, STREAM, FAILED, ("base_inference failed on frame processing"),
                           ("%s", Utils::createNestedErrorMsg(e).c_str()));
         status = GST_FLOW_ERROR;
+        // No later frame of this element will come to deliver its completed frames (the failed one included, once its
+        // regions not submitted are taken off its count). Left in the queue of a shared instance, they would be pushed
+        // by another stream's completion thread later: after a restart of this element, or after it is gone.
+        try {
+            base_inference->inference->DrainOutput(base_inference);
+        } catch (const std::exception &drain_error) {
+            GST_WARNING_OBJECT(base_inference, "Failed to deliver the completed frames after the error: %s",
+                               Utils::createNestedErrorMsg(drain_error).c_str());
+        }
     }
 
     return status;

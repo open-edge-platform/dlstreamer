@@ -172,6 +172,9 @@ void ImageInferenceAsync::SubmitImage(IFrameBase::Ptr frame,
             *frame->GetImage(), *dst_image,
             getImagePreProcInfo(input_preprocessors), // contain operations order for Custom Image PreProcessing
             frame->GetImageTransformationParams());
+    } catch (const FrameSyncError &) {
+        _va_image_pool->ReleaseBuffer(dst_image);
+        throw; // kept as is: the element skips the frame instead of failing
     } catch (std::exception &) {
         _va_image_pool->ReleaseBuffer(dst_image);
         std::throw_with_nested(std::runtime_error("Unable to convert image using VA-API"));
@@ -180,16 +183,20 @@ void ImageInferenceAsync::SubmitImage(IFrameBase::Ptr frame,
     dst_image->sync = _thread_pool->schedule([this, dst_image, f = std::move(frame), input_preprocessors]() {
         // Keep a reference: SubmitInference takes the frame, and a failed frame must still be reported downstream.
         IFrameBase::Ptr failed = f;
+        std::string error;
         try {
             SubmitInference(dst_image, std::move(f), input_preprocessors);
+            return;
         } catch (const std::exception &e) {
-            // No infer request will ever complete for this frame. Report it as failed so that the element pushes its
-            // buffer; otherwise it stays pending forever and holds back every later frame of the element.
-            GVA_ERROR("Submitting a frame for inference failed, the frame is passed on without results: %s",
-                      Utils::createNestedErrorMsg(e).c_str());
-            if (_error_handler && !_destroying)
-                _error_handler({failed});
+            error = Utils::createNestedErrorMsg(e);
+        } catch (...) { // never a forced unwind: the pool joins its threads, it does not cancel them
+            error = "unknown exception";
         }
+        // No infer request will ever complete for this frame. Report it as failed so that the element pushes its
+        // buffer; otherwise it stays pending forever and holds back every later frame of the element.
+        GVA_ERROR("Submitting a frame for inference failed, the frame is passed on without results: %s", error.c_str());
+        if (_error_handler && !_destroying)
+            _error_handler({failed});
     });
 }
 
@@ -236,6 +243,15 @@ std::map<std::string, GstStructure *> ImageInferenceAsync::GetModelInfoPostproc(
 
 bool ImageInferenceAsync::IsQueueFull() {
     return _inference->IsQueueFull();
+}
+
+uint64_t ImageInferenceAsync::GetPartialBatchId() {
+    return _inference->GetPartialBatchId();
+}
+
+// Frames still queued here are not in the batch yet; they go into the next one.
+void ImageInferenceAsync::StartPartialBatch(uint64_t batch_id) {
+    _inference->StartPartialBatch(batch_id);
 }
 
 void ImageInferenceAsync::Flush() {
