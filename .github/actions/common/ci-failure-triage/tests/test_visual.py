@@ -92,6 +92,20 @@ class BuildTest(unittest.TestCase):
         self.assertNotIn("a&b", page)
         self.assertEqual(page.count("<img"), 1)
 
+    def test_budget_is_shared_without_linking_empty_sections(self):
+        names = ("first", "second", "third")
+        for name in names:
+            make_report(self.root, name, "ARL_on_host_ubuntu24", [1, 2, 3, 4])
+        functional = self.functional(*(failure(name) for name in names))
+        original = visual_report.MAX_TOTAL_BYTES
+        self.addCleanup(setattr, visual_report, "MAX_TOTAL_BYTES", original)
+        for capacity, expected in ((8, [3, 3, 2]), (2, [1, 1])):
+            with self.subTest(capacity=capacity):
+                visual_report.MAX_TOTAL_BYTES = len(PNG) * capacity
+                page, anchors = visual_report.build(functional, self.root)
+                self.assertEqual([part.count("<img") for part in page.split("<section ")[1:]], expected)
+                self.assertEqual(list(anchors), [f"{name}|ARL_on_host" for name in names[:len(expected)]])
+
     def test_total_size_budget_is_respected(self):
         make_report(self.root, "yolo11s_CPU", "ARL_on_host_ubuntu24", [1, 2, 3])
         original = visual_report.MAX_TOTAL_BYTES

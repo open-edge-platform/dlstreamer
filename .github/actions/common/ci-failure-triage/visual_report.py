@@ -36,7 +36,7 @@ body{font-family:Segoe UI,Arial,sans-serif;margin:24px;max-width:1200px;color:#2
 h1{font-size:22px}h2{font-size:18px;margin-top:32px;border-top:1px solid #ddd;padding-top:16px}
 .badge{color:#fff;border-radius:4px;padding:2px 8px;font-size:13px;margin-left:8px}
 .frame{margin:16px 0}.frame img{max-width:100%;border:1px solid #ccc}.cap{font-size:13px;color:#444}
-.legend b.gt{color:#009600}.legend b.pred{color:#e60000}.note{color:#555;font-size:13px}
+.legend b.gt{color:#009600}.legend b.pred{color:#e60000}
 """
 
 
@@ -77,8 +77,37 @@ def caption(entry):
     return " · ".join(parts)
 
 
-def section(anchor, members, frames, budget):
-    """HTML of one failure group; `budget` is a one-item list with the bytes still allowed for images."""
+def _take_frame(candidates, selected, remaining):
+    for entry, path in candidates:
+        size = os.path.getsize(path)
+        if 0 < size <= min(MAX_FRAME_BYTES, remaining):
+            selected.append((entry, path))
+            return size
+    return 0
+
+
+def select_frames(ordered, artifacts_dir):
+    """Give each group a turn before spending the remaining PNG budget on extra frames."""
+    groups = []
+    remaining = MAX_TOTAL_BYTES
+    for members in ordered:
+        for member in sorted(members, key=lambda item: item.platform):
+            directory = os.path.join(artifacts_dir, REPORTS_ARTIFACT, member.test, member.platform)
+            candidates = iter(frame_entries(directory))
+            selected = []
+            remaining -= _take_frame(candidates, selected, remaining)
+            if selected:
+                groups.append((members, candidates, selected))
+                break
+        if len(groups) == MAX_SECTIONS or not remaining:
+            break
+    for _ in range(MAX_FRAMES_PER_TEST - 1):
+        for _, candidates, selected in groups:
+            remaining -= _take_frame(candidates, selected, remaining)
+    return [(members, selected) for members, _, selected in groups]
+
+
+def section(anchor, members, frames):
     first = members[0]
     verdict = (first.gt or {}).get("verdict", "none")
     color = BADGE_COLORS.get(verdict, "#757575")
@@ -88,19 +117,11 @@ def section(anchor, members, frames, budget):
            f'{html.escape(verdict.upper())}</span></h2>',
            f"<p>Platforms: {html.escape(platforms)}</p>",
            f"<p>{html.escape((first.gt or {}).get('details', ''))}</p>"]
-    shown = 0
     for entry, path in frames:
-        size = os.path.getsize(path)
-        if size > MAX_FRAME_BYTES or size > budget[0]:
-            continue
         with open(path, "rb") as handle:
             data = base64.b64encode(handle.read()).decode("ascii")
-        budget[0] -= size
-        shown += 1
         out.append(f'<div class="frame"><img alt="frame" src="data:image/png;base64,{data}">'
                    f'<div class="cap">{html.escape(caption(entry))}</div></div>')
-    if not shown:
-        out.append('<p class="note">The frames did not fit into this report; see the diff report artifact.</p>')
     out.append("</section>")
     return "\n".join(out)
 
@@ -113,20 +134,10 @@ def build(functional, artifacts_dir):
             groups.setdefault(triage.failure_group_key(failure.test, failure.mode, failure.gt), []).append(failure)
     ordered = sorted(groups.values(), key=lambda g: (triage._verdict_rank(g[0]), g[0].test, g[0].platform))
 
-    budget, sections, toc, anchors = [MAX_TOTAL_BYTES], [], [], {}
-    for members in ordered:
-        if len(sections) == MAX_SECTIONS:
-            break
-        frames = []
-        for member in sorted(members, key=lambda m: m.platform):
-            directory = os.path.join(artifacts_dir, REPORTS_ARTIFACT, member.test, member.platform)
-            frames = frame_entries(directory)
-            if frames:
-                break
-        if not frames:
-            continue
+    sections, toc, anchors = [], [], {}
+    for members, frames in select_frames(ordered, artifacts_dir):
         anchor = f"visual-{len(sections) + 1}"
-        sections.append(section(anchor, members, frames, budget))
+        sections.append(section(anchor, members, frames))
         toc.append(f'<li><a href="#{anchor}">{html.escape(members[0].test)}</a> '
                    f'({html.escape(", ".join(sorted({m.platform for m in members})))})</li>')
         for member in members:
