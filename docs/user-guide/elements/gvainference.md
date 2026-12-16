@@ -1,3 +1,11 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Describes the gvainference element, which runs deep learning inference on video using any model with RGB or BGR input, including the Windows D3D11 and D3D12 pre-processing options.
+   :keywords: DL Streamer, gvainference, deep learning inference, pre-process-backend, inference-interval, model-instance-id, batch-size, D3D11, D3D12
+```
+hide_directive-->
+
 # gvainference
 
 Runs deep learning inference using any model with RGB or BGR input.
@@ -7,7 +15,7 @@ On Windows, the element also accepts `video/x-raw(memory:D3D11Memory)` and
 from the Linux listing below:
 
 - `pre-process-backend` accepts `ie`, `opencv`, `d3d11`, `d3d11-surface-sharing`,
-  `d3d12` and `d3d12-surface-sharing`. If it is not set, both D3D memory types are
+  `d3d12`, and `d3d12-surface-sharing`. If it is not set, both D3D memory types are
   accepted and the backend is selected from the negotiated memory:
   `d3d12-surface-sharing` or `d3d11-surface-sharing` on GPU, `d3d12` or `d3d11` on
   NPU, and `ie` for system memory. A `d3d11` backend accepts only D3D11Memory, a `d3d12` backend
@@ -175,13 +183,13 @@ Element Properties:
                         Boolean. Default: true
 ```
 
-## Changing properties at runtime
+## Changing Properties at Runtime
 
 `inference-interval` can be changed while the pipeline is running, with `g_object_set()` or
 `Gst.Element.set_property()` from any thread, and applies from the next frame without a restart. It is the only
 property that `gst-inspect-1.0` marks as "changeable in NULL, READY, PAUSED or PLAYING state". Any other property is
 refused once the element has started: the value is not changed and a warning is logged. The `set-runtime-property`
-action signal returns the status of a change, see [gvadetect](gvadetect.md#changing-properties-at-runtime).
+action signal returns the status of a change. See [gvadetect](gvadetect.md#changing-properties-at-runtime).
 
 When elements share a model (same `model-instance-id`), an element that has no `inference-interval` of its own takes
 the one of the element that defines the model. An interval that was set explicitly, before the start or while running,
