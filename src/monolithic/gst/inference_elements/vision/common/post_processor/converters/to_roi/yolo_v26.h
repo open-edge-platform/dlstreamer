@@ -47,6 +47,14 @@ const int YOLOV26_OFFSET_X2 = 2; // x coordinate of the bottom right corner of t
 const int YOLOV26_OFFSET_Y2 = 3; // y coordinate of the bottom right corner of the bounding box
 const int YOLOV26_OFFSET_BS = 4; // confidence of detection box
 const int YOLOV26_OFFSET_L = 5;  // labels
+const int YOLOV26_OFFSET_TASK = 6; // first task specific value: angle, keypoints or mask coefficients
+
+const int YOLOV26_KEYPOINT_SIZE = 3;         // values per keypoint: x, y, score
+const int YOLOV26_KEYPOINT_OFFSET_X = 0;     // x coordinate of the keypoint
+const int YOLOV26_KEYPOINT_OFFSET_Y = 1;     // y coordinate of the keypoint
+const int YOLOV26_KEYPOINT_OFFSET_SCORE = 2; // keypoint detection confidence
+
+const size_t YOLOV26_MASK_DOWNSCALE = 4; // masks have 1/4 of the model input resolution
 
 class YOLOv26ObbConverter : public YOLOv26Converter {
   public:
