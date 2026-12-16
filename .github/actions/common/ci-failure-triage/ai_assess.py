@@ -141,7 +141,7 @@ def _only_functional(report):
 
 
 def build_context(data, reports, changed=None, complete=True):
-    """Failure groups (same root cause = one group) and failed tests, with ids the model must use.
+    """Group failures with the same cause and base-branch history, with ids the model must use.
 
     With `changed` (set of files changed by the PR) each group also says which files named in its evidence the PR
     touches; the "not changed" list is only given when the changed-files list is complete.
@@ -150,7 +150,7 @@ def build_context(data, reports, changed=None, complete=True):
     for rep in reports:
         if _only_functional(rep):
             continue
-        key = triage.group_key(rep) or f"job:{rep.name}"
+        key = (triage.group_key(rep) or f"job:{rep.name}", triage.history_text(rep.main_history))
         if key not in grouped:
             grouped[key] = []
             order.append(key)
@@ -171,7 +171,7 @@ def build_context(data, reports, changed=None, complete=True):
                           "evidence": [_short(line, 200) for line in f.evidence[:4]]}
                          for f in first.findings[:3]],
         })
-        history = triage.history_text(triage.worst_history(members))
+        history = key[1]
         if history:
             groups[-1]["main_history"] = history
         if changed:
@@ -182,16 +182,16 @@ def build_context(data, reports, changed=None, complete=True):
 
     merged = {}
     for failure in (data.get("functional") or {}).get("failures", []):
-        merged.setdefault(triage.failure_group_key(failure["test"], failure["mode"], failure.get("gt")), []).append(failure)
+        cause = triage.failure_group_key(failure["test"], failure["mode"], failure.get("gt"))
+        history = triage.history_text(failure.get("main_history") or {})
+        merged.setdefault((cause, history), []).append(failure)
     tests = []
-    for index, members in enumerate(list(merged.values())[:MAX_TESTS], 1):
+    for index, ((_, history), members) in enumerate(list(merged.items())[:MAX_TESTS], 1):
         first, tid = members[0], f"t{index}"
         gt = first.get("gt") or {}
         labels[tid] = f"{first['test']} ({', '.join(sorted({m['label'] for m in members}))}, {first['mode']})"
         tests.append({"id": tid, "test": first["test"], "platforms": sorted(f"{m['label']}_{m['mode']}" for m in members),
                       "verdict": gt.get("verdict", "none"), "details": _short(gt.get("details", ""), 300)})
-        history = triage.history_text(max((m.get("main_history") or {} for m in members),
-                                          key=lambda h: h.get("failed", 0)))
         if history:
             tests[-1]["main_history"] = history
     return {"groups": groups, "tests": tests}, labels

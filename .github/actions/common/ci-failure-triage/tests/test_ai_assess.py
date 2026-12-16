@@ -91,6 +91,17 @@ class PrCorrelationTest(unittest.TestCase):
         finding = triage.Finding("scan", title, evidence)
         return triage.JobReport(name, "u", "step", "u", "1", "Problem in the change or its tests", [finding])
 
+    def test_same_failure_with_different_platform_history_stays_separate(self):
+        reports = [self.report("APT 404", [], name=label) for label in ("PTL", "ARL")]
+        reports[0].main_history = {"runs": 5, "failed": 2, "latest": True}
+        reports[1].main_history = {"runs": 5, "failed": 0}
+        failures = [{"test": "yolo", "mode": "on_host", "label": report.name, "main_history": report.main_history}
+                    for report in reports]
+        context, _ = ai_assess.build_context({"functional": {"failures": failures}}, reports)
+        for subjects in (context["groups"], context["tests"]):
+            self.assertEqual([subject["main_history"] for subject in subjects],
+                             [triage.history_text(report.main_history) for report in reports])
+
     def test_repo_relative_handles_gcc_msvc_and_relative_paths(self):
         cases = {
             "/home/runner/work/dlstreamer/dlstreamer/dlstreamer-repo/src/monolithic/gst/common/a.cpp":
