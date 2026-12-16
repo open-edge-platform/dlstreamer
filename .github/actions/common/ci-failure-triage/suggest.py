@@ -6,7 +6,7 @@
 """Post the autofix patch as GitHub review suggestions.
 
 A suggestion can only sit on lines that are part of the PR diff. Changes elsewhere stay in the
-patch (artifact `autofix`) and the review body says how to apply it. Earlier suggestions of the
+patch (artifact `DLS_ci-fixes`) and the review body says how to apply it. Earlier suggestions of the
 bot are kept when unchanged and deleted when they are stale, so reruns do not pile up comments.
 """
 from __future__ import annotations
@@ -28,14 +28,14 @@ KINDS = {
         "marker": "<!-- dls-autofix-suggestion -->",
         "title": "\U0001F6E0 Automatic fixes (code style / license headers)",
         "intro": "Automatic fix suggested by CI (code style or license header).",
-        "artifact": "autofix", "patch": "autofix.patch",
+        "patch": "autofix.patch",
     },
     "ai": {
         "marker": "<!-- dls-ai-fix-suggestion -->",
         "title": "\U0001F916 AI-proposed fixes (advisory)",
         "intro": "Fix proposed by an AI model. The failing check (pylint or shellcheck) passes with it, but review it "
                  "before applying.",
-        "artifact": "ai-fix", "patch": "ai-fix.patch",
+        "patch": "ai-fix.patch",
     },
 }
 MARKER = KINDS["autofix"]["marker"]
@@ -164,8 +164,8 @@ def review_body(count, rest, kind="autofix"):
                           "**Commit suggestions**.")
     if rest:
         paragraphs.append(f"{rest} more change(s) touch lines outside this PR's diff and cannot be shown as suggestions.")
-    paragraphs.append(f"To apply everything at once: download the `{info['artifact']}` artifact from the CI run summary "
-                      f"and run `git apply {info['patch']}`.")
+    paragraphs.append("To apply all fixes from this review, download the `DLS_ci-fixes` artifact from the CI run summary, "
+                      f"extract `{info['patch']}` into the repository root and run `git apply {info['patch']}`.")
     return "\n\n".join(paragraphs) + "\n"
 
 

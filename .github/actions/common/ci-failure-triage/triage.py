@@ -1064,7 +1064,7 @@ def render_comment(reports, functional, info, omitted, visual=None):
         out += [f"Frames of the failed functional tests (groundtruth vs test output): [visual report]({visual['url']}).", ""]
     where = f"[run summary]({info['run_url']})" if info.get("run_url") else "run summary"
     out.append(f"Evidence, GT details and next steps: {where} (job \"CI failure triage\") "
-               "and the `ci-failure-triage` artifact.")
+               "and the `DLS_ci-failure-triage` artifact.")
     return "\n".join(out) + "\n"
 
 

@@ -178,7 +178,10 @@ class RunTest(unittest.TestCase):
         self.assertNotIn(suggest.KINDS["autofix"]["marker"], comment["body"])
         self.assertIn("AI model", comment["body"])
         body = suggest.review_body(1, 0, "ai")
-        self.assertIn("`ai-fix` artifact", body)
+        self.assertIn("`DLS_ci-fixes` artifact", body)
+        automatic = suggest.review_body(1, 0)
+        self.assertIn("`DLS_ci-fixes` artifact", automatic)
+        self.assertIn("git apply autofix.patch", automatic)
         self.assertIn("git apply ai-fix.patch", body)
 
     def test_each_kind_only_looks_at_its_own_comments(self):

@@ -1,0 +1,327 @@
+name: "[DLS] CI assistant"
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: "fixes or triage"
+        required: true
+        type: string
+      has-failures:
+        description: "At least one upstream CI job failed"
+        type: boolean
+        default: false
+    secrets:
+      COPILOT_GITHUB_TOKEN:
+        required: false
+permissions: {}
+
+jobs:
+# -------------------------------------------------------- AUTOFIX ----------------------------------------------------------------
+  # Read-only: prepares a patch (clang-format, license headers); the triage job turns it into review suggestions.
+  fixes:
+    name: "DLS AUTOFIX: style, licenses and AI suggestions"
+    if: inputs.mode == 'fixes' && github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    runs-on: dlstreamer
+    timeout-minutes: 30
+    continue-on-error: true
+    env:
+      RUN_AI: ${{ github.event.pull_request.head.repo.fork != true && vars.CI_AI_FIX_DISABLED != 'true' }}
+    steps:
+      - name: Reset fix outputs
+        run: rm -rf ci-fixes ai-fix
+
+      - name: Check out the PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # 7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: dlstreamer-repo
+
+      - name: Install clang-format
+        continue-on-error: true
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y clang-format
+
+      - name: Prepare automatic fixes
+        continue-on-error: true
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          mkdir -p ci-fixes
+          python3 dlstreamer-repo/.github/actions/common/ci-failure-triage/autofix.py \
+            --repo-dir dlstreamer-repo --base "origin/${BASE_REF}" --out ci-fixes/autofix.patch
+
+      - name: Restore the original PR head for AI fixes
+        if: env.RUN_AI == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # 7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: dlstreamer-repo
+
+      - name: Install pylint and shellcheck
+        if: env.RUN_AI == 'true'
+        continue-on-error: true
+        run: |
+          python -m pip install --upgrade pip
+          pip install pylint==4.0.8
+          sudo apt-get install -y shellcheck
+
+      - name: Find errors on lines added by the PR
+        if: env.RUN_AI == 'true'
+        id: detect
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          python3 dlstreamer-repo/.github/actions/common/ci-failure-triage/ai_fix.py detect \
+            --repo-dir dlstreamer-repo --base "origin/${BASE_REF}" --out ai-fix/detect.json
+
+      - name: Set up Node.js for the AI fixes
+        if: steps.detect.outputs.issues > 0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+
+      - name: Install Copilot CLI
+        if: steps.detect.outputs.issues > 0
+        working-directory: dlstreamer-repo/.github/actions/common/pr-descriptor
+        run: npm ci
+
+      - name: Ask the model for fixes
+        if: steps.detect.outputs.issues > 0
+        continue-on-error: true
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+          COPILOT_ALLOW_PROCESS_SPAWN: "0"
+          MODEL: ${{ vars.CI_TRIAGE_AI_MODEL || vars.PR_DESCRIPTOR_MODEL }}
+        run: |
+          python3 dlstreamer-repo/.github/actions/common/ci-failure-triage/ai_fix.py propose \
+            --repo-dir dlstreamer-repo --detect ai-fix/detect.json --out ai-fix/proposals.json \
+            --copilot-bin dlstreamer-repo/.github/actions/common/pr-descriptor/node_modules/.bin/copilot ${MODEL:+--model "$MODEL"}
+
+      - name: Keep the fixes that the tools confirm
+        if: steps.detect.outcome == 'success'
+        run: |
+          python3 dlstreamer-repo/.github/actions/common/ci-failure-triage/ai_fix.py validate \
+            --repo-dir dlstreamer-repo --proposals ai-fix/proposals.json --patch ai-fix/ai-fix.patch \
+            --report ai-fix/report.json
+          mv ai-fix/ai-fix.patch ci-fixes/
+          mv ai-fix ci-fixes/
+
+      - name: Upload CI fixes
+        if: ${{ !cancelled() && hashFiles('ci-fixes/*.patch') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: DLS_ci-fixes
+          path: ci-fixes
+          overwrite: true
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Clean up
+        if: always()
+        run: |
+          sudo rm -rf dlstreamer-repo ai-fix ci-fixes
+
+# -------------------------------------------------------- FAILURE TRIAGE ---------------------------------------------------------
+  triage:
+    name: "CI failure triage"
+    if: inputs.mode == 'triage' && !cancelled()
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    runs-on: dlstreamer
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - name: Check out triage tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # 7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+
+      - name: Reset the triage inputs and outputs
+        run: rm -rf triage-input triage-out triage-visual
+
+      - name: Download functional test results
+        if: inputs.has-failures
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: "DLS_functional_tests_*_results"
+          path: triage-input/artifacts
+
+      - name: Download diff reports
+        if: inputs.has-failures
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: DIFF_REPORTS_DLS_functional_tests
+          path: triage-input/artifacts/DIFF_REPORTS_DLS_functional_tests
+
+      - name: Build the visual report of failed functional tests
+        if: inputs.has-failures
+        continue-on-error: true
+        run: |
+          python3 .github/actions/common/ci-failure-triage/visual_report.py \
+            --artifacts-dir triage-input/artifacts \
+            --out triage-visual/visual_report.html --index triage-visual/visual.json
+
+      # One unzipped HTML file (frames embedded); the artifact is named after the file.
+      - name: Upload the visual report
+        id: visual
+        if: hashFiles('triage-visual/visual_report.html') != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          path: triage-visual/visual_report.html
+          archive: false
+          overwrite: true
+          retention-days: 7
+
+      - name: Collect base-branch history
+        if: github.event_name == 'pull_request' && inputs.has-failures
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          python3 .github/actions/common/ci-failure-triage/history.py \
+            --repo "$REPO" --branch "$BASE_REF" --exclude-run "$RUN_ID" --out triage-input/history.json
+
+      - name: Build failure triage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          VISUAL_URL: ${{ steps.visual.outputs.artifact-url }}
+        run: |
+          python3 .github/actions/common/ci-failure-triage/triage.py \
+            --repo "$REPO" --run-id "$RUN_ID" --sha "$SHA" \
+            --artifacts-dir triage-input/artifacts --history triage-input/history.json \
+            --visual-url "$VISUAL_URL" --visual-index triage-visual/visual.json --out-dir triage-out
+
+      # Fork PRs get a read-only token and no secrets: they only get the run summary.
+      - name: Post triage comment
+        id: post
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          IS_FORK_PR: ${{ github.event.pull_request.head.repo.fork == true }}
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+        run: |
+          if [ -z "$PR_NUMBER" ] || [ "$IS_FORK_PR" = "true" ]; then
+            exit 0
+          fi
+          python3 .github/actions/common/ci-failure-triage/triage.py \
+            --repo "$REPO" --out-dir triage-out --pr "$PR_NUMBER" --post-only
+          if [ -n "$COPILOT_GITHUB_TOKEN" ] && ! grep -q 'No failed jobs' triage-out/triage.md; then
+            echo "ai=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Node.js for the AI assessment
+        if: steps.post.outputs.ai == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+
+      - name: Install Copilot CLI
+        if: steps.post.outputs.ai == 'true'
+        working-directory: .github/actions/common/pr-descriptor
+        run: npm ci
+
+      - name: AI assessment (advisory)
+        id: ai
+        if: steps.post.outputs.ai == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+          COPILOT_ALLOW_PROCESS_SPAWN: "0"
+          MODEL: ${{ vars.CI_TRIAGE_AI_MODEL || vars.PR_DESCRIPTOR_MODEL }}
+        run: |
+          mkdir -p triage-input
+          gh pr diff "$PR_NUMBER" --repo "$REPO" --name-only > triage-input/pr.files || true
+          gh pr diff "$PR_NUMBER" --repo "$REPO" | bash .github/actions/common/pr-descriptor/filter_diff.sh \
+            > triage-input/pr.diff || true
+          python3 .github/actions/common/ci-failure-triage/ai_assess.py \
+            --triage triage-out/triage.json --diff triage-input/pr.diff --files triage-input/pr.files \
+            --out triage-out/ai.md \
+            --copilot-bin .github/actions/common/pr-descriptor/node_modules/.bin/copilot ${MODEL:+--model "$MODEL"}
+
+      - name: Publish AI assessment
+        if: steps.post.outputs.ai == 'true' && hashFiles('triage-out/ai.md') != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          python3 .github/actions/common/ci-failure-triage/triage.py \
+            --repo "$REPO" --out-dir triage-out --pr "$PR_NUMBER" --post-only --ai-file triage-out/ai.md
+
+      - name: Download CI fixes
+        id: fixes
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork != true
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: DLS_ci-fixes
+          path: triage-input/fixes
+
+      - name: Suggest automatic fixes
+        if: steps.fixes.outcome == 'success' && hashFiles('triage-input/fixes/autofix.patch') != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 .github/actions/common/ci-failure-triage/suggest.py \
+            --repo "$REPO" --pr "$PR_NUMBER" --sha "$HEAD_SHA" --patch triage-input/fixes/autofix.patch
+
+      - name: Suggest AI-proposed fixes
+        if: steps.fixes.outcome == 'success' && hashFiles('triage-input/fixes/ai-fix.patch') != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 .github/actions/common/ci-failure-triage/suggest.py --kind ai \
+            --repo "$REPO" --pr "$PR_NUMBER" --sha "$HEAD_SHA" --patch triage-input/fixes/ai-fix.patch
+
+      # Job summaries are ordered by job completion time, so this one is last; the annotation shows up at the top of the run page.
+      - name: Write job summary
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          python3 .github/actions/common/ci-failure-triage/triage.py \
+            --out-dir triage-out --summary --ai-file triage-out/ai.md
+          if [ -s triage-out/summary.md ]; then
+            cat triage-out/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          python3 .github/actions/common/ci-failure-triage/triage.py \
+            --out-dir triage-out --annotate --ai-file triage-out/ai.md
+
+      - name: Upload triage report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: DLS_ci-failure-triage
+          overwrite: true
+          path: triage-out
+          if-no-files-found: ignore
+          retention-days: 7
