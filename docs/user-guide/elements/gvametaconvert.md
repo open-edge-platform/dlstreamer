@@ -1,3 +1,11 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Describes the gvametaconvert element, which converts the metadata structure into JSON format.
+   :keywords: DL Streamer, gvametaconvert, metadata, JSON, element properties
+```
+hide_directive-->
+
 # gvametaconvert
 
 Converts the metadata structure into JSON format.

@@ -20,10 +20,11 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DLSTREAMER_ROOT="$(cd "${SCRIPT_DIR}/../../../.." && pwd)"
 
-# --- Inputs prepared by g3dinference_prepare.sh ------------------------------
-PP_CACHE_DIR="${POINTPILLARS_CACHE_DIR:-${SCRIPT_DIR}/../g3dinference/.pointpillars}"
-DATA_DIR="${PP_CACHE_DIR}/data"
-PP_CONFIG="${PP_CONFIG:-${PP_CACHE_DIR}/config/pointpillars_ov_config.json}"
+# --- Inputs prepared by the g3dinference prepare scripts ---------------------
+PP_SAMPLE_DIR="$(cd "${SCRIPT_DIR}/../g3dinference" && pwd)"
+DATA_DIR="${POINTPILLARS_DATA_DIR:-${PP_SAMPLE_DIR}/pointpillars_demo_data}"
+DEFAULT_PP_CONFIG="$(printf '%s\n' "${PP_SAMPLE_DIR}"/pointpillars_ov_model_*/pointpillars_ov_config.json | sort -V | tail -n 1)"
+PP_CONFIG="${PP_CONFIG:-${DEFAULT_PP_CONFIG}}"
 
 # The demo frame is index 2 (000002). Use multifilesrc %06d patterns with
 # start-index == stop-index so each branch delivers exactly that one frame.
@@ -58,8 +59,8 @@ for el in gvastreammux gvadetect g3dlidarparse g3dinference g3dobjectfuser gvame
 done
 
 [[ -f "${LIDAR}" && -f "${IMAGE}" && -f "${CALIB_TXT}" ]] || fail \
-  "Sample data missing under ${DATA_DIR} (000002.bin/png/txt). Run ../g3dinference/g3dinference_prepare.sh with POINTPILLARS_DATA_DIR set first."
-[[ -f "${PP_CONFIG}" ]] || fail "PointPillars config not found: ${PP_CONFIG}. Run ../g3dinference/g3dinference_prepare.sh first."
+  "Sample data missing under ${DATA_DIR} (000002.bin/png/txt). Run ../g3dinference/g3dinference_prepare_data.sh first."
+[[ -f "${PP_CONFIG}" ]] || fail "PointPillars config not found: ${PP_CONFIG}. Run ../g3dinference/g3dinference_prepare_model.sh <openvino-version> first."
 
 # --- Expect the YOLO model to be prepared in advance --------------------------
 [[ -f "${YOLO_MODEL}" ]] || fail \

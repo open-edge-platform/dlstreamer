@@ -1,92 +1,162 @@
 # PointPillars Inference with g3dinference
 
-This sample demonstrates a complete LiDAR-only 3D detection pipeline based on `g3dlidarparse` and `g3dinference`.
+This sample runs LiDAR 3D object detection with `g3dlidarparse` and `g3dinference` on a KITTI point cloud, using the PointPillars model from openvino_contrib's [`modules/3d/pointPillars`](https://github.com/openvinotoolkit/openvino_contrib/tree/master/modules/3d/pointPillars).
 
-The sample is split into two scripts:
+The sample has three scripts:
 
-- `g3dinference_prepare.sh` checks the PointPillars assets you provide (OpenVINO IR files and the extension library `libov_pointpillars_extensions.so`), optionally copies a sample frame, and generates a runtime JSON config with absolute paths. It does not download or build anything.
-- `g3dinference.sh` only runs the pipeline and expects the prepared config to already exist.
-
-## Pipeline
-
-The default pipeline is:
-
-```bash
-gst-launch-1.0 -e \
-	multifilesrc location=".../%06d.bin" start-index=2 stop-index=2 caps=application/octet-stream ! \
-	g3dlidarparse ! \
-	g3dinference config=".../pointpillars_ov_config.json" device=CPU score-threshold=0.7 ! \
-	gvametaconvert format=json json-indent=2 ! \
-	gvametapublish file-format=2 file-path=".../g3dinference_output.json" ! \
-	fakesink
-```
-
-`g3dlidarparse` converts the raw point cloud into `application/x-lidar` with `LidarMeta`. `g3dinference` loads the PointPillars runtime from the generated JSON config, runs inference, and attaches metadata. `gvametaconvert` and `gvametapublish` serialize that metadata to JSON.
-Use `multifilesrc` even for a single frame, because `filesrc` may split the input into block-sized chunks.
-The `device` setting currently supports `CPU`, `GPU`, and `GPU.<id>`.
-The `score-threshold` setting defaults to `0.7`; set it to `0` to keep all post-processing output unchanged.
+- `g3dinference_prepare_model.sh <openvino-version>` prepares `pointpillars_ov_model_<openvino-version>/`. It:
+  - builds the custom-op extension `pp_extension.so` against that OpenVINO release;
+  - downloads the pretrained checkpoint and exports the PointPillars IR, with voxelization and post-processing embedded in the graph;
+  - writes the element's `pointpillars_ov_config.json`.
+- `g3dinference_prepare_data.sh` downloads the KITTI demo frame `000002` into `pointpillars_demo_data/`.
+- `g3dinference.sh` runs the pipeline.
 
 ## Prerequisites
 
-You need:
+- For `g3dinference_prepare_model.sh`: `apt-get install git curl g++ python3-venv`, and Python 3.11 or later. The script installs CPU PyTorch, NumPy and `openvino` into a temporary Python virtual environment of its own.
+- A DL Streamer build with `g3dlidarparse`, `g3dinference`, `gvametaconvert` and `gvametapublish`.
 
-- the PointPillars OpenVINO IR files `pointpillars_ov_pillar_layer.xml`, `pointpillars_ov_nn.xml`, `pointpillars_ov_nn.bin` and `pointpillars_ov_postproc.xml`, together with the OpenVINO extension library `libov_pointpillars_extensions.so` that registers their custom operations. They are not provided by the [model download scripts](../../../../scripts/download_models/README.md); you must supply a matching set yourself. The files have to match the config format described in the [g3dinference element documentation](../../../../docs/user-guide/elements/g3dinference.md) (`extension_lib`, `voxel_model`, `nn_model`, `postproc_model`). The newer PointPillars export in `openvino_contrib` (`ov_export.py`, `pp_extension.so`, `libpp_runtime.so`) produces a different layout and is not supported by this sample
-- a point cloud to run on: a `.bin` file with `[x, y, z, intensity]` float32 points, named with digits (for example `000002.bin`)
-- a DL Streamer build where `g3dlidarparse`, `g3dinference`, `gvametaconvert`, and `gvametapublish` are available
-- `gst-launch-1.0` and `gst-inspect-1.0`
-
-Quick checks:
+## Prepare
 
 ```bash
-gst-inspect-1.0 g3dlidarparse
-gst-inspect-1.0 g3dinference
+./g3dinference_prepare_model.sh <openvino-version>
+./g3dinference_prepare_data.sh
 ```
 
-## Usage
+Pass the full OpenVINO version of the DL Streamer release that will run the pipeline, on the host or in its container. The extension only loads into the OpenVINO release it was built against, so a model directory prepared for 2026.5.0 does not work with 2026.5.1 or 2026.6.0. The script needs no DL Streamer or OpenVINO environment: it builds the extension against the `openvino` wheel of that version. For a DL Streamer built on an OpenVINO nightly, pass the matching pre-release wheel version, for example `2026.5.0.dev20261030`, with `PIP_EXTRA_INDEX_URL=https://storage.openvinotoolkit.org/simple/wheels/nightly`.
 
-Point the preparation script at your assets:
+The model script checks out a fixed commit of [openvinotoolkit/openvino_contrib](https://github.com/openvinotoolkit/openvino_contrib) (override it with `OPENVINO_CONTRIB_URL` and `OPENVINO_CONTRIB_REF`, or use an existing checkout with `POINTPILLARS_ROOT`). The pretrained checkpoint and the demo frame are no longer in that commit, and are downloaded from its parent.
+
+The two scripts write only what the pipeline needs, next to themselves:
+
+```text
+pointpillars_ov_model_<openvino-version>/
+  pointpillars_ov_config.json   the element's config=, with paths relative to itself
+  pointpillars.xml, .bin        the PointPillars IR
+  pp_extension.so               the custom-op extension
+  gpu_kernels/                  pp_custom_gpu_kernels.xml and its OpenCL kernels
+pointpillars_demo_data/
+  000002.bin                    the point cloud, float32 [x, y, z, intensity]
+  000002.png, 000002.txt        the camera image and KITTI calibration, used by the g3dobjectfuser sample
+```
+
+The virtual environment, the sources, the checkpoint and the build tree are temporary and removed at the end. Both directories can be moved anywhere. A script does nothing if its directory already exists; remove the directory to prepare it again.
+
+The point cloud range, the capacities (300000 points, 256 detections), the score threshold (0.1) and the NMS threshold are fixed when the model is exported, from `ov_config.toml` in openvino_contrib. The element's `score-threshold` filters on top of that. See [Custom Detection Range](#custom-detection-range).
+
+## Custom Detection Range
+
+`g3dinference` detects objects only inside the point cloud range the model was exported with. The range cannot be changed at run time; to use another range, edit `ov_config.toml` and export the model again.
+
+### Edit ov_config.toml
+
+Check out the PointPillars module at the commit set as `OPENVINO_CONTRIB_REF` in `g3dinference_prepare_model.sh`:
 
 ```bash
-export POINTPILLARS_MODEL_DIR=/path/to/pointpillars/FP16
-export POINTPILLARS_EXTENSION_LIB=/path/to/libov_pointpillars_extensions.so
-export POINTPILLARS_DATA_DIR=/path/to/frames   # optional, contains 000002.bin
-./g3dinference_prepare.sh
+git clone --filter=blob:none --sparse https://github.com/openvinotoolkit/openvino_contrib.git
+cd openvino_contrib
+git sparse-checkout set modules/3d/pointPillars
+git checkout <OPENVINO_CONTRIB_REF>
 ```
 
-`POINTPILLARS_MODEL_DIR` defaults to `$MODELS_PATH/public/pointpillars/FP16`.
+Edit the parameters in `modules/3d/pointPillars/ov_config.toml` as needed:
 
-Run the sample after preparation. Without arguments it uses `.pointpillars/data/000002.bin` (copied from `POINTPILLARS_DATA_DIR`); pass the point cloud explicitly otherwise:
+| Parameter | Description |
+|---|---|
+| `point_cloud_range` | The point cloud region, as `[min_x, min_y, min_z, max_x, max_y, max_z]` |
+| `max_pillars` | Maximum number of non-empty pillars processed per frame. Default: 16000 |
+| `max_points` | Should be larger than the number of points in a frame. Default: 300000 |
+| `score_threshold`, `nms_threshold` | Score threshold and NMS threshold built into the model. The element's `score-threshold` can only raise the score threshold |
+
+Notes:
+
+1. `point_cloud_range` is in meters. The length on x and y (max − min) must be a **multiple of 1.28 m**, or the export fails. The length on z must equal the z value of `voxel_size` in `ov_config.toml` (4 m by default).
+2. Pillars beyond `max_pillars` are **dropped silently**. Which pillars are dropped depends on the order in which the LiDAR outputs its points. Points beyond `max_points` are truncated.
+
+Examples:
+
+| Scenario | `point_cloud_range` | Coverage | Description |
+|---|---|---|---|
+| Default | `[0.0, -39.68, -3.0, 69.12, 39.68, 1.0]` | 69 m ahead, 40 m to each side | Same as the training data range |
+| Narrow (short range) | `[0.0, -20.48, -3.0, 40.96, 20.48, 1.0]` | 41 m ahead, 20 m to each side | Narrow front field of view |
+| Wide (long range) | `[0.0, -40.96, -3.0, 81.92, 40.96, 1.0]` | 82 m ahead, 41 m to each side | Wide front field of view |
+| 360° | `[-40.96, -40.96, -3.0, 40.96, 40.96, 1.0]` | 41 m in every direction | All around the vehicle |
+
+Adjust `max_pillars` up or down for each scenario as appropriate.
+
+### Export
 
 ```bash
-./g3dinference.sh
-./g3dinference.sh /path/to/000002.bin
+POINTPILLARS_ROOT=<openvino_contrib>/modules/3d/pointPillars \
+POINTPILLARS_MODEL_DIR=$PWD/pointpillars_custom_range \
+  ./g3dinference_prepare_model.sh <openvino-version>
 ```
 
-The optional `DEVICE` argument currently supports `CPU`, `GPU`, and `GPU.<id>`.
+Do not start the directory name with `pointpillars_ov_model_`: `g3dinference.sh` and the g3dobjectfuser sample use the most recent `pointpillars_ov_model_*` directory by default, and would pick up the custom model. The script does nothing if the directory already exists, so use a new directory for each range.
 
-## Generated Files
+### Run
 
-By default the scripts use:
+```bash
+POINTPILLARS_CONFIG=pointpillars_custom_range/pointpillars_ov_config.json ./g3dinference.sh
+```
 
-- generated config: `samples/gstreamer/gst_launch/g3dinference/.pointpillars/config/pointpillars_ov_config.json`
-- copied sample data: `samples/gstreamer/gst_launch/g3dinference/.pointpillars/data/`
-- JSON output: `samples/gstreamer/gst_launch/g3dinference/.pointpillars/g3dinference_output.json`
+In your own pipeline, set `config` of `g3dinference` to that file. Nothing else changes.
 
-The generated config points to the extension library and to `pointpillars_ov_pillar_layer.xml`, `pointpillars_ov_nn.xml` and `pointpillars_ov_postproc.xml` in `POINTPILLARS_MODEL_DIR`. The cache directory can be changed with `POINTPILLARS_CACHE_DIR`.
+### Impact on performance and accuracy
 
-## Notes
+**Performance**: compute and device memory grow roughly with two things: the grid area (the area of the range) and `max_pillars`.
 
-- `g3dinference_prepare.sh` writes a fresh runtime JSON config with absolute paths, so it does not depend on any upstream `pointpillars_ov_config.json` having usable paths on your machine.
-- The preparation script fails with the name of the missing file if any of the IR files or the extension library is missing.
+- **Smaller range**: noticeably faster, uses less memory.
+- **Larger range**: slower, uses more device memory.
+
+**Accuracy**: the model was trained on KITTI. Its labels cover only 0 to 69 m in front of the vehicle and ±40 m to the sides, with the LiDAR about 1.73 m above the ground.
+
+- **Inside the training range**: not affected by the range setting.
+- **Outside the training range**:
+  - Objects are still detected, with accurate positions and sizes.
+  - More objects are missed.
+  - The heading of objects behind the vehicle is unreliable.
+- **With a different LiDAR mounting height or LiDAR model than KITTI**, accuracy may also drop. Validate on data from the target setup, and fine-tune the model if needed.
+
+## Run
+
+```bash
+./g3dinference.sh [SOURCE] [DEVICE] [OUTPUT_JSON] [SCORE_THRESHOLD]
+```
+
+| Argument        | Default                              | Notes |
+|-----------------|--------------------------------------|-------|
+| SOURCE          | `pointpillars_demo_data/000002.bin`  | A `multifilesrc` pattern, or a numerically named frame file |
+| DEVICE          | `CPU`                                | `CPU`, `GPU`, `GPU.<id>` |
+| OUTPUT_JSON     | `g3dinference_output.json`           | |
+| SCORE_THRESHOLD | `0.7`                                | |
+
+The script uses the most recent `pointpillars_ov_model_*/pointpillars_ov_config.json`; set `POINTPILLARS_CONFIG` to use another one. Run it with `--help` for the other options.
+
+The pipeline is:
+
+```bash
+gst-launch-1.0 -e \
+	multifilesrc location="pointpillars_demo_data/%06d.bin" start-index=2 stop-index=2 caps=application/octet-stream ! \
+	g3dlidarparse ! \
+	g3dinference config="pointpillars_ov_model_<openvino-version>/pointpillars_ov_config.json" device=CPU score-threshold=0.7 ! \
+	gvametaconvert format=json json-indent=2 ! \
+	gvametapublish file-format=2 file-path="g3dinference_output.json" ! \
+	fakesink
+```
+
+`g3dlidarparse` converts the raw point cloud into `application/x-lidar` with `LidarMeta`. `g3dinference` runs PointPillars and attaches the 3D detections as metadata, which `gvametaconvert` and `gvametapublish` write to JSON. Use `multifilesrc` even for a single frame, because `filesrc` may split the input into block-sized chunks.
 
 ## Validation
 
 This sample was validated with:
 
-- Model: PointPillars (FP16)
-- Input: a PointPillars demo point cloud `000002.bin`
+- Model: PointPillars from openvino_contrib `3484ce51`, prepared for OpenVINO 2026.5.0
+- Input: KITTI demo frame `000002.bin`
+- Devices: CPU, GPU (Intel Arc Pro B60)
 
 ## See Also
 
 - [g3dinference element documentation](../../../../docs/user-guide/elements/g3dinference.md)
+- [g3dobjectfuser sample](../g3dobjectfuser/README.md)
 - [Elements overview](../../../../docs/user-guide/elements/elements.md)

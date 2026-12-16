@@ -13,15 +13,26 @@ Pipeline Framework.
 Refer to the [model-proc documentation](./model_proc_file.md)
 before going through this tutorial.
 
-## Content
+## Table of contents
 
 - [Theory](#theory)
   - [When do you need to specify model-proc file?](#when-do-you-need-to-specify-model-proc-file)
   - [How to define pre-processing](#how-to-define-pre-processing)
+    - [Model has several input layers](#model-has-several-input-layers)
+    - [Model requires more advance image pre-processing](#model-requires-more-advance-image-pre-processing)
   - [How to define post-processing](#how-to-define-post-processing)
+    - [Model has several output layers](#model-has-several-output-layers)
+    - [Output blob's shape is not appropriate for default converter](#output-blobs-shape-is-not-appropriate-for-default-converter)
+    - [Need to have information about labels](#need-to-have-information-about-labels)
 - [Practice](#practice)
-  - [Build model-proc for classification model with advance pre-processing](#build-model-proc-for-classification-model-with-advance-pre-processing)
-  - [Build model-proc for detection model with advance post-processing](#build-model-proc-for-detection-model-with-advance-post-processing)
+  - [Build model-proc for classification model with advanced pre-processing](#build-model-proc-for-classification-model-with-advanced-pre-processing)
+    - [Defining "input_preproc"](#defining-input_preproc)
+    - [Defining "output_postproc"](#defining-output_postproc)
+    - [Result](#result)
+  - [Build model-proc for detection model with advanced post-processing](#build-model-proc-for-detection-model-with-advanced-post-processing)
+    - [Define "input_preproc"](#define-input_preproc)
+    - [Define "output_postproc"](#define-output_postproc)
+    - [The Result](#the-result)
 
 ## Theory
 
