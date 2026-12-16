@@ -1,3 +1,11 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Lists the elements, grouped into inference, 3D, and auxiliary plugins, with a short description and example pipelines.
+   :keywords: DL Streamer, elements, gvadetect, gvaclassify, gvainference, 3D plugins, auxiliary plugins, gst-launch-1.0
+```
+hide_directive-->
+
 # Elements
 
 Links under the GStreamer element name (first column of the table) contain

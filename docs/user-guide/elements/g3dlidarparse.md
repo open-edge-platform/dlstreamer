@@ -1,10 +1,8 @@
 <!--hide_directive
 ```{eval-rst}
 .. meta::
-   :description: Describes the g3dlidarparse element, which parses raw LiDAR frames (BIN/PCD)
-      into point-cloud metadata with stride and frame-rate control.
-   :keywords: g3dlidarparse, LiDAR, point cloud, BIN, PCD, LidarMeta, stride, frame rate,
-      timestamps
+   :description: Describes the g3dlidarparse element, which parses raw LiDAR frames (BIN/PCD) into point-cloud metadata with stride and frame-rate control.
+   :keywords: DL Streamer, g3dlidarparse, LiDAR, point cloud, BIN, PCD, LidarMeta, stride, frame rate, timestamps
 ```
 hide_directive-->
 

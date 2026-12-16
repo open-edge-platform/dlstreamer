@@ -1,7 +1,7 @@
 <!--hide_directive
 ```{eval-rst}
 .. meta::
-   :description: Crop and scale object-detection regions of interest to a fixed output size with the gvaroiscale element in DL Streamer, preserving aspect ratio on a black canvas.
+   :description: Describes the gvaroiscale element, which crops and scales object-detection regions of interest to a fixed output size, preserving aspect ratio on a black canvas.
    :keywords: DL Streamer, gvaroiscale, ROI, crop, scale, object detection, gvaframeselect, gvagenai, out-width, out-height
 ```
 hide_directive-->
@@ -17,8 +17,8 @@ intersection-over-union (IoU) above 0.5 are deduplicated, keeping the detection 
 highest confidence.
 
 If an input buffer carries the marked shared ROI created by `gvaframeselect`, that ROI takes
-precedence over the detector boxes and produces one crop. In that case, target-class and
-confidence filtering has already been applied by `gvaframeselect`.
+precedence over the detector boxes and produces one crop. In that case, `target-classes` and
+`confidence-threshold` has already been applied by `gvaframeselect`.
 
 | Property | Type | Range | Default | Description |
 | --- | --- | --- | --- | --- |

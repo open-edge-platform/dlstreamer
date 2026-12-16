@@ -1,11 +1,19 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Describes the gvaeventrecorder element, which caches pre-event, event, and post-event video frames, triggers on detected classes, and writes event clips to disk.
+   :keywords: DL Streamer, gvaeventrecorder, event recording, pre-event frames, post-event frames, cooldown, event clips, gvaframeselect, gvaroiscale, VLM
+```
+hide_directive-->
+
 # gvaeventrecorder
 
-Caches pre/event/post video frames, triggers on detected classes with a per-class cooldown, writes full event clips to disk, and forwards PRE/EVENT/POST buffers downstream after a trigger. Pair it with `gvaframeselect` and `gvaroiscale` to prepare frames for a VLM.
+Caches pre/event/post video frames, triggers on detected classes with a per-class cooldown, writes full event clips to disk, and forwards PRE/EVENT/POST buffers downstream after a trigger. Pair it with `gvaframeselect` and `gvaroiscale` to prepare frames for a Vision-Language Model (VLM).
 
 ## Overview
 
 The `gvaeventrecorder` element is a `GstBaseTransform` that sits between an object-detection
-element (e.g. `gvadetect`) and a downstream consumer such as `gvagenai`. It reads
+element (e.g., `gvadetect`) and a downstream consumer such as `gvagenai`. It reads
 `GstAnalyticsODMtd` detections already attached to each buffer and acts as a **valve**:
 
 - **Pre-event ring buffer**: a single, continuously fed, fixed-size window of the last
@@ -38,7 +46,7 @@ element (e.g. `gvadetect`) and a downstream consumer such as `gvagenai`. It read
 ## Properties
 
 | Property | Type | Range | Default | Description |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | `target-classes` | String | — | `person,vehicle` | Comma-separated detection labels that can trigger a recording. |
 | `confidence-threshold` | Double | [0.0, 1.0] | 0.5 | Minimum detection confidence required to trigger. |
 | `pre-event-frames` | Unsigned Integer | [0, 4294967295] | 30 | Number of frames preceding a trigger kept in the shared ring buffer. |
@@ -51,12 +59,12 @@ element (e.g. `gvadetect`) and a downstream consumer such as `gvagenai`. It read
 | `drop-log-interval-ms` | Unsigned Integer | [0, 4294967295] | 1500 | Minimum interval between aggregated "events dropped" log messages. |
 | `flush-interval-ms` | Unsigned Integer | [0, 4294967295] | 3000 | Maximum stream time between partial writes of a clip that is still being recorded. `0` writes the whole clip when the event ends. Applies to sessions started after the change. |
 
-All properties are `readable, writable` and can be changed at runtime (e.g. from a Python
+All properties are `readable, writable` and can be changed at runtime (e.g., from a Python
 application via `element.set_property(...)`), not just from the command line.
 
 ## Configuration
 
-### Trigger rule and cooldown
+### Trigger Rule and Cooldown
 
 Each target class has its own independent cooldown state. When a qualifying detection for a
 class arrives and that class is not currently in cooldown, a new trigger fires: the class
@@ -73,7 +81,7 @@ With `cooldown-value=100`, a trigger at frame 0 suppresses further "person" trig
 frame 100; a detection at frame 150 fires a new trigger and restarts the window from 150, so
 a detection at frame 200 is suppressed again.
 
-### Pre/event/post-event window
+### Pre/Event/Post-Event Window
 
 The frames written to disk for one session are, in order: exactly `pre-event-frames`
 preceding frames, the triggering frame, all frames while the target class is detected, and
@@ -89,7 +97,7 @@ ring is full, subsequent sessions include the complete configured PRE window.
 The shared ring buffer keeps sliding throughout, so overlapping sessions for different
 classes are supported and do not interfere with each other.
 
-### Downstream event stream
+### Downstream Event Stream
 
 The recorder starts forwarding as soon as a trigger is accepted, without waiting for the
 event or POST to finish. It first replays the available PRE frames, then forwards the trigger
@@ -113,7 +121,7 @@ The recorder writes no separate EVENT-only files; `downstream-output-dir` has be
   gvaroiscale out-width=448 out-height=448 ! gvagenai ...
 ```
 
-### Clip filenames
+### Clip Filenames
 
 Each clip is an MP4 file whose name contains the triggering class, the UTC session start time, and a six-digit
 per-element counter. For example, the full clip of a `person` event is written to
@@ -123,12 +131,12 @@ per-element counter. For example, the full clip of a `person` event is written t
 event_person_20261015T142301Z_000003.mp4
 ```
 
-### Encoder modes
+### Encoder Modes
 
 | Value | Behavior |
-|---|---|
+| --- | --- |
 | `software` (default) | Uses a software encoder (`x264enc`). Keeps the GPU completely free, useful when the GPU is dedicated to a downstream VLM. |
-| `vaapi` | Uses the hardware VA-API encoder (`vah264enc`), which runs on the GPU's fixed-function media engine rather than its compute/EU array. |
+| `vaapi` | Uses the hardware VA-API encoder (`vah264enc`), which runs on the GPU's fixed-function media engine rather than its compute/Execution Units (EU) array. |
 | `auto` | Uses `vaapi` if the `vah264enc` factory is available, falls back to `software` otherwise. |
 
 ## Metadata
@@ -138,15 +146,16 @@ Forwarded PRE/EVENT/POST buffers carry frame-level `GstAnalyticsClsMtd` entries 
 their semantic tag:
 
 | Semantic tag | Labels | Present on |
-|---|---|---|
-| `event` | `start`, `continue` or `stop` (confidence 1.0) | every forwarded PRE/EVENT/POST buffer |
+| --- | --- | --- |
+| `event` | `start`, `continue`, or `stop` (confidence 1.0) | every forwarded PRE/EVENT/POST buffer |
 | `event_trigger` | class(es) that started a recording session, with their confidence | frames that start one or more sessions |
 
 `start` marks the first forwarded frame of a window (normally its oldest PRE frame),
 `continue` the frames after it, and `stop` the final POST frame when no other session remains
 active. Trigger metadata remains on the actual detection frame, not the first PRE frame.
-If a window has only one frame, that frame gets `stop`. Buffers are sent immediately; if EOS
-interrupts an active window, its already-forwarded last buffer cannot be relabeled `stop`.
+If a window has only one frame, that frame gets `stop`. Buffers are sent immediately; if
+End of Stream (EOS) interrupts an active window, its already-forwarded last buffer cannot
+be relabeled `stop`.
 The EOS event terminates downstream in that case, and the partial clip is saved on stop.
 
 Place `gvametaconvert` after the recorder to serialize the entries to JSON; each frame then contains a
@@ -160,12 +169,12 @@ full-frame object such as:
 }
 ```
 
-If one frame triggers several classes (e.g. `person` and `vehicle`), the `event_trigger` entry holds
+If one frame triggers several classes (e.g., `person` and `vehicle`), the `event_trigger` entry holds
 all of them; `gvametaconvert` joins their labels and reports the highest confidence.
 
 ## Pipeline Examples
 
-### Detection on NPU, event recording, VLM on GPU
+### Detection on NPU, Event Recording, VLM on GPU
 
 ```bash
 gst-launch-1.0 -v \
@@ -180,7 +189,7 @@ gst-launch-1.0 -v \
     fakesink
 ```
 
-### Inspecting dropped vs. forwarded frames
+### Inspecting Dropped vs. Forwarded Frames
 
 ```bash
 gst-launch-1.0 -v \
@@ -190,8 +199,8 @@ gst-launch-1.0 -v \
     fakesink
 ```
 
-  For a runnable command-line example, see the
-  [gvaeventrecorder sample](https://github.com/open-edge-platform/dlstreamer/blob/main/samples/gstreamer/gst_launch/gvaeventrecorder/README.md).
+For a runnable command-line example, see the
+[gvaeventrecorder sample](https://github.com/open-edge-platform/dlstreamer/blob/main/samples/gstreamer/gst_launch/gvaeventrecorder/README.md).
 
 ## Logging
 
