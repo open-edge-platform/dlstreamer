@@ -1,8 +1,16 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Describes the gvaaudiodetect element, which performs audio event detection using the AclNet model, including pad capabilities and properties.
+   :keywords: DL Streamer, gvaaudiodetect, audio event detection, AclNet, sliding-window, threshold
+```
+hide_directive-->
+
 # gvaaudiodetect
 
-Performs audio event detection using AclNet model.
+Performs audio event detection using the AclNet model.
 
-```bash
+```text
 Pad Templates:
   SRC template: 'src'
     Availability: Always

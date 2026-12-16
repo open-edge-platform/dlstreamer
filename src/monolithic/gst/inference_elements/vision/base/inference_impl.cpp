@@ -33,7 +33,6 @@
 
 #include <algorithm>
 #include <assert.h>
-#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -1881,6 +1880,10 @@ InferenceImpl::MakeInferenceResult(GvaBaseInference *gva_base_inference, Model &
 GstFlowReturn InferenceImpl::SubmitImages(GvaBaseInference *gva_base_inference,
                                           const std::vector<GstVideoRegionOfInterestMeta> &metas, GstBuffer *buffer) {
     ITT_TASK(__FUNCTION__);
+    // Regions handed to the backend or accounted as skipped. The caller has already queued the frame with a count of
+    // metas.size(), so on failure the remaining regions are taken off that count: otherwise the frame would wait for
+    // them forever and hold back every later frame of the element.
+    size_t accounted = 0;
     try {
         if (!gva_base_inference)
             throw std::invalid_argument("GvaBaseInference is null");
@@ -1905,10 +1908,12 @@ GstFlowReturn InferenceImpl::SubmitImages(GvaBaseInference *gva_base_inference,
 
         size_t i = 0;
         const auto execution_region = gva_base_inference->effective_inference_region;
+        // All regions of a frame share its decoded surface: a sync failure is counted once per frame, not per region.
+        bool frame_sync_failed = false;
         for (auto meta : metas) {
-            // Workaround for CodeCoverity
+            // Null check for Coverity; a throw (not a break) keeps the remaining regions accounted below.
             if (!image)
-                break;
+                throw std::logic_error("image released before the last region");
 
             ApplyImageBoundaries(image, &meta, execution_region, buffer);
             auto result = MakeInferenceResult(gva_base_inference, model, &meta, image, buffer);
@@ -1918,21 +1923,32 @@ GstFlowReturn InferenceImpl::SubmitImages(GvaBaseInference *gva_base_inference,
             // if completion callback is called before we exit this scope
             if (++i == metas.size())
                 image.reset();
+            // The backend takes over the result (and with it the image); only the frame is needed in case of a failure.
+            auto inference_frame = result->inference_frame;
+            if (frame_sync_failed) {
+                // The regions of a frame share its surface: once its sync failed, the remaining regions are accounted
+                // without syncing it again (under the instance lock). The image goes first, as after a failed submit.
+                result.reset();
+                UpdateOutputFrames(inference_frame);
+                ++accounted;
+                continue;
+            }
             std::map<std::string, InferenceBackend::InputLayerDesc::Ptr> input_preprocessors;
             if (!model.input_processor_info.empty() && gva_base_inference->input_prerocessors_factory)
                 input_preprocessors =
                     gva_base_inference->input_prerocessors_factory(model.inference, model.input_processor_info, &meta);
+            // An exception from SubmitImage means the backend did not take the region.
             try {
-                auto submitted = result;
-                model.inference->SubmitImage(std::move(submitted), input_preprocessors);
-                gva_base_inference->priv->consecutive_frame_sync_failures = 0;
+                model.inference->SubmitImage(std::move(result), input_preprocessors);
             } catch (const InferenceBackend::FrameSyncError &e) {
                 // Issue #1240: under multi-stream load the decoder flags a frame about once an hour (sts=23), and right
                 // after another GPU client died the sync can fail for a second or two (sts=1); the frames that follow
                 // (into the same surface too) are fine. Pass this frame on without inference results instead of
                 // stopping every stream of the process. A device that does not recover keeps failing on every frame:
                 // fail the element then, so that a wedged device is still reported quickly.
-                const unsigned in_a_row = ++gva_base_inference->priv->consecutive_frame_sync_failures;
+                frame_sync_failed = true;
+                auto &priv = *gva_base_inference->priv;
+                const unsigned in_a_row = ++priv.consecutive_frame_sync_failures;
                 if (in_a_row >= kMaxConsecutiveFrameSyncFailures) {
                     throw std::runtime_error(std::to_string(in_a_row) +
                                              " consecutive frames could not be synchronised, the device is not "
@@ -1941,28 +1957,28 @@ GstFlowReturn InferenceImpl::SubmitImages(GvaBaseInference *gva_base_inference,
                 }
                 // On the bus so that it is visible without GST_DEBUG; rate-limited in case a stream delivers nothing
                 // but such frames.
-                static std::atomic<unsigned> skipped_frames{0};
-                const unsigned count = ++skipped_frames;
+                const unsigned count = ++priv.frame_sync_failures;
                 if (count <= 10 || count % 1000 == 0) {
                     GST_ELEMENT_WARNING(
                         gva_base_inference, STREAM, DECODE,
-                        ("Skipping inference on a frame whose decoded surface could not be synchronised "
-                         "(VA status %d)",
+                        ("Skipping inference on a frame whose decoded surface could not be synchronised (VA status %d)",
                          e.status()),
-                        ("occurrence %u, %u in a row on this element: %s", count, in_a_row, e.what()));
+                        ("frame %u skipped by this element, %u in a row: %s", count, in_a_row, e.what()));
                 }
-                GVA_WARNING(
-                    "Skipping inference on a frame whose decoded surface could not be synchronised (VA status %d, "
-                    "occurrence %u, %u in a row on this element): %s",
-                    e.status(), count, in_a_row, e.what());
+                GVA_WARNING("Skipping inference on a frame whose decoded surface could not be synchronised (VA "
+                            "status %d, frame %u skipped by this element, %u in a row): %s",
+                            e.status(), count, in_a_row, e.what());
                 // Account the region like a failed inference. The frame is delivered without results, in order, by
                 // the completion thread or by DrainOutput() on this element's next frame: no push is made here, under
                 // the instance lock.
-                result->image.reset(); // the deleter must not unref the buffer, see above
-                UpdateOutputFrames(result->inference_frame);
+                UpdateOutputFrames(inference_frame);
             }
+            ++accounted;
         }
+        if (!frame_sync_failed)
+            gva_base_inference->priv->consecutive_frame_sync_failures = 0;
     } catch (const std::exception &e) {
+        DiscardRegions(gva_base_inference, buffer, metas.size() - accounted);
         std::throw_with_nested(std::runtime_error("Failed to submit images to inference"));
     }
 
@@ -2169,19 +2185,38 @@ void InferenceImpl::UpdateOutputFrames(std::shared_ptr<InferenceFrame> &inferenc
     for (auto &output_frame : output_frames) {
         if (output_frame.buffer != inference_roi->buffer)
             continue;
-
-        /* only gvadetect or full-frame elements are affecting buffer */
-        if (inference_roi->gva_base_inference->type == GST_GVA_DETECT_TYPE ||
-            inference_roi->gva_base_inference->effective_inference_region == FULL_FRAME) {
-            if (output_frame.inference_count == 0)
-                // This condition is necessary if two items in output_frames refer to the same buffer.
-                // If current output_frame.inference_count equals 0, then inference for this output_frame
-                // already happened, but buffer wasn't pushed further by pipeline yet. We skip this buffer
-                // to find another, to which current inference callback really belongs
-                continue;
-        }
+        // Two entries can refer to the same buffer address: a frame whose regions are all done is pushed with the lock
+        // released, downstream may have freed its buffer already, and a newer frame of the element can have been
+        // allocated at the same address and queued behind it. The region belongs to the entry that still has regions
+        // outstanding. (Each element queues its own copy of the buffer, so entries of different elements never share
+        // an address while both are alive.)
+        if (output_frame.inference_count == 0)
+            continue;
         output_frame.inference_rois.push_back(inference_roi);
         --output_frame.inference_count;
+        break;
+    }
+    output_frames_cv.notify_all();
+}
+
+// Takes `count` regions that never reached the backend off the frame's count, so that the frame is delivered (without
+// their results) once the regions that are in flight complete. As in UpdateOutputFrames(), an entry whose count is
+// already zero is skipped (a frame being pushed whose address a newer frame may have taken over); the frame looked for
+// here still has at least `count` regions outstanding.
+void InferenceImpl::DiscardRegions(GvaBaseInference *element, GstBuffer *buffer, uint64_t count) {
+    if (count == 0)
+        return;
+    std::lock_guard<std::mutex> guard(output_frames_mutex);
+    for (auto &output_frame : output_frames) {
+        if (output_frame.buffer != buffer || output_frame.filter != element || output_frame.inference_count == 0)
+            continue;
+        if (count > output_frame.inference_count) {
+            GVA_WARNING("<%s>: %" G_GUINT64_FORMAT " regions to discard, but the frame has only %" G_GUINT64_FORMAT
+                        " outstanding",
+                        GST_ELEMENT_NAME(element), count, output_frame.inference_count);
+            count = output_frame.inference_count;
+        }
+        output_frame.inference_count -= count;
         break;
     }
     output_frames_cv.notify_all();

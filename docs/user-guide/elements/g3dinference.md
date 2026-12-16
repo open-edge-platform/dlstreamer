@@ -1,11 +1,8 @@
 <!--hide_directive
 ```{eval-rst}
 .. meta::
-   :description: Describes the g3dinference element, which runs PointPillars 3D object
-      detection on LiDAR point clouds with OpenVINO™ and attaches 3D object-detection
-      analytics metadata.
-   :keywords: g3dinference, PointPillars, 3D object detection, LiDAR, point cloud, OpenVINO™,
-      inference, GstAnalytics3DODMtd, nireq
+   :description: Describes the g3dinference element, which runs PointPillars 3D object detection on LiDAR point clouds with OpenVINO™ and attaches 3D object-detection analytics metadata.
+   :keywords: DL Streamer, g3dinference, PointPillars, 3D object detection, LiDAR, point cloud, OpenVINO™, inference, GstAnalytics3DODMtd, nireq
 ```
 hide_directive-->
 

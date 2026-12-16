@@ -1,10 +1,8 @@
 <!--hide_directive
 ```{eval-rst}
 .. meta::
-   :description: Describes the g3dobjectfuser element, which spatially associates 2D camera
-      detections with 3D radar or LiDAR detections and performs per-modality object tracking.
-   :keywords: g3dobjectfuser, sensor fusion, camera, LiDAR, radar, 3D object detection,
-      object tracking, GstAnalyticsBatchMeta, gvastreammux, calibration
+   :description: Describes the g3dobjectfuser element, which spatially associates 2D camera detections with 3D radar or LiDAR detections and performs per-modality object tracking.
+   :keywords: DL Streamer, g3dobjectfuser, sensor fusion, camera, LiDAR, radar, 3D object detection, object tracking, GstAnalyticsBatchMeta, gvastreammux, calibration
 ```
 hide_directive-->
 
