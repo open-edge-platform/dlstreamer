@@ -182,6 +182,13 @@ struct _GstGvaStreammux {
      * window and push a buffer ahead of the events that describe it. */
     gboolean events_pushed;
 
+    /* TRUE once EOS has been sent downstream: every source finished, or a
+     * downstream push failed. The output is over until a flush or a restart
+     * from READY, so a sink pad that starts a new stream after this stays EOS
+     * and its buffers are refused. Set under mux->lock at the point the
+     * decision is taken, before the event is pushed. */
+    gboolean eos_forwarded;
+
     /* Set once the "sink caps changed after negotiation" error has been posted,
      * so an upstream element that retries per buffer cannot flood the bus. */
     gboolean caps_change_error_posted;
