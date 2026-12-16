@@ -41,12 +41,12 @@ Detection box has the [x, y, w, h, box_score, labels] format, where:
     [for seg task]
         mask scores - mask coefficients
 */
-const int YOLOV26_OFFSET_X1 = 0; // x coordinate of the upper left corner of the bounding box
-const int YOLOV26_OFFSET_Y1 = 1; // y coordinate of the upper left corner of the bounding box
-const int YOLOV26_OFFSET_X2 = 2; // x coordinate of the bottom right corner of the bounding box
-const int YOLOV26_OFFSET_Y2 = 3; // y coordinate of the bottom right corner of the bounding box
-const int YOLOV26_OFFSET_BS = 4; // confidence of detection box
-const int YOLOV26_OFFSET_L = 5;  // labels
+const int YOLOV26_OFFSET_X1 = 0;   // x coordinate of the upper left corner of the bounding box
+const int YOLOV26_OFFSET_Y1 = 1;   // y coordinate of the upper left corner of the bounding box
+const int YOLOV26_OFFSET_X2 = 2;   // x coordinate of the bottom right corner of the bounding box
+const int YOLOV26_OFFSET_Y2 = 3;   // y coordinate of the bottom right corner of the bounding box
+const int YOLOV26_OFFSET_BS = 4;   // confidence of detection box
+const int YOLOV26_OFFSET_L = 5;    // labels
 const int YOLOV26_OFFSET_TASK = 6; // first task specific value: angle, keypoints or mask coefficients
 
 const int YOLOV26_KEYPOINT_SIZE = 3;         // values per keypoint: x, y, score
