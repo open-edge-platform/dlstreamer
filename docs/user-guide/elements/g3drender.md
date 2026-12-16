@@ -1,3 +1,11 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Describes the g3drender element, which renders a LiDAR point cloud, with optional camera streams and detection metadata, into a BGR video frame in bird's-eye view, perspective, or camera projection mode.
+   :keywords: DL Streamer, g3drender, LiDAR, point cloud, BEV, bird's-eye view, perspective, cam-proj, 3D detection boxes, GstAnalyticsBatchMeta
+```
+hide_directive-->
+
 # g3drender
 
 Renders a LiDAR point cloud — with optional camera streams and cross-modal detection metadata — into a BGR video frame.
@@ -8,7 +16,7 @@ The `g3drender` element is a `GstBaseTransform` that accepts either a raw LiDAR 
 
 **Rendering modes:**
 
-- **`bev` (default)** — Bird's-eye view. The point cloud is projected top-down onto the XY plane. A metric grid and a coordinate-axis indicator are overlaid. 3D detection boxes are drawn as projected footprint polygons.
+- **`bev` (default)** — Bird's-eye view (BEV). The point cloud is projected top-down onto the XY plane. A metric grid and a coordinate-axis indicator are overlaid. 3D detection boxes are drawn as projected footprint polygons.
 - **`perspective`** — Synthetic 3D camera view. Camera position is controlled by `cam-distance`, `cam-elevation`, and `cam-azimuth`. Each LiDAR point is coloured by height. 3D detection boxes are drawn as full wire-frame cuboids.
 - **`cam-proj`** — LiDAR projected onto a real camera image. LiDAR points and 3D boxes are projected using KITTI-style calibration matrices (`P2 × R0 × Tr`) received from `g3dobjectfuser` or `g3dbevfusion` via the `g3d/calibration` sticky event.
 
@@ -17,7 +25,7 @@ In `bev` and `perspective` modes, each camera tile also shows the 3D boxes proje
 ## Properties
 
 | Property | Type | Range | Default | Description |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | `width` | int | [1, 32767] | 800 | Output frame width in pixels. Automatically doubled to `height × 2` when a batch stream is detected and `width == height`. |
 | `height` | int | [1, 32767] | 800 | Output frame height in pixels. |
 | `view-mode` | enum | 0 / 1 / 2 | 0 | Rendering mode: `0=bev`, `1=perspective`, `2=cam-proj`. |
@@ -35,7 +43,7 @@ In `bev` and `perspective` modes, each camera tile also shows the 3D boxes proje
 
 ## Pipeline Examples
 
-### LiDAR-only BEV render
+### LiDAR-Only BEV Render
 
 ```bash
 # BEV with 2× zoom; render every 16th LiDAR point with a radius of 2 pixels
@@ -48,7 +56,7 @@ gst-launch-1.0 -v \
     autovideosink
 ```
 
-### Camera + LiDAR fusion with perspective render
+### Camera + LiDAR Fusion with Perspective Render
 
 ```bash
 # Perspective mode: camera at 35 m distance, 30° elevation, 180° azimuth (directly behind), 1600×800 output
@@ -63,7 +71,7 @@ gst-launch-1.0 -v \
     autovideosink
 ```
 
-### Camera + LiDAR fusion with cam-proj render
+### Camera + LiDAR Fusion with cam-proj Render
 
 `cam-proj` mode requires a camera stream and calibration matrices from `g3dobjectfuser`. The first camera stream is used by default; set `cam-proj-index` to select a different one.
 
@@ -79,7 +87,7 @@ gst-launch-1.0 -v \
     autovideosink
 ```
 
-### Multi-camera + LiDAR fusion with perspective render
+### Multi-Camera + LiDAR Fusion with Perspective Render
 
 ```bash
 # Perspective mode: camera at 35 m distance, 30° elevation, 180° azimuth (directly behind), 1600×800 output
@@ -97,8 +105,8 @@ gst-launch-1.0 -v \
 
 ## Input / Output
 
-| | Capability |
-|---|---|
+| Pad | Capability |
+| --- | --- |
 | **Sink** | `application/x-lidar` — raw LiDAR-only stream |
 | **Sink** | `multistream/x-analytics-batch(meta:GstAnalyticsBatchMeta)` — batch container with one LiDAR sub-stream and zero or more camera sub-streams |
 | **Src** | `video/x-raw, format=BGR` |
@@ -107,7 +115,7 @@ The element always allocates a new output buffer; the input buffer is not modifi
 
 **Canvas layout:**
 
-```
+```text
 # LiDAR only
 ┌──────────────────────────┐
 │       LiDAR panel        │
@@ -174,7 +182,7 @@ The LiDAR panel is always a `height × height` square anchored to the right edge
 
 ## Element Details (gst-inspect-1.0)
 
-```
+```text
 Pad Templates:
   SINK template: 'sink'
     Availability: Always

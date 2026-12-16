@@ -1,10 +1,18 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Describes the gvapython element, which executes user-defined Python functions on every video frame for metadata conversion and inference post-processing.
+   :keywords: DL Streamer, gvapython, Python, callback, metadata conversion, post-processing, module, class, function
+```
+hide_directive-->
+
 # gvapython
 
 Provides a callback to execute user-defined Python functions on every
 frame. Can be used for metadata conversion, inference post-processing,
 and other tasks.
 
-```bash
+```text
 Pad Templates:
   SRC template: 'src'
     Availability: Always

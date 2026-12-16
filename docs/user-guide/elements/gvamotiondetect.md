@@ -1,3 +1,11 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Describes the gvamotiondetect element, which detects motion regions of interest in NV12 video frames, using a GPU path on Linux and Windows or a system-memory fallback.
+   :keywords: DL Streamer, gvamotiondetect, motion detection, ROI, NV12, VAMemory, D3D11Memory, D3D12Memory, analytics metadata
+```
+hide_directive-->
+
 # gvamotiondetect
 
 Performs lightweight motion detection on NV12 video frames and emits motion regions of interest (ROIs) as analytics metadata. Automatically uses a GPU accelerated path when GPU memory caps are negotiated (VAMemory on Linux, D3D11Memory or D3D12Memory on Windows); otherwise falls back to a system-memory (CPU) path. Designed for low-latency scene motion highlighting and downstream triggering without requiring a full inference model.
@@ -8,7 +16,7 @@ On Windows, the element accepts and produces:
 
 - `video/x-raw(memory:D3D11Memory)` in `NV12`
 - `video/x-raw(memory:D3D12Memory)` in `NV12`
-- `video/x-raw` in `NV12`, `I420` or `YV12`
+- `video/x-raw` in `NV12`, `I420`, or `YV12`
 
 The properties are the same as on Linux. The GPU path depends on the negotiated memory type:
 
@@ -29,7 +37,7 @@ gst-launch-1.0 filesrc location=${VIDEO_FILE} ! parsebin ! d3d12h264dec ! gvamot
 
 ## Element Details (Linux)
 
-```bash
+```text
 Pad Templates:
   SINK template: 'sink'
     Availability: Always
@@ -104,14 +112,14 @@ Element Properties:
                           Object of type "GstObject"
 ```
 
-## Relationship between confirm-frames and min-persistence
+## Relationship Between confirm-frames and min-persistence
 
 These two controls act at different stages and are not interchangeable:
 
-- confirm-frames works at the raw per-block motion stage. It requires N consecutive frames of activity in the same grid block before that block contributes to a raw motion rectangle. It filters out flicker/noise early.
-- min-persistence applies after rectangles are merged and tracked. A tracked ROI must be matched for N frames (its age) before it is emitted. It guards publication of unstable, short-lived motion regions.
+- `confirm-frames` works at the raw per-block motion stage. It requires N consecutive frames of activity in the same grid block before that block contributes to a raw motion rectangle. It filters out flicker/noise early.
+- `min-persistence` applies after rectangles are merged and tracked. A tracked ROI must be matched for N frames (its age) before it is emitted. It guards publication of unstable, short-lived motion regions.
 
-Effect: Raising confirm-frames reduces how many raw rectangles enter tracking (front-end suppression). Raising min-persistence delays emission of tracked ROIs (back-end stabilization). You can combine them: e.g., confirm-frames=2 with min-persistence=2 yields rectangles only after two agreeing frames and then requires two tracked frames for output (at least 2 total, possibly 3 if initial confirmation overlaps). Keeping confirm-frames=1 but min-persistence>1 allows immediate raw detection yet still waits for persistence before emission.
+Effect: Raising `confirm-frames` reduces how many raw rectangles enter tracking (front-end suppression). Raising `min-persistence` delays emission of tracked ROIs (back-end stabilization). You can combine them: e.g., `confirm-frames=2` with `min-persistence=2` yields rectangles only after two agreeing frames and then requires two tracked frames for output (at least 2 total, possibly 3 if initial confirmation overlaps). Keeping `confirm-frames=1` but `min-persistence>1` allows immediate raw detection yet still waits for persistence before emission.
 
 ## Metadata Output
 
@@ -125,7 +133,7 @@ Effect: Raising confirm-frames reduces how many raw rectangles enter tracking (f
 2. Build motion mask: absdiff(previous, current) -> GaussianBlur -> threshold (pixel-diff-threshold) -> morphology (open + dilate).
 3. Grid scan: accumulate changed pixels per block, compute ratio; mark blocks exceeding motion-threshold.
 4. Temporal confirmation: if confirm-frames > 1 require consecutive active frames per block before rectangle creation.
-5. Merge overlapping rectangles, track over time with IoU matching and exponential smoothing (smooth-alpha).
+5. Merge overlapping rectangles, track over time with Intersection-over-Union (IoU) matching and exponential smoothing (smooth-alpha).
 6. Apply persistence (min-persistence) and miss grace (max-miss), then emit stable ROIs with associated analytics metadata.
 
 ## Tuning Guidelines
@@ -162,5 +170,5 @@ Plugin Registration:
   Description: Automatically uses VA surface path when VAMemory caps negotiated; otherwise system memory path
 ```
 
-On Windows, the description is "Windows motion detection: D3D11/D3D12 GPU path when negotiated, software otherwise".
-
+> [!NOTE]
+> On Windows, the description is "Windows motion detection: D3D11/D3D12 GPU path when negotiated, software otherwise".
