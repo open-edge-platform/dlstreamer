@@ -1,6 +1,7 @@
 # Developer Guide
 
 - [Coding Agent (Preview)](./coding_agent.md)
+- [Debugging Hints](./debugging-hints.md)
 - [Using Sample Applications](./using_sample_apps.md)
   - [Available Sample Applications](./sample_apps_index.md)
 - [Advanced Installation Guide](./advanced_install/advanced_install_guide_index.md)
@@ -88,6 +89,7 @@
 :hidden:
 
 Coding Agent <./coding_agent.md>
+debugging-hints
 advanced_install/advanced_install_guide_index
 metadata
 model_preparation
