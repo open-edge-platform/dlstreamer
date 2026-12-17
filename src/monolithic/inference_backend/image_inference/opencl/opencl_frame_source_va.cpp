@@ -11,6 +11,7 @@
 #include "opencl_utils.h"
 
 #include "inference_backend/logger.h"
+#include "safe_arithmetic.hpp"
 #include "vaapi_utils.h"
 
 #include <CL/cl_va_api_media_sharing_intel.h>
@@ -109,7 +110,12 @@ class VaFrameSource : public OpenclFrameSource {
         desc.height = src.height;
         desc.num_objects = 1;
         desc.objects[0].fd = src.dma_fd;
-        desc.objects[0].size = src.size ? src.size : static_cast<uint32_t>(lseek(src.dma_fd, 0, SEEK_END));
+        // The size of the DMA-BUF itself, as ConvertDMABuf does: the planes of a VA surface take more than the sum
+        // of the plane sizes (src.size), which is only the fallback.
+        const off_t dma_buf_size = lseek(src.dma_fd, 0, SEEK_END);
+        if (dma_buf_size > 0)
+            lseek(src.dma_fd, 0, SEEK_SET);
+        desc.objects[0].size = safe_convert<uint32_t>(dma_buf_size > 0 ? static_cast<size_t>(dma_buf_size) : src.size);
         desc.objects[0].drm_format_modifier = src.drm_format_modifier;
         desc.num_layers = 1;
         desc.layers[0].drm_format = VA_FOURCC_NV12; // DRM_FORMAT_NV12 has the same code
