@@ -9,6 +9,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -154,6 +155,30 @@ class PrCorrelationTest(unittest.TestCase):
     def test_incomplete_file_list_is_marked_in_the_prompt(self):
         prompt = ai_assess.build_prompt({"groups": [], "tests": []}, "", "t", ["a"], complete=False)
         self.assertIn("(list truncated)", prompt)
+
+    def test_test_source_survives_diff_truncation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            digest = demo_triage(directory)
+            diff = os.path.join(directory, "pr.diff")
+            with open(diff, "w", encoding="utf-8") as handle:
+                handle.write("+noise\n" * 10000)
+            answer = os.path.join(directory, "answer.txt")
+            with open(answer, "w", encoding="utf-8") as handle:
+                handle.write('{"summary": "s", "items": []}')
+            for ref in ("feature/test-inputs", "main", ""):
+                with self.subTest(ref=ref), patch.dict(os.environ, TEST_REPO_BRANCH=ref):
+                    code = ai_assess.main(["--triage", digest, "--diff", diff, "--response-file", answer,
+                                           "--out", os.path.join(directory, "ai.md")])
+                    self.assertEqual(code, 0)
+                    with open(os.path.join(directory, "ai_prompt.txt"), encoding="utf-8") as handle:
+                        prompt = handle.read()
+                    self.assertIn("[... diff truncated ...]", prompt)
+                    context = json.loads(prompt.split("<triage>\n", 1)[1].split("\n</triage>", 1)[0])
+                    if ref:
+                        self.assertEqual(context["test_source"], {"repository": "open-edge-platform/dl-streamer-tests",
+                                                                  "ref": ref, "default_ref": "main", "differs_from_default": ref != "main"})
+                    else:
+                        self.assertNotIn("test_source", context)
 
     def test_main_uses_the_complete_file_list_instead_of_the_truncated_diff(self):
         with tempfile.TemporaryDirectory() as directory:

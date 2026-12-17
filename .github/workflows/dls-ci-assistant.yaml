@@ -6,6 +6,9 @@ on:
         description: "fixes or triage"
         required: true
         type: string
+      test-repo-branch:
+        description: "Ref used for dl-streamer-tests"
+        type: string
       has-failures:
         description: "At least one upstream CI job failed"
         type: boolean
@@ -27,7 +30,7 @@ jobs:
     timeout-minutes: 30
     continue-on-error: true
     env:
-      RUN_AI: ${{ github.event.pull_request.head.repo.fork != true && vars.CI_AI_FIX_DISABLED != 'true' }}
+      RUN_AI: ${{ github.event.pull_request.head.repo.fork != true && vars.CI_AI_DISABLED != 'true' && vars.CI_AI_FIX_DISABLED != 'true' }}
     steps:
       - name: Reset fix outputs
         run: rm -rf ci-fixes ai-fix
@@ -219,14 +222,14 @@ jobs:
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           IS_FORK_PR: ${{ github.event.pull_request.head.repo.fork == true }}
-          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+          AI_ENABLED: ${{ vars.CI_AI_DISABLED != 'true' && secrets.COPILOT_GITHUB_TOKEN != '' }}
         run: |
           if [ -z "$PR_NUMBER" ] || [ "$IS_FORK_PR" = "true" ]; then
             exit 0
           fi
           python3 .github/actions/common/ci-failure-triage/triage.py \
             --repo "$REPO" --out-dir triage-out --pr "$PR_NUMBER" --post-only
-          if [ -n "$COPILOT_GITHUB_TOKEN" ] && ! grep -q 'No failed jobs' triage-out/triage.md; then
+          if [ "$AI_ENABLED" = "true" ] && ! grep -q 'No failed jobs' triage-out/triage.md; then
             echo "ai=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -248,6 +251,7 @@ jobs:
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_TITLE: ${{ github.event.pull_request.title }}
+          TEST_REPO_BRANCH: ${{ inputs.test-repo-branch }}
           COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
           COPILOT_ALLOW_PROCESS_SPAWN: "0"
           MODEL: ${{ vars.CI_TRIAGE_AI_MODEL || vars.PR_DESCRIPTOR_MODEL }}
@@ -294,7 +298,7 @@ jobs:
             --repo "$REPO" --pr "$PR_NUMBER" --sha "$HEAD_SHA" --patch triage-input/fixes/autofix.patch
 
       - name: Suggest AI-proposed fixes
-        if: steps.fixes.outcome == 'success' && hashFiles('triage-input/fixes/ai-fix.patch') != ''
+        if: vars.CI_AI_DISABLED != 'true' && vars.CI_AI_FIX_DISABLED != 'true' && steps.fixes.outcome == 'success' && hashFiles('triage-input/fixes/ai-fix.patch') != ''
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}

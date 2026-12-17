@@ -427,7 +427,7 @@ jobs:
     uses: ./.github/workflows/dls-test-optimizer.yaml
     with:
       # TEMP: PR/push runs use the intentionally broken tests branch; remove the fallback before merge
-      test-repo-branch: ${{ inputs.test-repo-branch || 'dmichalo_BrokenTestsForAICiHelper' }}
+      test-repo-branch: &test-repo-branch ${{ inputs.test-repo-branch || 'dmichalo_BrokenTestsForAICiHelper' }}
 
   # -------------------------------------------------------- BUILDS & TESTS ---------------------------------------------------------
   dls-build-ubuntu22-img:
@@ -470,7 +470,7 @@ jobs:
     uses: ./.github/workflows/dls-build-and-test-deb_pkgs-and-deb_imgs.yaml
     with:
       # TEMP: PR/push runs use the intentionally broken tests branch; remove the fallback before merge
-      test-repo-branch: ${{ inputs.test-repo-branch || 'dmichalo_BrokenTestsForAICiHelper' }}
+      test-repo-branch: *test-repo-branch
 
   dls-build-and-test-windows:
     permissions:
@@ -481,7 +481,7 @@ jobs:
     uses: ./.github/workflows/dls-build-and-test-windows.yaml
     with:
       # TEMP: PR/push runs use the intentionally broken tests branch; remove the fallback before merge
-      test-repo-branch: ${{ inputs.test-repo-branch || 'dmichalo_BrokenTestsForAICiHelper' }}
+      test-repo-branch: *test-repo-branch
       run-unit-tests: ${{ needs.dls-filter-unit-test-related-changes.outputs.run_unit_tests }}
 
 # -------------------------------------------------------- STATUS CHECKS ---------------------------------------------------------
@@ -825,6 +825,7 @@ jobs:
     uses: ./.github/workflows/dls-ci-assistant.yaml
     with:
       mode: triage
+      test-repo-branch: *test-repo-branch
       has-failures: ${{ contains(needs.*.result, 'failure') }}
     secrets:
       COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}

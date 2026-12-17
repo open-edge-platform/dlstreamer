@@ -59,6 +59,9 @@ Rules:
 - Mention only jobs, tests and files that appear in the input. If the evidence is not enough, answer "unclear".
 - Call a failure "pr-related" only when the diff plausibly explains it (same file, component or test). A failure whose \
 triage cause says infrastructure stays "infrastructure" unless the diff clearly touches the failing component.
+- For functional failures, consider the external test repository and ref in test_source even if the workflow diff is \
+truncated. A non-default ref can change tests, inputs or GT without any inference code changes. Mention it and \
+recommend comparing with the default ref before refreshing GT. A ref name alone does not prove causation or a PR change.
 - For GT differences relate the verdict to the changed files: say whether refreshing the GT looks justified or a \
 regression should be investigated. You have not seen any images; never claim you did.
 - Do not speculate about package versions, releases or facts that are not in the input.
@@ -327,6 +330,10 @@ def main(argv=None):
     else:
         files, complete = changed_files(diff_text), False
     context, labels = build_context(data, reports, set(files) if files else None, complete)
+    test_ref = os.environ.get("TEST_REPO_BRANCH")
+    if test_ref:
+        context["test_source"] = {"repository": "open-edge-platform/dl-streamer-tests", "ref": test_ref,
+                                  "default_ref": "main", "differs_from_default": test_ref != "main"}
     prompt = build_prompt(context, diff_text, os.environ.get("PR_TITLE", ""), files, complete)
     out_dir = os.path.dirname(os.path.abspath(args.out))
     os.makedirs(out_dir, exist_ok=True)
