@@ -18,7 +18,9 @@
 #include "vaapi_images.h"
 
 #include "safe_arithmetic.hpp"
+#include "scope_guard.h"
 
+#include <chrono>
 #include <future>
 #include <string>
 #include <tuple>
@@ -180,24 +182,44 @@ void ImageInferenceAsync::SubmitImage(IFrameBase::Ptr frame,
         std::throw_with_nested(std::runtime_error("Unable to convert image using VA-API"));
     }
 
-    dst_image->sync = _thread_pool->schedule([this, dst_image, f = std::move(frame), input_preprocessors]() {
-        // Keep a reference: SubmitInference takes the frame, and a failed frame must still be reported downstream.
-        IFrameBase::Ptr failed = f;
-        std::string error;
-        try {
-            SubmitInference(dst_image, std::move(f), input_preprocessors);
-            return;
-        } catch (const std::exception &e) {
-            error = Utils::createNestedErrorMsg(e);
-        } catch (...) { // never a forced unwind: the pool joins its threads, it does not cancel them
-            error = "unknown exception";
-        }
-        // No infer request will ever complete for this frame. Report it as failed so that the element pushes its
-        // buffer; otherwise it stays pending forever and holds back every later frame of the element.
-        GVA_ERROR("Submitting a frame for inference failed, the frame is passed on without results: %s", error.c_str());
-        if (_error_handler && !_destroying)
-            _error_handler({failed});
-    });
+    auto count_finished = [this] {
+        std::lock_guard<std::mutex> lock(_pending_submits_mutex);
+        if (--_pending_submits == 0)
+            _pending_submits_done.notify_all();
+    };
+    {
+        std::lock_guard<std::mutex> lock(_pending_submits_mutex);
+        ++_pending_submits;
+    }
+    try {
+        _thread_pool->schedule([this, dst_image, f = std::move(frame), input_preprocessors, count_finished]() {
+            // Counts the task as finished however it ends, and only after a failed frame has been reported.
+            auto finished = makeScopeGuard([count_finished] { count_finished(); });
+            // Keep a reference: SubmitInference takes the frame, and a failed frame must still be reported downstream.
+            IFrameBase::Ptr failed = f;
+            std::string error;
+            try {
+                SubmitInference(dst_image, std::move(f), input_preprocessors);
+                return;
+            } catch (const std::exception &e) {
+                error = Utils::createNestedErrorMsg(e);
+            } catch (...) { // never a forced unwind: the pool joins its threads, it does not cancel them
+                error = "unknown exception";
+            }
+            // No infer request will ever complete for this frame. Report it as failed so that the element pushes its
+            // buffer; otherwise it stays pending forever and holds back every later frame of the element.
+            GVA_ERROR("Submitting a frame for inference failed, the frame is passed on without results: %s",
+                      error.c_str());
+            if (_error_handler && !_destroying)
+                _error_handler({failed});
+        });
+    } catch (...) {
+        // No task was queued (e.g. bad_alloc), so nothing else will undo the count or return the image. Once the task
+        // is queued, schedule() cannot throw any more.
+        count_finished();
+        _va_image_pool->ReleaseBuffer(dst_image);
+        std::throw_with_nested(std::runtime_error("Unable to schedule VA-API pre-processing"));
+    }
 }
 
 const std::string &ImageInferenceAsync::GetModelName() const {
@@ -255,8 +277,15 @@ void ImageInferenceAsync::StartPartialBatch(uint64_t batch_id) {
 }
 
 void ImageInferenceAsync::Flush() {
-    if (_va_image_pool) {
-        _va_image_pool->Flush();
+    // Every frame scheduled so far must reach _inference before its Flush starts the last, partial batch. Wait without
+    // holding a lock that the tasks need. Bounded: a task stuck behind inference requests that never complete must not
+    // hang the pipeline's state change.
+    constexpr std::chrono::seconds kFlushTimeout{30};
+    {
+        std::unique_lock<std::mutex> lock(_pending_submits_mutex);
+        if (!_pending_submits_done.wait_for(lock, kFlushTimeout, [this] { return _pending_submits == 0; }))
+            GVA_ERROR("Flush: %zu VA-API pre-processing tasks did not finish in %ld s, giving up waiting for them",
+                      _pending_submits, static_cast<long>(kFlushTimeout.count()));
     }
     if (_inference) {
         _inference->Flush();

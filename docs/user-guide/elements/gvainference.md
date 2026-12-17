@@ -8,7 +8,7 @@ hide_directive-->
 
 # gvainference
 
-Runs deep learning inference using any model with RGB or BGR input.
+Runs deep learning inference on full frames or ROIs using any model with RGB or BGR input.
 
 On Windows, the element also accepts `video/x-raw(memory:D3D11Memory)` and
 `video/x-raw(memory:D3D12Memory)` in `NV12` and `BGRA`, and the properties differ
@@ -17,9 +17,9 @@ from the Linux listing below:
 - `pre-process-backend` accepts `ie`, `opencv`, `d3d11`, `d3d11-surface-sharing`,
   `d3d12`, and `d3d12-surface-sharing`. If it is not set, both D3D memory types are
   accepted and the backend is selected from the negotiated memory:
-  `d3d12-surface-sharing` or `d3d11-surface-sharing` on GPU, `d3d12` or `d3d11` on
-  NPU, and `ie` for system memory. A `d3d11` backend accepts only D3D11Memory, a `d3d12` backend
-  only D3D12Memory. See
+  `d3d12-surface-sharing` or `d3d11-surface-sharing` on GPU, `d3d12-surface-sharing`
+  (`d3d12` with `batch-size` above 1) or `d3d11` on NPU, and `ie` for system memory.
+  A `d3d11` backend accepts only D3D11Memory, a `d3d12` backend only D3D12Memory. See
   [Windows pre-processing backends](../dev_guide/model_preparation.md#windows-pre-processing-backends).
 - `share-d3d-ctx` (Boolean, default `true`) replaces `share-va-display-ctx`. It
   controls whether the upstream D3D11/D3D12 device is reused for inference
