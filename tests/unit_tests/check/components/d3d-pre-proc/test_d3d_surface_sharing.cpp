@@ -25,6 +25,9 @@
 #include <type_traits>
 #include <vector>
 
+#include <wrl/client.h>
+
+using Microsoft::WRL::ComPtr;
 using namespace InferenceBackend;
 using namespace d3d_test;
 
@@ -252,6 +255,100 @@ ClContextPtr CreateD3D12ClContext(GstD3D12Device *device) {
     return nullptr;
 }
 
+// Writes the CPU-filled pixels to the texture on the GPU, as the converter would, and calls
+// `share` with the fence of that write, so sharing is ordered after it.
+template <typename ShareFn>
+auto AfterUpload(GstBuffer *buffer, ShareFn share) {
+    auto *mem = GST_D3D12_MEMORY_CAST(gst_buffer_peek_memory(buffer, 0));
+    GstMapInfo map;
+    if (!gst_memory_map(GST_MEMORY_CAST(mem), &map, static_cast<GstMapFlags>(GST_MAP_READ | GST_MAP_D3D12)))
+        throw std::runtime_error("failed to map D3D12 texture");
+    gst_memory_unmap(GST_MEMORY_CAST(mem), &map);
+
+    ComPtr<ID3D12Fence> fence;
+    guint64 fence_value = 0;
+    gst_d3d12_memory_get_fence(mem, fence.ReleaseAndGetAddressOf(), &fence_value);
+    return share(fence.Get(), fence_value);
+}
+
+// Reads the first `size` bytes of a cross-adapter heap exported for the NPU. The heap is not
+// CPU-visible, so a buffer placed in it is copied to a readback buffer on the GPU.
+std::vector<uint8_t> ReadCrossAdapterHeap(GstD3D12Device *device, HANDLE handle, size_t size) {
+    auto *dev = gst_d3d12_device_get_device_handle(device);
+    auto check = [](HRESULT hr, const char *what) {
+        if (FAILED(hr))
+            throw std::runtime_error(std::string(what) + " failed");
+    };
+
+    ComPtr<ID3D12Heap> heap;
+    check(dev->OpenSharedHandle(handle, IID_PPV_ARGS(&heap)), "OpenSharedHandle");
+    D3D12_RESOURCE_DESC desc = {};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    desc.Width = size;
+    desc.Height = 1;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.SampleDesc.Count = 1;
+    desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER;
+    ComPtr<ID3D12Resource> src;
+    check(dev->CreatePlacedResource(heap.Get(), 0, &desc, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&src)),
+          "CreatePlacedResource");
+
+    D3D12_HEAP_PROPERTIES readback = {};
+    readback.Type = D3D12_HEAP_TYPE_READBACK;
+    desc.Flags = D3D12_RESOURCE_FLAG_NONE;
+    ComPtr<ID3D12Resource> dst;
+    check(dev->CreateCommittedResource(&readback, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                       IID_PPV_ARGS(&dst)),
+          "CreateCommittedResource(readback)");
+
+    ComPtr<ID3D12CommandAllocator> alloc;
+    check(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&alloc)), "CreateCommandAllocator");
+    ComPtr<ID3D12GraphicsCommandList> cl;
+    check(dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc.Get(), nullptr, IID_PPV_ARGS(&cl)),
+          "CreateCommandList");
+    cl->CopyBufferRegion(dst.Get(), 0, src.Get(), 0, size);
+    check(cl->Close(), "Close");
+
+    auto *queue = gst_d3d12_device_get_cmd_queue(device, D3D12_COMMAND_LIST_TYPE_DIRECT);
+    ID3D12CommandList *lists[] = {cl.Get()};
+    guint64 fence_value = 0;
+    check(gst_d3d12_cmd_queue_execute_command_lists(queue, 1, lists, &fence_value), "ExecuteCommandLists");
+    check(gst_d3d12_cmd_queue_fence_wait(queue, fence_value), "fence wait");
+
+    std::vector<uint8_t> data(size);
+    void *ptr = nullptr;
+    const D3D12_RANGE range = {0, size};
+    check(dst->Map(0, &range, &ptr), "Map(readback)");
+    std::memcpy(data.data(), ptr, size);
+    const D3D12_RANGE written = {0, 0};
+    dst->Unmap(0, &written);
+    return data;
+}
+
+// Expects `data` to hold `pixel` as 3 planes of width*height bytes: B,G,R (`bgr`) or R,G,B.
+void ExpectPlanar(const std::vector<uint8_t> &data, uint32_t width, uint32_t height, bool bgr, const PixelFn &pixel) {
+    const size_t plane = static_cast<size_t>(width) * height;
+    ASSERT_EQ(data.size(), plane * 3);
+    size_t mismatches = 0;
+    for (uint32_t y = 0; y < height; y++) {
+        for (uint32_t x = 0; x < width; x++) {
+            const Bgra p = pixel(x, y);
+            const size_t i = static_cast<size_t>(y) * width + x;
+            const uint8_t expected[3] = {bgr ? p.b : p.r, p.g, bgr ? p.r : p.b};
+            for (size_t c = 0; c < 3; c++) {
+                if (data[c * plane + i] != expected[c]) {
+                    if (!mismatches)
+                        ADD_FAILURE() << "first mismatch at (" << x << "," << y << ") plane " << c;
+                    mismatches++;
+                }
+            }
+        }
+    }
+    EXPECT_EQ(mismatches, 0u);
+}
+
 class D3D12SurfaceSharingTest : public testing::Test {
   protected:
     D3D12DevicePtr device;
@@ -273,30 +370,18 @@ class D3D12SurfaceSharingTest : public testing::Test {
         return buffer;
     }
 
-    // Writes the CPU-filled pixels to the texture on the GPU, as the converter would, and
-    // shares the texture ordered after that write through its fence.
     cl_mem Share(D3D12SurfaceSharing &sharing, GstBuffer *buffer, uint32_t width, uint32_t height) {
-        auto *mem = GST_D3D12_MEMORY_CAST(gst_buffer_peek_memory(buffer, 0));
-        GstMapInfo map;
-        if (!gst_memory_map(GST_MEMORY_CAST(mem), &map, static_cast<GstMapFlags>(GST_MAP_READ | GST_MAP_D3D12)))
-            throw std::runtime_error("failed to map D3D12 texture");
-        gst_memory_unmap(GST_MEMORY_CAST(mem), &map);
-
-        ID3D12Fence *fence = nullptr;
-        guint64 fence_value = 0;
-        gst_d3d12_memory_get_fence(mem, &fence, &fence_value);
-        cl_mem result =
-            sharing.create_cl_buffer(device.get(), D3D12Resource(buffer), 0, width, height, fence, fence_value);
-        if (fence)
-            fence->Release();
-        return result;
+        return AfterUpload(buffer, [&](ID3D12Fence *fence, uint64_t fence_value) {
+            return sharing.create_cl_buffer(device.get(), D3D12Resource(buffer), 0, width, height, fence, fence_value);
+        });
     }
 };
 
 } // namespace
 
-TEST(D3D12SurfaceSharingArgsTest, NullContextThrows) {
-    EXPECT_THROW(D3D12SurfaceSharing(nullptr), std::invalid_argument);
+TEST(D3D12SurfaceSharingArgsTest, NullContextSelectsNpuMode) {
+    // No OpenCL context: the NPU mode, which exports cross-adapter heaps instead of CL buffers.
+    EXPECT_NO_THROW(D3D12SurfaceSharing(nullptr));
 }
 
 TEST_F(D3D12SurfaceSharingTest, NullDeviceOrTextureThrows) {
@@ -341,4 +426,92 @@ TEST_F(D3D12SurfaceSharingTest, CachesBufferPerTexture) {
     EXPECT_EQ(Share(sharing, first.get(), width, height), first_buffer);
     ExpectPacked(ReadClBuffer(cl_ctx.get(), first_buffer, ClBufferSize(first_buffer)), width, height,
                  InvertedUniquePixel);
+}
+
+TEST_F(D3D12SurfaceSharingTest, WrongModeThrows) {
+    auto texture = MakeTexture(64, 64, UniquePixel);
+    D3D12SurfaceSharing npu(nullptr);
+    EXPECT_THROW(npu.create_cl_buffer(device.get(), D3D12Resource(texture.get()), 0, 64, 64, nullptr, 0),
+                 std::logic_error);
+    D3D12SurfaceSharing gpu(cl_ctx.get());
+    EXPECT_THROW(
+        gpu.export_planar_cross_adapter_buffer(device.get(), D3D12Resource(texture.get()), 0, 64, 64, true, nullptr, 0),
+        std::logic_error);
+}
+
+// -- D3D12, NPU mode --------------------------------------------------------------
+// Needs no NPU: the exported heap is read back on the GPU.
+
+class D3D12NpuExportTest : public testing::Test {
+  protected:
+    D3D12DevicePtr device;
+
+    void SetUp() override {
+        device = CreateD3D12Device();
+        if (!device)
+            GTEST_SKIP() << "No D3D12 device";
+        if (!D3D12SurfaceSharing::is_npu_export_supported(device.get()))
+            GTEST_SKIP() << "D3D12 device can't create cross-adapter heaps";
+    }
+
+    BufferPtr MakeTexture(uint32_t width, uint32_t height, const PixelFn &pixel) {
+        auto buffer = AllocD3D12Texture(device.get(), width, height, BGRA, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+        FillD3D12(buffer.get(), pixel);
+        return buffer;
+    }
+
+    HANDLE Export(D3D12SurfaceSharing &sharing, GstBuffer *buffer, uint32_t width, uint32_t height, bool bgr) {
+        return AfterUpload(buffer, [&](ID3D12Fence *fence, uint64_t fence_value) {
+            return sharing.export_planar_cross_adapter_buffer(device.get(), D3D12Resource(buffer), 0, width, height,
+                                                              bgr, fence, fence_value);
+        });
+    }
+
+    std::vector<uint8_t> Read(HANDLE handle, uint32_t width, uint32_t height) {
+        return ReadCrossAdapterHeap(device.get(), handle, static_cast<size_t>(width) * height * 3);
+    }
+};
+
+TEST_F(D3D12NpuExportTest, NullDeviceOrTextureThrows) {
+    D3D12SurfaceSharing sharing(nullptr);
+    auto texture = MakeTexture(64, 64, UniquePixel);
+    EXPECT_THROW(
+        sharing.export_planar_cross_adapter_buffer(nullptr, D3D12Resource(texture.get()), 0, 64, 64, true, nullptr, 0),
+        std::invalid_argument);
+    EXPECT_THROW(sharing.export_planar_cross_adapter_buffer(device.get(), nullptr, 0, 64, 64, true, nullptr, 0),
+                 std::invalid_argument);
+}
+
+TEST_F(D3D12NpuExportTest, WritesPlanarPixels) {
+    // 101x7 is 2121 bytes, not a multiple of the shader's 4-byte stores: the last store is partial.
+    for (uint32_t width : {64u, 101u}) {
+        for (bool bgr : {true, false}) {
+            SCOPED_TRACE(testing::Message() << "width " << width << (bgr ? " BGR" : " RGB"));
+            const uint32_t height = width == 64 ? 60 : 7;
+            D3D12SurfaceSharing sharing(nullptr);
+            auto texture = MakeTexture(width, height, UniquePixel);
+
+            HANDLE handle = Export(sharing, texture.get(), width, height, bgr);
+
+            ASSERT_NE(handle, nullptr);
+            ExpectPlanar(Read(handle, width, height), width, height, bgr, UniquePixel);
+        }
+    }
+}
+
+TEST_F(D3D12NpuExportTest, CachesHeapPerTexture) {
+    constexpr uint32_t width = 100, height = 48;
+    D3D12SurfaceSharing sharing(nullptr);
+    auto first = MakeTexture(width, height, UniquePixel);
+    auto second = MakeTexture(width, height, InvertedUniquePixel);
+
+    HANDLE first_handle = Export(sharing, first.get(), width, height, true);
+    HANDLE second_handle = Export(sharing, second.get(), width, height, true);
+    EXPECT_NE(first_handle, second_handle);
+    ExpectPlanar(Read(second_handle, width, height), width, height, true, InvertedUniquePixel);
+
+    // A pooled texture comes back with new content: same heap, current pixels
+    FillD3D12(first.get(), InvertedUniquePixel);
+    EXPECT_EQ(Export(sharing, first.get(), width, height, true), first_handle);
+    ExpectPlanar(Read(first_handle, width, height), width, height, true, InvertedUniquePixel);
 }
