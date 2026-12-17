@@ -781,6 +781,7 @@ jobs:
           fi
 
   dls-ci-fixes:
+    name: "DLS CI: Prepare PR fixes"
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
@@ -793,6 +794,7 @@ jobs:
       COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
 
   dls-ci-failure-triage:
+    name: "DLS CI: Publish report and suggestions"
     needs:
       - dls-code-style
       - dls-check-license-headers
