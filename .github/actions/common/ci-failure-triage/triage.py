@@ -759,6 +759,11 @@ def _is_demoted(finding, infra_found):
     return _is_wrapper(finding) or (infra_found and finding.title.split(" (x")[0] in CONSEQUENCE_TITLES)
 
 
+def functional_job_platform(name):
+    match = re.search(r"(?:^| / )DLS BUILD & TEST: \.deb pkgs & img / \[([^\]]+)\] Build and [Tt]est (\S+) \.debs & deb imgs$", name)
+    return (match[1], match[2].lower()) if match else None
+
+
 def analyze_job(job, lines, functional):
     step = failed_step(job)
     name = job.get("name", "?")
@@ -772,7 +777,8 @@ def analyze_job(job, lines, functional):
     if "test" in cats:
         findings += test_extractors(lines)
 
-    matched = [f for f in functional.failures if f"[{f.label}]" in name and f.os_name.lower() in name.lower()]
+    platform = functional_job_platform(name)
+    matched = [failure for failure in functional.failures if (failure.label, failure.os_name.lower()) == platform]
     if matched:
         names = ", ".join(f.test for f in matched[:3]) + (", ..." if len(matched) > 3 else "")
         findings.insert(0, Finding(

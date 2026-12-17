@@ -373,6 +373,24 @@ class DockerCompileFailureTest(unittest.TestCase):
 
 
 class RealLogRegressionTest(unittest.TestCase):
+    def test_arl_results_belong_only_to_the_deb_test_job(self):
+        functional = triage.Functional()
+        functional.failures.append(triage.FailedTest("yolo11s_CPU", "ARL", "on_host", "ubuntu24", "1s"))
+        suffix = "[ARL] Build and test ubuntu24 .debs & deb imgs"
+        cases = [
+            ("DLS TEST: Optimizer / " + suffix, "Install DL Streamer on-host",
+             "E: Failed to fetch http://security.ubuntu.com/ubuntu/package.deb  404 Not Found", "infra"),
+            ("DLS BUILD: dev imgs & run unit tests / [ARL] Build dev ubuntu24 imgs and run unit", "Build dev debug img",
+             'ERROR: process "/bin/bash -c apt-get update" did not complete successfully: exit code: 100', "build"),
+            ("DLS BUILD & TEST: .deb pkgs & img / " + suffix, "Check and display host test results", "", "test"),
+        ]
+        for name, step, line, expected in cases:
+            with self.subTest(name=name):
+                job = {"name": name, "steps": [{"name": step, "number": 1, "conclusion": "failure"}]}
+                report = triage.analyze_job(job, [line], functional)
+                self.assertEqual(report.findings[0].kind, expected)
+                self.assertEqual(any("yolo11s_CPU" in finding.title for finding in report.findings), expected == "test")
+
     def test_package_not_found_after_repository_outage_is_infra(self):
         lines = [
             "Err:54 https://snapshot.ppa.launchpadcontent.net/kobuk-team/intel-graphics/ubuntu/20260916T030400Z noble/main"

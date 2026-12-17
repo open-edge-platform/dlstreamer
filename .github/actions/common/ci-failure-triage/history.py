@@ -13,7 +13,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
 import tempfile
 import urllib.parse
@@ -26,8 +25,6 @@ import triage  # noqa: E402  pylint: disable=wrong-import-position,import-error
 # pylint: disable=protected-access
 DEFAULT_RUNS = 5
 LISTED_RUNS = 20
-# Only platform jobs produce the functional test results artifacts.
-_PLATFORM_JOB_RE = re.compile(r"\] Build and [Tt]est")
 
 
 def list_runs(repo, workflow, branch, exclude_run, limit):
@@ -61,7 +58,7 @@ def failed_tests(repo, run_id):
 def collect(repo, workflow, branch, exclude_run, limit):
     def one(run):
         jobs = failed_jobs(repo, run["id"])
-        tests, flaky = failed_tests(repo, run["id"]) if any(_PLATFORM_JOB_RE.search(j) for j in jobs) else ([], [])
+        tests, flaky = failed_tests(repo, run["id"]) if any(triage.functional_job_platform(name) for name in jobs) else ([], [])
         return {"id": run["id"], "sha": run["head_sha"], "failed_jobs": jobs, "failed_tests": tests, "flaky": flaky}
 
     listed = list_runs(repo, workflow, branch, exclude_run, limit)

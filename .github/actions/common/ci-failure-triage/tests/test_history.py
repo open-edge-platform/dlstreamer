@@ -62,6 +62,8 @@ class CollectTest(unittest.TestCase):
             return "\n".join(json.dumps({"id": i, "head_sha": "b" * 40}) for i in (30, 20, 10))
         if "/runs/20/" in endpoint:
             return json.dumps({"name": PLATFORM_JOB})
+        if "/runs/30/" in endpoint:
+            return json.dumps({"name": "DLS TEST: Optimizer / [ARL] Build and test ubuntu24 .debs & deb imgs"})
         return json.dumps({"name": JOB_PYLINT}) if "/runs/10/" in endpoint else ""
 
     def test_current_run_is_excluded_and_tests_are_read_only_for_platform_failures(self):
@@ -70,6 +72,12 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(result["runs"][0]["failed_tests"], [TEST_KEY])
         self.assertEqual(result["runs"][1]["failed_jobs"], [JOB_PYLINT])
         self.assertEqual(result["runs"][1]["failed_tests"], [])
+
+    def test_optimizer_failure_does_not_load_deb_results(self):
+        run = history.collect("o/r", "wf.yaml", "main", exclude_run="", limit=1)["runs"][0]
+        self.assertIn("Optimizer", run["failed_jobs"][0])
+        self.assertEqual(run["failed_tests"], [])
+        self.assertEqual(run["flaky"], [])
 
     def test_limit_and_branch_are_applied(self):
         result = history.collect("o/r", "wf.yaml", "release/1", exclude_run="", limit=1)
