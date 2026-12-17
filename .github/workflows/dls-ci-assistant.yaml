@@ -167,6 +167,8 @@ jobs:
         if: inputs.has-failures
         continue-on-error: true
         run: |
+          python3 -m pip install --only-binary=:all: --target "$RUNNER_TEMP/visual-deps" Pillow==12.2.0
+          export PYTHONPATH="$RUNNER_TEMP/visual-deps${PYTHONPATH:+:$PYTHONPATH}"
           python3 .github/actions/common/ci-failure-triage/visual_report.py \
             --artifacts-dir triage-input/artifacts \
             --out triage-visual/visual_report.html --index triage-visual/visual.json

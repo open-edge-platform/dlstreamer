@@ -14,19 +14,23 @@ from __future__ import annotations
 import argparse
 import base64
 import html
+import io
 import json
 import os
 import sys
+
+from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import triage  # noqa: E402  pylint: disable=wrong-import-position,import-error
 
 # pylint: disable=protected-access
 REPORTS_ARTIFACT = "DIFF_REPORTS_DLS_functional_tests"
-MAX_FRAMES_PER_TEST = 4
-MAX_SECTIONS = 12
+JPEG_QUALITY = 90
+MAX_FRAMES_PER_TEST = 5
+MAX_SECTIONS = 20
 MAX_PAIRS_PER_FRAME = 3
-MAX_TOTAL_BYTES = 20 * 1024 * 1024
+MAX_TOTAL_BYTES = 50 * 1024 * 1024
 MAX_FRAME_BYTES = 4 * 1024 * 1024
 
 BADGE_COLORS = {"cosmetic": "#2e7d32", "borderline": "#f9a825", "significant": "#c62828", "no-output": "#6a1b9a",
@@ -78,16 +82,23 @@ def caption(entry):
 
 
 def _take_frame(candidates, selected, remaining):
+    if not remaining:
+        return 0
     for entry, path in candidates:
-        size = os.path.getsize(path)
-        if 0 < size <= min(MAX_FRAME_BYTES, remaining):
-            selected.append((entry, path))
-            return size
+        try:
+            with Image.open(path, formats=["PNG"]) as image, io.BytesIO() as buffer:
+                image.convert("RGB").save(buffer, format="JPEG", quality=JPEG_QUALITY)
+                jpeg = buffer.getvalue()
+        except (OSError, ValueError, Image.DecompressionBombError):
+            continue
+        if len(jpeg) <= min(MAX_FRAME_BYTES, remaining):
+            selected.append((entry, jpeg))
+            return len(jpeg)
     return 0
 
 
 def select_frames(ordered, artifacts_dir):
-    """Give each group a turn before spending the remaining PNG budget on extra frames."""
+    """Give each group a turn before spending the remaining JPEG budget on extra frames."""
     groups = []
     remaining = MAX_TOTAL_BYTES
     for members in ordered:
@@ -117,10 +128,9 @@ def section(anchor, members, frames):
            f'{html.escape(verdict.upper())}</span></h2>',
            f"<p>Platforms: {html.escape(platforms)}</p>",
            f"<p>{html.escape((first.gt or {}).get('details', ''))}</p>"]
-    for entry, path in frames:
-        with open(path, "rb") as handle:
-            data = base64.b64encode(handle.read()).decode("ascii")
-        out.append(f'<div class="frame"><img alt="frame" src="data:image/png;base64,{data}">'
+    for entry, jpeg in frames:
+        data = base64.b64encode(jpeg).decode("ascii")
+        out.append(f'<div class="frame"><img alt="frame" src="data:image/jpeg;base64,{data}">'
                    f'<div class="cap">{html.escape(caption(entry))}</div></div>')
     out.append("</section>")
     return "\n".join(out)

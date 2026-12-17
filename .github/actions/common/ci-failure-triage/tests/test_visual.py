@@ -5,11 +5,14 @@
 # ==============================================================================
 """Run: python -m unittest discover -s .github/actions/common/ci-failure-triage/tests"""
 import base64
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
+
+from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -18,7 +21,14 @@ import triage  # noqa: E402  pylint: disable=wrong-import-position,import-error
 import visual_report  # noqa: E402  pylint: disable=wrong-import-position,import-error
 
 # pylint: disable=protected-access
-PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+def sample_image(fmt):
+    with io.BytesIO() as buffer:
+        Image.new("RGB", (16, 9), "red").save(buffer, format=fmt, quality=90)
+        return buffer.getvalue()
+
+
+PNG = sample_image("PNG")
+JPEG = sample_image("JPEG")
 GT = {"verdict": "cosmetic", "details": "195/389 frames differ", "text": "t"}
 
 
@@ -59,21 +69,36 @@ class BuildTest(unittest.TestCase):
         page, anchors = visual_report.build(functional, self.root)
         self.assertEqual(page.count("<section"), 1)
         self.assertEqual(anchors, {"yolo11s_CPU|ARL_on_host": "visual-1", "yolo11s_CPU|PTL_on_host": "visual-1"})
-        self.assertEqual(page.count("data:image/png;base64,"), 2)
+        self.assertEqual(page.count("data:image/jpeg;base64," + base64.b64encode(JPEG).decode("ascii")), 2)
         self.assertIn("ARL_on_host_ubuntu24, PTL_on_host_ubuntu26", page)
         self.assertIn("COSMETIC", page)
 
     def test_second_platform_is_used_when_the_first_has_no_frames(self):
+        make_report(self.root, "yolo11s_CPU", "ARL_on_host_ubuntu24", [1])
+        directory = os.path.join(self.root, visual_report.REPORTS_ARTIFACT, "yolo11s_CPU")
+        with open(os.path.join(directory, "ARL_on_host_ubuntu24", "frames", "frame_1.png"), "wb") as handle:
+            handle.write(b"invalid PNG")
         make_report(self.root, "yolo11s_CPU", "PTL_on_host_ubuntu26", [5])
         functional = self.functional(failure(), failure(label="PTL", os_name="ubuntu26"))
         page, _anchors = visual_report.build(functional, self.root)
-        self.assertEqual(page.count("data:image/png;base64,"), 1)
+        self.assertEqual(page.count("data:image/jpeg;base64,"), 1)
+        with open(os.path.join(directory, "PTL_on_host_ubuntu26", "frames", "frame_5.png"), "rb") as handle:
+            self.assertEqual(handle.read(), PNG)
 
     def test_frames_are_capped_and_worst_first(self):
         make_report(self.root, "yolo11s_CPU", "ARL_on_host_ubuntu24", list(range(1, 11)))
         page, _anchors = visual_report.build(self.functional(failure()), self.root)
-        self.assertEqual(page.count("<img"), visual_report.MAX_FRAMES_PER_TEST)
+        self.assertEqual(page.count("<img"), 5)
         self.assertLess(page.index("frame at 0.000 s"), page.index("severity 7.00"))
+
+    def test_twenty_sections_with_five_frames_each(self):
+        names = [f"test_{index:02}" for index in range(21)]
+        for name in names:
+            make_report(self.root, name, "ARL_on_host_ubuntu24", range(6))
+        page, anchors = visual_report.build(self.functional(*(failure(name) for name in names)), self.root)
+        self.assertEqual(len(anchors), 20)
+        self.assertEqual(page.count("<img"), 100)
+        self.assertNotIn("test_20", page)
 
     def test_tests_without_frames_or_in_docker_mode_are_left_out(self):
         make_report(self.root, "has_frames", "ARL_on_host_ubuntu24", [1])
@@ -101,7 +126,7 @@ class BuildTest(unittest.TestCase):
         self.addCleanup(setattr, visual_report, "MAX_TOTAL_BYTES", original)
         for capacity, expected in ((8, [3, 3, 2]), (2, [1, 1])):
             with self.subTest(capacity=capacity):
-                visual_report.MAX_TOTAL_BYTES = len(PNG) * capacity
+                visual_report.MAX_TOTAL_BYTES = len(JPEG) * capacity
                 page, anchors = visual_report.build(functional, self.root)
                 self.assertEqual([part.count("<img") for part in page.split("<section ")[1:]], expected)
                 self.assertEqual(list(anchors), [f"{name}|ARL_on_host" for name in names[:len(expected)]])
@@ -109,7 +134,7 @@ class BuildTest(unittest.TestCase):
     def test_total_size_budget_is_respected(self):
         make_report(self.root, "yolo11s_CPU", "ARL_on_host_ubuntu24", [1, 2, 3])
         original = visual_report.MAX_TOTAL_BYTES
-        visual_report.MAX_TOTAL_BYTES = len(PNG) * 2
+        visual_report.MAX_TOTAL_BYTES = len(JPEG) * 2
         try:
             page, _anchors = visual_report.build(self.functional(failure()), self.root)
         finally:
