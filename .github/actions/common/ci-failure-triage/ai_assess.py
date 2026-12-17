@@ -271,7 +271,7 @@ def _cell(text):
 def render_markdown(result, labels):
     out = [AI_MARKER, "### \U0001F916 AI assessment (advisory)", ""]
     if result["summary"]:
-        out += [f"> **Summary:** {result['summary']}", ""]
+        out += [f"**Summary:** {result['summary']}", ""]
     if result["items"]:
         out += ["| Subject | Assessment | Confidence | Why | Suggested next step |", "|---|---|---|---|---|"]
         for item in result["items"]:
