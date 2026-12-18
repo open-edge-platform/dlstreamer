@@ -17,8 +17,8 @@ sys.path.insert(0, os.path.dirname(HERE))
 
 import ai_assess  # noqa: E402  pylint: disable=wrong-import-position,import-error
 import triage  # noqa: E402  pylint: disable=wrong-import-position,import-error
+from test_triage import DEMO
 
-DEMO = os.path.join(HERE, "fixtures", "demo_run")
 DIFF = "\n".join([
     "diff --git a/src/monolithic/gst/common/logger_functions.cpp b/src/monolithic/gst/common/logger_functions.cpp",
     "--- a/src/monolithic/gst/common/logger_functions.cpp",

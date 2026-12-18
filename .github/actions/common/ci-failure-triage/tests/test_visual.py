@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 
 import triage  # noqa: E402  pylint: disable=wrong-import-position,import-error
 import visual_report  # noqa: E402  pylint: disable=wrong-import-position,import-error
+from test_triage import DEMO
 
 # pylint: disable=protected-access
 def sample_image(fmt):
@@ -188,8 +189,7 @@ class TriageLinksTest(unittest.TestCase):
         self.assertTrue(all(r.count("|") == rows[0].count("|") for r in rows))
 
     def test_comment_has_one_link_to_the_report(self):
-        reports, _functional, _omitted = triage.build(triage.DirSource(os.path.join(HERE, "fixtures", "demo_run")),
-                                                      os.path.join(HERE, "fixtures", "demo_run", "artifacts"))
+        reports, _functional, _omitted = triage.build(triage.DirSource(DEMO), os.path.join(DEMO, "artifacts"))
         comment = triage.render_comment(reports, self.functional(), {"run_id": "9"}, 0, self.VISUAL)
         self.assertEqual(comment.count(f"[visual report]({self.URL})"), 1)
         self.assertNotIn("visual report", triage.render_comment(reports, self.functional(), {"run_id": "9"}, 0))

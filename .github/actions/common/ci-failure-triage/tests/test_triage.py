@@ -4,17 +4,34 @@
 # SPDX-License-Identifier: MIT
 # ==============================================================================
 """Run: python -m unittest discover -s .github/actions/common/ci-failure-triage/tests"""
+import atexit
+import json
 import os
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
 import triage  # noqa: E402  pylint: disable=wrong-import-position,import-error
 
-DEMO = os.path.join(HERE, "fixtures", "demo_run")
+def _prepare_demo_run():
+    directory = tempfile.TemporaryDirectory()
+    atexit.register(directory.cleanup)
+    root = Path(directory.name)
+    files = json.loads((Path(HERE) / "fixtures" / "demo_run.json").read_bytes())
+    for name, content in files.items():
+        path = (root / name).resolve()
+        path.relative_to(root.resolve())
+        path.parent.mkdir(parents=True, exist_ok=True)
+        text = json.dumps(content) if path.suffix == ".json" else "\n".join(content)
+        path.write_text(text, encoding="utf-8")
+    return directory.name
+
+
+DEMO = _prepare_demo_run()
 
 
 class DemoRunTest(unittest.TestCase):

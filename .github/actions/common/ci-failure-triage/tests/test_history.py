@@ -16,9 +16,9 @@ sys.path.insert(0, os.path.dirname(HERE))
 import ai_assess  # noqa: E402  pylint: disable=wrong-import-position,import-error
 import history  # noqa: E402  pylint: disable=wrong-import-position,import-error
 import triage  # noqa: E402  pylint: disable=wrong-import-position,import-error
+from test_triage import DEMO
 
 # pylint: disable=protected-access
-DEMO = os.path.join(HERE, "fixtures", "demo_run")
 JOB_PYLINT = "DLS SCAN: pylint"
 PLATFORM_JOB = "DLS BUILD & TEST: .deb pkgs & img / [ARL] Build and test ubuntu24 .debs & deb imgs"
 TEST_KEY = "detection_yolo11s_CPU|ARL_on_host"
