@@ -427,7 +427,7 @@ jobs:
     uses: ./.github/workflows/dls-test-optimizer.yaml
     with:
       # TEMP: PR/push runs use the intentionally broken tests branch; remove the fallback before merge
-      test-repo-branch: &test-repo-branch ${{ inputs.test-repo-branch || 'dmichalo_BrokenTestsForAICiHelper' }}
+      test-repo-branch: &test-repo-branch ${{ inputs.test-repo-branch || 'main' }}
 
   # -------------------------------------------------------- BUILDS & TESTS ---------------------------------------------------------
   dls-build-ubuntu22-img:
