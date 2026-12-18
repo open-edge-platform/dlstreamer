@@ -226,7 +226,7 @@ OV_INSTALL_PATH="/opt/intel/openvino_${OV_SHORT_VERSION}"
 
 echo "Installing to ${OV_INSTALL_PATH}..."
 $RUN_PREFIX mkdir -p "${OV_INSTALL_PATH}"
-$RUN_PREFIX tar -xvf ./*${OV_ARCHIVE_EXT} -C "${OV_INSTALL_PATH}" --strip-components=1
+$RUN_PREFIX tar -xvf ./*${OV_ARCHIVE_EXT} --no-same-owner -C "${OV_INSTALL_PATH}" --strip-components=1
 
 $RUN_PREFIX popd
 $RUN_PREFIX rm -r "$OV_LOCAL_ARCHIVE_PATH"
