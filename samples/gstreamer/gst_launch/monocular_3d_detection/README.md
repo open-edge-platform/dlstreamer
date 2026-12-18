@@ -82,11 +82,13 @@ The models used to validate this sample are listed in [Validation](#validation).
 | Argument   | Default                                             | Notes |
 |------------|-----------------------------------------------------|-------|
 | MODEL      | `${MODELS_PATH}/public/monodetr/FP16/monodetr.xml`  | Path to `monodetr.xml` |
-| DEVICE     | `GPU`                                               | `CPU`, `GPU` (GPU auto-applies `EXECUTION_MODE_HINT=ACCURACY`) |
+| DEVICE     | `GPU`                                               | `CPU`, `GPU` (the sample sets `ie-config=INFERENCE_PRECISION_HINT=f32` on GPU only) |
 | OUTPUT     | `file`                                              | `file`, `display`, `json`, `display-and-json` |
 | THRESHOLD  | `0.3`                                               | Detection confidence threshold |
 | SEQUENCE   | `001`                                               | PandaSet sequence id |
 | NUM_FRAMES | `79`                                                | Number of frames to fetch/assemble into the clip |
+
+On GPU, the sample requests FP32 inference while keeping the `gvamono3d` default execution mode (`ACCURACY`). The same FP16 IR can be used on CPU and GPU.
 
 Examples:
 
