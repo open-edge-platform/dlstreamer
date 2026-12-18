@@ -23,13 +23,14 @@
 //   SubmitImage()        (batching) takes the current slot, or waits for an empty one; prepares the slot's input
 //                        tensors for the frame (inputs): the image goes in by CPU pre-processing or with
 //                        ImageToTensorConverter, which wraps the image memory without copying it; starts the request
-//                        when the batch is full. A partly filled batch stays the current slot until Flush() or the
-//                        batch timeout starts it; every start goes through LaunchCurrentSlot().
+//                        when the batch is full. A partly filled batch stays the current slot until Flush(), the batch
+//                        timeout or StartPartialBatch() starts it; every start goes through LaunchCurrentSlot().
 //   completion callback  (on an OpenVINO thread) passes the outputs and the frames on to the callback, then FreeSlot()
 //                        returns the slot to the pool.
 //   Flush(), Close()     (batching) start the partly filled batch and wait until no frame is in flight.
 //   batch timeout        (batching) with batch-timeout > 0 and batch-size > 1, a thread starts the partly filled batch
 //                        when its first frame has waited that long (BatchTimeoutLoop()).
+//   StartPartialBatch()  (batching) starts the partly filled batch at the caller's request, without waiting.
 //
 // Modules. An arrow means "uses"; none of them includes this header.
 //   openvino_config_helper.h              typed view of the string-keyed InferenceConfig
@@ -93,6 +94,9 @@ class OpenVinoImageInference : public InferenceBackend::ImageInference {
 
     bool IsQueueFull() override;
 
+    uint64_t GetPartialBatchId() override;
+    void StartPartialBatch(uint64_t batch_id) override;
+
     void Flush() override;
 
     void Close() override;
@@ -136,6 +140,10 @@ class OpenVinoImageInference : public InferenceBackend::ImageInference {
     // The slot that takes the next frame, null if none. Written under requests_mutex_; atomic so that IsQueueFull() can
     // read it without the lock.
     std::atomic<InferSlot *> current_slot_{nullptr};
+    // Id of the batch in current_slot_ while it holds frames, 0 otherwise. Written under requests_mutex_; atomic so
+    // that GetPartialBatchId() can read it without the lock, which SubmitImage() holds while waiting for a slot.
+    std::atomic<uint64_t> partial_batch_id_{0};
+    uint64_t last_batch_id_ = 0; // under requests_mutex_
 
     std::unique_ptr<InferenceBackend::ImagePreprocessor> pre_processor_;
 

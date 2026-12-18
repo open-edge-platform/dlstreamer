@@ -9,9 +9,9 @@
 //
 //   SubmitImage()         adds a frame to the current slot, and starts the slot once its batch is full.
 //   LaunchCurrentSlot()   starts the current slot, full or not: the only place a batch is started. A partly filled
-//                         batch is started by Flush() (EOS, flush-stop, caps change, stop, Close) or by the batch
-//                         timeout (BatchTimeoutLoop()). PadInputBatches() (inputs file) pads it when images are
-//                         wrapped as tensors.
+//                         batch is started by Flush() (EOS, flush-stop, caps change, stop, Close), by the batch
+//                         timeout (BatchTimeoutLoop()) or at the caller's request (StartPartialBatch()).
+//                         PadInputBatches() (inputs file) pads it when images are wrapped as tensors.
 //   FreeSlot()            returns a slot to the pool after its inference, or after a failed start.
 //
 // Preparing the request's input tensors for a frame is in openvino_image_inference_inputs.cpp.
@@ -45,8 +45,9 @@ OpenVinoImageInference::InferSlot *OpenVinoImageInference::AcquireSlotForNextFra
 }
 
 // Makes the frame a member of the slot's batch: prepares its input tensors, then stores it, counts it as in flight and,
-// if it is the batch's first frame, starts the batch-timeout clock. If the preparation fails, the slot is left as it
-// was, holding only the earlier frames, so it stays the current one. Needs requests_mutex_.
+// if it is the batch's first frame, gives the batch its id and starts the batch-timeout clock. If the preparation
+// fails, the slot is left as it was, holding only the earlier frames, so it stays the current one. Needs
+// requests_mutex_.
 void OpenVinoImageInference::AddFrameToSlot(InferSlot *inference_slot, IFrameBase::Ptr frame,
                                             const std::map<std::string, InputLayerDesc::Ptr> &input_preprocessors) {
     // A partial batch already holds the tensors of earlier frames: remember how many, to drop only this frame's.
@@ -67,15 +68,19 @@ void OpenVinoImageInference::AddFrameToSlot(InferSlot *inference_slot, IFrameBas
     // number of frames before it.
     inference_slot->buffers.push_back(frame);
     ++frames_in_flight_;
-    if (inference_slot->buffers.size() == 1 && BatchTimeoutEnabled()) {
-        current_slot_started_ = std::chrono::steady_clock::now();
-        batch_timeout_cv_.notify_one();
+    if (inference_slot->buffers.size() == 1) {
+        if (batch_size_ > 1)
+            partial_batch_id_ = ++last_batch_id_;
+        if (BatchTimeoutEnabled()) {
+            current_slot_started_ = std::chrono::steady_clock::now();
+            batch_timeout_cv_.notify_one();
+        }
     }
 }
 
 // Queues the frame for inference: it joins the current batch (a new one if there is none), which is started once it
-// is full. A partly filled batch is not started here: it stays the current slot until Flush() or the batch timeout
-// starts it, see LaunchCurrentSlot().
+// is full. A partly filled batch is not started here: it stays the current slot until Flush(), the batch timeout or
+// StartPartialBatch() starts it, see LaunchCurrentSlot().
 //
 // Holds requests_mutex_ for the whole call, including the wait in Acquire() and the pre-processing, except while a
 // batch that can't start is failed (see LaunchCurrentSlot()). FreeSlot() and the completion callback never take it, so
@@ -103,6 +108,7 @@ void OpenVinoImageInference::SubmitImage(
 // back locked. Returns true if it was released, so frames can have been submitted in the meantime.
 bool OpenVinoImageInference::LaunchCurrentSlot(std::unique_lock<std::mutex> &requests_lk) {
     InferSlot *inference_slot = current_slot_.exchange(nullptr);
+    partial_batch_id_ = 0;
     if (!inference_slot)
         return false;
     if (inference_slot->buffers.empty()) {
@@ -127,6 +133,20 @@ bool OpenVinoImageInference::LaunchCurrentSlot(std::unique_lock<std::mutex> &req
     FreeSlot(inference_slot);
     requests_lk.lock();
     return true;
+}
+
+uint64_t OpenVinoImageInference::GetPartialBatchId() {
+    return partial_batch_id_;
+}
+
+// Starts the partly filled batch if it is still the one with batch_id, so that a caller that saw an earlier batch
+// cannot start a newer one. Does not wait for the inference.
+void OpenVinoImageInference::StartPartialBatch(uint64_t batch_id) {
+    ITT_TASK(__FUNCTION__);
+    std::unique_lock<std::mutex> lk(requests_mutex_);
+    if (batch_id == 0 || partial_batch_id_ != batch_id)
+        return; // started meanwhile: it filled up, or Flush() or the batch timeout started it
+    LaunchCurrentSlot(lk);
 }
 
 void OpenVinoImageInference::BatchTimeoutLoop() {
