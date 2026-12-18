@@ -500,8 +500,9 @@ void gva_base_inference_class_init(GvaBaseInferenceClass *klass) {
             "Select a pre-processing method (color conversion, resize and crop), "
 #ifdef _WIN32
             "one of 'ie', 'opencv', 'd3d11', 'd3d11-surface-sharing', 'd3d12', 'd3d12-surface-sharing'."
-            " If not set, it will be selected automatically: 'd3d12-surface-sharing' for D3D12Memory and"
-            " 'd3d11-surface-sharing' for D3D11Memory on GPU ('d3d12'/'d3d11' on NPU, AUTO or MULTI devices),"
+            " If not set, it will be selected automatically: 'd3d12-surface-sharing' for D3D12Memory on GPU and"
+            " NPU ('d3d12' on NPU with batch-size above 1), 'd3d11-surface-sharing' for D3D11Memory on GPU"
+            " ('d3d11' on NPU, 'd3d12'/'d3d11' on AUTO or MULTI devices),"
             " 'ie' for SYSTEM memory. A d3d11 backend accepts only D3D11Memory, a d3d12 backend only D3D12Memory.",
 #else
             "one of 'ie', 'opencv', 'va', 'va-surface-sharing', 'vaapi', 'vaapi-surface-sharing'."
@@ -1728,6 +1729,9 @@ gboolean gva_base_inference_stop(GstBaseTransform *trans) {
         self->priv->va_display.reset();
         self->priv->d3d11_device.reset();
         self->priv->d3d12_device.reset();
+        // a restarted element gets a fresh failure window and its warnings back
+        self->priv->consecutive_frame_sync_failures = 0;
+        self->priv->frame_sync_failures = 0;
     }
 
     return TRUE;
@@ -1774,6 +1778,15 @@ GstFlowReturn gva_base_inference_transform_ip(GstBaseTransform *trans, GstBuffer
         GST_ELEMENT_ERROR(base_inference, STREAM, FAILED, ("base_inference failed on frame processing"),
                           ("%s", Utils::createNestedErrorMsg(e).c_str()));
         status = GST_FLOW_ERROR;
+        // No later frame of this element will come to deliver its completed frames (the failed one included, once its
+        // regions not submitted are taken off its count). Left in the queue of a shared instance, they would be pushed
+        // by another stream's completion thread later: after a restart of this element, or after it is gone.
+        try {
+            base_inference->inference->DrainOutput(base_inference);
+        } catch (const std::exception &drain_error) {
+            GST_WARNING_OBJECT(base_inference, "Failed to deliver the completed frames after the error: %s",
+                               Utils::createNestedErrorMsg(drain_error).c_str());
+        }
     }
 
     return status;

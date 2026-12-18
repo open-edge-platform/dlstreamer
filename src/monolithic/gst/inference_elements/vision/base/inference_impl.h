@@ -113,12 +113,19 @@ class InferenceImpl {
     // signalled when a frame completes inference or leaves output_frames
     std::condition_variable output_frames_cv;
 
+    // The model's partly filled batch as last seen by TransformFrameIp, and how many frames that run inference have
+    // arrived since. Under _mutex.
+    uint64_t partial_batch_id = 0;
+    size_t partial_batch_age = 0;
+
 #ifndef _WIN32
     void SetAffinityMask(const cpu_set_t &mask);
 #else
     void SetAffinityMask(const WinCorePinningMask &mask);
 #endif
     void PushOutput();
+    void StartStalePartialBatch();
+    void StartPartialBatch();
     bool CheckSrcPadBlocked(GstObject *src);
     void RecordClassificationHistory(const OutputFrame &frame);
     std::list<OutputFrame>::iterator DeliverFrame(std::unique_lock<std::mutex> &lock,
@@ -128,6 +135,7 @@ class InferenceImpl {
     void InferenceCompletionCallback(std::map<std::string, InferenceBackend::OutputBlob::Ptr> blobs,
                                      std::vector<std::shared_ptr<InferenceBackend::ImageInference::IFrameBase>> frames);
     void UpdateOutputFrames(std::shared_ptr<InferenceFrame> &inference_roi);
+    void DiscardRegions(GvaBaseInference *element, GstBuffer *buffer, uint64_t count);
     Model CreateModel(GvaBaseInference *gva_base_inference, const std::string &model_file,
                       const std::string &model_proc_path, const std::string &labels_str,
                       const std::string &custom_preproc_lib);

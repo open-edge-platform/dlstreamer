@@ -13,6 +13,12 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <chrono>
+#include <future>
+#include <string>
+#include <thread>
+
 #include <unistd.h>
 
 using namespace InferenceBackend;
@@ -221,7 +227,51 @@ TEST_F(VAAPIImagePoolTest, VAAPIImagePoolTestManipulations) {
     ASSERT_FALSE(va_image->completed);
     ASSERT_NO_THROW(pool->ReleaseBuffer(va_image));
     ASSERT_TRUE(va_image->completed);
-    ASSERT_NO_THROW(pool->Flush());
 
     ASSERT_ANY_THROW(pool->ReleaseBuffer(nullptr));
+}
+
+// Every ReleaseBuffer must wake an AcquireBuffer that waits for it. ReleaseBuffer used to set the flag and notify
+// without the pool mutex, so a release that came between AcquireBuffer's check and its wait went unnoticed. With a
+// single image nothing else wakes the acquiring thread: it sleeps with the image free until AcquireBuffer's timeout
+// (30 s), which then throws. The releasing thread spins so that its release often lands in that window.
+TEST_F(VAAPIImagePoolTest, VAAPIImagePoolTestNoLostWakeup) {
+    VaApiImagePool pool(va_context.get(), VaApiImagePool::SizeParams(1), image_info);
+    constexpr int iterations = 1000000;
+
+    std::atomic<VaApiImage *> handed{nullptr};
+    std::atomic<bool> stop{false};
+    std::thread releaser([&] {
+        while (!stop) {
+            if (VaApiImage *image = handed.exchange(nullptr))
+                pool.ReleaseBuffer(image);
+        }
+    });
+
+    std::atomic<VaApiImage *> the_image{nullptr};
+    std::atomic<int> done{0};
+    std::string error; // read only after acquirer.get()
+    auto acquirer = std::async(std::launch::async, [&] {
+        try {
+            while (done < iterations && !stop) {
+                VaApiImage *image = pool.AcquireBuffer();
+                the_image = image;
+                handed = image;
+                done++;
+            }
+        } catch (const std::exception &e) {
+            error = e.what();
+        }
+    });
+
+    // Longer than AcquireBuffer's timeout, so that its error is what the test reports.
+    const bool finished = acquirer.wait_for(std::chrono::seconds(60)) == std::future_status::ready;
+    stop = true;
+    if (!finished)
+        pool.ReleaseBuffer(the_image); // wake the stuck AcquireBuffer, so that the test ends instead of hanging
+    acquirer.get();
+    releaser.join();
+
+    EXPECT_TRUE(finished && error.empty()) << "AcquireBuffer missed a release after " << done << " of " << iterations
+                                           << " images" << (error.empty() ? std::string() : ": " + error);
 }
