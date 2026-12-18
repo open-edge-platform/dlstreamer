@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (C) 2025 Intel Corporation
+ * Copyright (C) 2026 Intel Corporation
  *
  * SPDX-License-Identifier: MIT
  ******************************************************************************/
@@ -200,7 +200,7 @@ TensorsTable CustomToRoiConverter::convert(const OutputBlobs &output_blobs) {
                         detected_object.tensors.push_back(s);
                 }
 
-                objects.push_back(detected_object);
+                objects.push_back(std::move(detected_object));
             }
             gst_buffer_unref(buf);
         }
