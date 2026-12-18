@@ -767,7 +767,6 @@ jobs:
       - dls-ci-fixes
       - dls-download-models
       - dls-optimizer-functional-tests
-      - dls-build-ubuntu22-img
       - dls-build-fedora-img
       - dls-build-sources-make-build
       - dls-build-dev-images-and-run-unit-tests
