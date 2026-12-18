@@ -101,8 +101,8 @@ class OpenVinoImageInference : public InferenceBackend::ImageInference {
     struct InferSlot {
         ov::InferRequest infer_request;
         std::vector<IFrameBase::Ptr> buffers;
-        // Per model input: the tensors that carry the batch's data for it. One per frame (zero-copy) or the request's
-        // own batch tensor (CPU pre-processing).
+        // Per model input: the tensors that carry the batch's data for it. One per frame (wrapped images) or the
+        // request's own batch tensor (CPU pre-processing).
         std::vector<ov::TensorVector> per_input_batches;
 
         void StartAsync() {
@@ -155,14 +155,15 @@ class OpenVinoImageInference : public InferenceBackend::ImageInference {
     bool BatchTimeoutEnabled() const {
         return batch_timeout_ > 0 && batch_size_ > 1;
     }
-    // True if the backend has no pre-processor, so images go to the request as they are.
-    bool IsZeroCopy() const {
-        return !pre_processor_;
+    // True if the backend converts images on the CPU into the request's tensor. Otherwise images are wrapped as tensors
+    // as they are.
+    bool UsesCpuPreProcessing() const {
+        return pre_processor_ != nullptr;
     }
-    // True for zero-copy with batching: each frame's image has a tensor of its own, which the request gets when the
-    // batch is started. Otherwise images are written into the request's own batch tensor, or there is no batch.
-    bool IsZeroCopyBatching() const {
-        return batch_size_ > 1 && IsZeroCopy();
+    // True for wrapped images with batching: each frame's image has a tensor of its own, which the request gets when
+    // the batch is started. Otherwise images are written into the request's own batch tensor, or there is no batch.
+    bool BatchesWrappedTensors() const {
+        return batch_size_ > 1 && !UsesCpuPreProcessing();
     }
     void BatchTimeoutLoop();
     void StopBatchTimeoutThread();

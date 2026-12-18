@@ -6,8 +6,8 @@
 
 // OpenVinoImageInference: the request's input tensors. PrepareInputTensors() prepares them for a frame, called by
 // AddFrameToSlot() in openvino_image_inference_batching.cpp: the frame's image goes in by CPU pre-processing by the
-// backend, or zero-copy when it needs none, and the other model inputs are filled from the model-proc. When a batch of
-// zero-copy images is started, PadInputBatches() and SetInputBatches() give their tensors to the request.
+// backend, or is wrapped as a tensor as it is, and the other model inputs are filled from the model-proc. When a batch
+// of wrapped images is started, PadInputBatches() and SetInputBatches() give their tensors to the request.
 
 #include "openvino_image_inference.h"
 
@@ -86,7 +86,7 @@ Image MapOvTensorToImg(ov::Tensor &tensor, size_t batch_index) {
 } // namespace
 
 // Pre-processes the frame's image using the backend's CPU pre-processor and stores the result in the request's image
-// tensor, at the frame's index in the batch. Used when IsZeroCopy() is false.
+// tensor, at the frame's index in the batch. Used when UsesCpuPreProcessing() is true.
 void OpenVinoImageInference::ConvertImageToTensor(
     InferSlot *inference_slot, IFrameBase &frame,
     const std::map<std::string, InputLayerDesc::Ptr> &input_preprocessors) {
@@ -112,7 +112,7 @@ void OpenVinoImageInference::ConvertImageToTensor(
     }
 }
 
-// Passes the frame's image memory to the request as an input tensor, without converting or copying it (IsZeroCopy()).
+// Wraps the frame's image memory as an input tensor, without converting it. Used when UsesCpuPreProcessing() is false.
 // With batching, each frame adds its tensor to the slot's list. The request takes the whole batch in one
 // set_input_tensors() call (exactly batch_size tensors, replacing any earlier list), so SetInputBatches() makes that
 // call when the batch is started, after PadInputBatches() if it is partial.
@@ -123,7 +123,7 @@ void OpenVinoImageInference::WrapImageAsTensor(InferSlot *inference_slot, IFrame
 
     auto ov_tensor = img_to_tensor_->ImageToTensors(*frame.GetImage());
 
-    if (IsZeroCopyBatching()) {
+    if (BatchesWrappedTensors()) {
         if (ov_tensor.size() != inference_slot->per_input_batches.size())
             throw std::runtime_error("WrapImageAsTensor - unexpected number of tensors!");
         size_t input_idx = 0;
@@ -144,7 +144,7 @@ void OpenVinoImageInference::WrapImageAsTensor(InferSlot *inference_slot, IFrame
 }
 
 // Pads each input's batch up to batch_size with its last tensor, for a batch that never filled: set_input_tensors needs
-// batch_size tensors per input. The results for the padding are dropped. Only with IsZeroCopyBatching().
+// batch_size tensors per input. The results for the padding are dropped. Only with BatchesWrappedTensors().
 void OpenVinoImageInference::PadInputBatches(InferSlot *inference_slot) {
     for (auto &input_batch : inference_slot->per_input_batches) {
         for (int i = input_batch.size(); i < batch_size_; i++)
@@ -153,7 +153,7 @@ void OpenVinoImageInference::PadInputBatches(InferSlot *inference_slot) {
 }
 
 // Gives the request the image tensors that WrapImageAsTensor() collected, one batch per input. Only with
-// IsZeroCopyBatching(): with batch size 1 WrapImageAsTensor() sets the tensor itself, and with a backend pre-processor
+// BatchesWrappedTensors(): with batch size 1 WrapImageAsTensor() sets the tensor itself, and with CPU pre-processing
 // images are written into the request's own batch tensor.
 void OpenVinoImageInference::SetInputBatches(InferSlot *inference_slot) {
     size_t input_idx = 0;
@@ -166,7 +166,7 @@ void OpenVinoImageInference::SetInputBatches(InferSlot *inference_slot) {
 }
 
 void OpenVinoImageInference::EnsureContiguousTensors(const InferenceBackend::ImagePtr image) {
-    if (!IsZeroCopy() || image == nullptr)
+    if (UsesCpuPreProcessing() || image == nullptr)
         return;
 
     // VA pre-processing can leave strided frames, which the plugins handle slowly: add the OpenCV pre-processor to
@@ -204,7 +204,7 @@ void OpenVinoImageInference::FillAuxInputs(InferSlot *inference_slot,
 }
 
 // Changes the image already in the request's image tensor, e.g. face alignment for a classifier. Only for CPU
-// pre-processed images: zero-copy ones are not in the request's tensor, so there is nothing to change.
+// pre-processed images: wrapped ones are not in the request's tensor, so there is nothing to change.
 void OpenVinoImageInference::ModifyImageTensor(InferSlot *inference_slot,
                                                const std::map<std::string, InputLayerDesc::Ptr> &input_preprocessors) {
     ITT_TASK(__FUNCTION__);
@@ -221,14 +221,15 @@ void OpenVinoImageInference::ModifyImageTensor(InferSlot *inference_slot,
 }
 
 // Prepares the request's input tensors for the frame: its image, CPU pre-processed into the request's image tensor or
-// passed zero-copy, then the auxiliary inputs. The first step of adding a frame to a batch, before it is counted there.
+// wrapped as a tensor as it is, then the auxiliary inputs. The first step of adding a frame to a batch, before it is
+// counted there.
 void OpenVinoImageInference::PrepareInputTensors(
     InferSlot *inference_slot, IFrameBase &frame,
     const std::map<std::string, InputLayerDesc::Ptr> &input_preprocessors) {
-    // Must come first: it can add the pre-processor, which IsZeroCopy() depends on.
+    // Must come first: it can add the pre-processor, which UsesCpuPreProcessing() depends on.
     EnsureContiguousTensors(frame.GetImage());
 
-    if (!IsZeroCopy()) {
+    if (UsesCpuPreProcessing()) {
         ConvertImageToTensor(inference_slot, frame, input_preprocessors);
         ModifyImageTensor(inference_slot, input_preprocessors);
     } else {

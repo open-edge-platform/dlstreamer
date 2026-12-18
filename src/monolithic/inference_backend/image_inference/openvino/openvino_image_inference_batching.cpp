@@ -11,7 +11,7 @@
 //   LaunchCurrentSlot()   starts the current slot, full or not: the only place a batch is started. A partly filled
 //                         batch is started by Flush() (EOS, flush-stop, caps change, stop, Close) or by the batch
 //                         timeout (BatchTimeoutLoop()). PadInputBatches() (inputs file) pads it when images are
-//                         zero-copy.
+//                         wrapped as tensors.
 //   FreeSlot()            returns a slot to the pool after its inference, or after a failed start.
 //
 // Preparing the request's input tensors for a frame is in openvino_image_inference_inputs.cpp.
@@ -111,7 +111,7 @@ bool OpenVinoImageInference::LaunchCurrentSlot(std::unique_lock<std::mutex> &req
     }
 
     try {
-        if (IsZeroCopyBatching()) {
+        if (BatchesWrappedTensors()) {
             PadInputBatches(inference_slot);
             SetInputBatches(inference_slot);
         }
@@ -146,7 +146,15 @@ void OpenVinoImageInference::BatchTimeoutLoop() {
         }
 
         GVA_DEBUG("batch-timeout: starting a batch of %zu of %d frames", inference_slot->buffers.size(), batch_size_);
-        LaunchCurrentSlot(lk);
+        // An exception leaving this thread would terminate the process, unlike on the streaming thread.
+        try {
+            LaunchCurrentSlot(lk);
+        } catch (const std::exception &e) {
+            GVA_ERROR("batch-timeout: starting a batch has failed: %s", e.what());
+        }
+        // LaunchCurrentSlot releases the lock while failing a batch, so it can be unlocked if that threw.
+        if (!lk.owns_lock())
+            lk.lock();
     }
 }
 
