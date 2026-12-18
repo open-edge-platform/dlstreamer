@@ -29,6 +29,7 @@ ARG NPU_DRIVER_VERSION=
 
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
+# hadolint ignore=DL3008
 RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates curl dpkg-dev gnupg python3 && \
     rm -rf /var/lib/apt/lists/*
@@ -38,9 +39,9 @@ RUN mkdir -p /sources/upstream /sources/apt /sources/pypi /sources/manifests
 
 # Download compact, versioned source archives instead of full Git clones. This
 # keeps the image free of repository history and extracted duplicate trees.
+WORKDIR /sources/upstream
 RUN <<'BASH'
 set -euo pipefail
-cd /sources/upstream
 fetch() {
     local name="$1" url="$2"
     curl -fsSL --retry 3 "$url" -o "$name"
@@ -115,6 +116,7 @@ BASH
 # Fetch source archives for packages directly requested by the runtime Dockerfiles.
 # This intentionally omits Depends/Pre-Depends expansion: the Ubuntu recursive
 # source closure adds several gigabytes and is not a third-party component list.
+WORKDIR /sources/apt
 RUN <<'BASH'
 set -euo pipefail
 if [[ "${UBUNTU_VERSION}" == "24.04" || "${UBUNTU_VERSION}" == "26.04" ]]; then
@@ -146,7 +148,7 @@ while read -r package; do
     if awk -F'\t' -v name="$source_name" -v version="$source_version" '$3 == name && $4 == version {found=1} END {exit !found}' /sources/manifests/apt-sources.tsv; then
         continue
     fi
-    if (cd /sources/apt && apt-get source --download-only "${source_name}=${source_version}"); then
+    if apt-get source --download-only "${source_name}=${source_version}"; then
         printf '%s\t%s\t%s\t%s\n' "$package" "$version" "$source_name" "$source_version" >> /sources/manifests/apt-sources.tsv
     else
         printf '%s\t%s\t%s\t%s\n' "$package" "$version" "$source_name" "$source_version" >> /sources/manifests/apt-sources-unavailable.tsv
@@ -157,7 +159,9 @@ BASH
 
 # Collect only explicitly pinned Python source distributions. No resolver closure,
 # wheels, venv, or duplicate extracted trees are kept in the final image.
-RUN cat > /tmp/python-sources.txt <<'PACKAGES'
+RUN <<'BASH'
+set -euo pipefail
+cat > /tmp/python-sources.txt <<'PACKAGES'
 pip==26.1.2
 meson==1.4.1
 meson==1.6.1
@@ -189,8 +193,7 @@ wheel==0.46.2
 packaging==24.2
 onvif-zeep==0.2.12
 PACKAGES
-
-RUN python3 - <<'PY'
+python3 - <<'PY'
 import hashlib
 import json
 import pathlib
@@ -229,8 +232,7 @@ for entry in pathlib.Path('/tmp/python-sources.txt').read_text().splitlines():
     manifest.append({'package': name, 'version': version, 'filename': item['filename'], 'sha256': digest.hexdigest(), 'status': 'downloaded'})
 pathlib.Path('/sources/manifests/pypi-sources.json').write_text(json.dumps(manifest, indent=2) + '\n')
 PY
-
-RUN printf '%s\n' \
+printf '%s\n' \
     "Source archives for third-party components used by DL Streamer Ubuntu ${UBUNTU_VERSION} runtime image." \
     'No DL Streamer source, Git history, build output, Cargo vendor tree, or recursive Ubuntu apt dependency sources are included.' \
     'Upstream archive hashes: /sources/manifests/upstream-sha256.txt' \
@@ -238,6 +240,7 @@ RUN printf '%s\n' \
     'Python sdist availability and hashes: /sources/manifests/pypi-sources.json' \
     'Ubuntu apt sources are limited to explicitly requested packages; transitive Depends/Pre-Depends are intentionally excluded.' \
     > /sources/README.txt
+BASH
 
 WORKDIR /sources
 CMD ["/bin/bash"]
