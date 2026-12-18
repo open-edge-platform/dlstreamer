@@ -737,3 +737,52 @@ jobs:
             echo "❌ Windows build failed with status: ${dls_build_and_test_windows_result}"
             exit 1
           fi
+
+  dls-ci-fixes:
+    name: "DLS CI: Prepare PR fixes"
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    uses: ./.github/workflows/dls-ci-assistant.yaml
+    with:
+      mode: fixes
+    secrets:
+      COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+
+  dls-ci-failure-triage:
+    name: "DLS CI: Publish report and suggestions"
+    needs:
+      - dls-code-style
+      - dls-check-license-headers
+      - dls-trivy-config-scan
+      - dls-hadolint
+      - dls-pylint
+      - dls-shellcheck
+      - dls-yamllint
+      - dls-clamav
+      - dls-bandit
+      - dls-skill-scan
+      - dls-ci-fixes
+      - dls-download-models
+      - dls-optimizer-functional-tests
+      - dls-build-fedora-img
+      - dls-build-sources-make-build
+      - dls-build-dev-images-and-run-unit-tests
+      - dls-build-and-test-deb-and-deb_img
+      - dls-build-and-test-windows
+      - check-dev-image-size
+      - check-deb-image-size
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    uses: ./.github/workflows/dls-ci-assistant.yaml
+    with:
+      mode: triage
+      test-repo-branch: ${{ inputs.test-repo-branch || 'main' }}
+      has-failures: ${{ contains(needs.*.result, 'failure') }}
+    secrets:
+      COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
