@@ -426,7 +426,7 @@ jobs:
     name: "DLS TEST: Optimizer"
     uses: ./.github/workflows/dls-test-optimizer.yaml
     with:
-      test-repo-branch: &test-repo-branch ${{ inputs.test-repo-branch || 'main' }}
+      test-repo-branch: ${{ inputs.test-repo-branch }}
 
   # -------------------------------------------------------- BUILDS & TESTS ---------------------------------------------------------
   dls-build-ubuntu22-img:
@@ -468,7 +468,7 @@ jobs:
     name: "DLS BUILD & TEST: .deb pkgs & img"
     uses: ./.github/workflows/dls-build-and-test-deb_pkgs-and-deb_imgs.yaml
     with:
-      test-repo-branch: *test-repo-branch
+      test-repo-branch: ${{ inputs.test-repo-branch }}
 
   dls-build-and-test-windows:
     permissions:
@@ -478,7 +478,7 @@ jobs:
     name: "DLS BUILD & TEST: Windows DLLs"
     uses: ./.github/workflows/dls-build-and-test-windows.yaml
     with:
-      test-repo-branch: *test-repo-branch
+      test-repo-branch: ${{ inputs.test-repo-branch }}
       run-unit-tests: ${{ needs.dls-filter-unit-test-related-changes.outputs.run_unit_tests }}
 
 # -------------------------------------------------------- STATUS CHECKS ---------------------------------------------------------
@@ -822,7 +822,7 @@ jobs:
     uses: ./.github/workflows/dls-ci-assistant.yaml
     with:
       mode: triage
-      test-repo-branch: *test-repo-branch
+      test-repo-branch: ${{ inputs.test-repo-branch || 'main' }}
       has-failures: ${{ contains(needs.*.result, 'failure') }}
     secrets:
       COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
