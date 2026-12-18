@@ -30,7 +30,6 @@
 #include <gst/gst.h>
 
 #include <algorithm>
-#include <cassert>
 #include <exception>
 #include <map>
 #include <memory>
@@ -174,7 +173,11 @@ void BlobToROIConverter::runNms(std::vector<DetectedObject> &candidates) const {
             const double candidate_area = candidate.w * candidate.h;
             const double union_area = candidate_area + first_candidate_area - inter_area;
 
-            assert(union_area != 0 && "union_area is null. Both of the boxes have zero areas.");
+            if (union_area <= 0.0) { // negative box sizes from a malformed model
+                ++p_candidate;
+                continue;
+            }
+
             const double overlap = inter_area / union_area;
             if (overlap > iou_threshold) {
                 for (auto tensor : p_candidate->tensors) {
