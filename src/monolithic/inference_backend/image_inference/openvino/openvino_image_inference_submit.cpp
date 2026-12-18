@@ -6,7 +6,7 @@
 
 // OpenVinoImageInference::SubmitImage and what it needs: taking a free infer request, putting the frame into its input
 // tensor (software pre-processing, OpenCL pre-processing, or bypass when the frame already fits the model), and
-// starting the request once the batch is full. See StartCurrentSlot() in openvino_image_inference.cpp for how a partly
+// starting the request once the batch is full. See Flush() in openvino_image_inference.cpp for how a partly
 // filled batch is started.
 
 #include "openvino_image_inference.h"
@@ -215,12 +215,7 @@ void OpenVinoImageInference::SubmitImage(
         auto acquired = free_slots_.Acquire();
         if (!acquired) {
             --frames_in_flight_;
-            frames_done_.notify_all();
-            if (free_slots_.IsClosed())
-                throw std::runtime_error("Inference is closed, cannot submit an image");
-            throw std::runtime_error("No inference request became free in " +
-                                     std::to_string(free_slots_.kAcquireTimeout.count()) +
-                                     " s: the inference requests of this model instance are not completing");
+            throw std::runtime_error("Inference is closed, cannot submit an image");
         }
         inference_slot = *acquired;
         current_slot_ = inference_slot;
@@ -270,12 +265,9 @@ void OpenVinoImageInference::SubmitImage(
         // start inference asynchronously if enough buffers for batching
         if (inference_slot->buffers.size() >= safe_convert<size_t>(batch_size_)) {
             current_slot_ = nullptr;
-            partial_batch_id_ = 0;
             if (opencl_preproc_)
                 opencl_preproc_->Finish(*inference_slot->opencl_batch);
             inference_slot->StartAsync();
-        } else if (inference_slot->buffers.size() == 1) {
-            partial_batch_id_ = ++last_batch_id_;
         }
     } catch (const std::exception &e) {
         // The slot holds the whole batch now: fail all of its frames, as Flush() and the completion callback do.
