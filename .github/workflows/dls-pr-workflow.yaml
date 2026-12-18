@@ -426,7 +426,6 @@ jobs:
     name: "DLS TEST: Optimizer"
     uses: ./.github/workflows/dls-test-optimizer.yaml
     with:
-      # TEMP: PR/push runs use the intentionally broken tests branch; remove the fallback before merge
       test-repo-branch: &test-repo-branch ${{ inputs.test-repo-branch || 'main' }}
 
   # -------------------------------------------------------- BUILDS & TESTS ---------------------------------------------------------
@@ -469,7 +468,6 @@ jobs:
     name: "DLS BUILD & TEST: .deb pkgs & img"
     uses: ./.github/workflows/dls-build-and-test-deb_pkgs-and-deb_imgs.yaml
     with:
-      # TEMP: PR/push runs use the intentionally broken tests branch; remove the fallback before merge
       test-repo-branch: *test-repo-branch
 
   dls-build-and-test-windows:
@@ -480,7 +478,6 @@ jobs:
     name: "DLS BUILD & TEST: Windows DLLs"
     uses: ./.github/workflows/dls-build-and-test-windows.yaml
     with:
-      # TEMP: PR/push runs use the intentionally broken tests branch; remove the fallback before merge
       test-repo-branch: *test-repo-branch
       run-unit-tests: ${{ needs.dls-filter-unit-test-related-changes.outputs.run_unit_tests }}
 
