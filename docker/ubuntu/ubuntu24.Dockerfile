@@ -406,7 +406,7 @@ ARG OPENVINO_GENAI_PKG=https://storage.openvinotoolkit.org/repositories/openvino
 # "source setupvars.sh" used below for the cmake build itself.
 RUN \
     mkdir -p /opt/intel && \
-    curl -L ${OPENVINO_GENAI_PKG} | tar -xz --no-same-owner -C /opt/intel && \
+    curl -L ${OPENVINO_GENAI_PKG} | tar -xz --no-same-owner --no-same-permissions -C /opt/intel && \
     mv "/opt/intel/${OPENVINO_GENAI_VER}" /opt/intel/openvino_genai && \
     ln -s /opt/intel/openvino_genai /opt/intel/openvino && \
     echo "/opt/intel/openvino/runtime/lib/intel64" > /etc/ld.so.conf.d/openvino.conf && \
