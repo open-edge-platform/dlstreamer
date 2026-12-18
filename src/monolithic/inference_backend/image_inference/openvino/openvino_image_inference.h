@@ -43,6 +43,9 @@
 #include <openvino/openvino.hpp>
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <gst/gst.h>
 #include <map>
 #include <string>
@@ -146,8 +149,19 @@ class OpenVinoImageInference : public InferenceBackend::ImageInference {
     std::condition_variable frames_done_;
     std::mutex flush_mutex_;
 
+    // DLS_PARTIAL_BATCH_TIMEOUT_MS: with batch-size > 1 the current slot is started only when full, and
+    // the frames queued behind it are held until then; with sparse ROIs that holds decoded surfaces for seconds.
+    int partial_batch_timeout_ms_ = 0;
+    std::chrono::steady_clock::time_point slot_first_frame_;
+    std::condition_variable partial_batch_cv_;
+    bool partial_batch_stop_ = false;
+    std::thread partial_batch_thread_;
+
   private:
     void FreeSlot(InferSlot *inference_slot);
+    void StartPartialSlot(InferSlot *inference_slot);
+    void PartialBatchWatch();
+    void StopPartialBatchWatch();
     bool DoNeedImagePreProcessing(const InferenceBackend::ImagePtr src_img);
     void SubmitImageProcessing(const std::string &input_name, InferSlot *inference_slot,
                                const InferenceBackend::Image &src_img,

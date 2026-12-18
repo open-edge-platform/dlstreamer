@@ -34,6 +34,7 @@
 #include <dlstreamer/openvino/context.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <chrono>
 #include <functional>
 #include <mutex>
@@ -131,6 +132,14 @@ OpenVinoImageInference::OpenVinoImageInference(const InferenceBackend::Inference
             GVA_INFO("%s", pp_type_string.c_str());
             const std::string custom_preproc_lib = cfg_helper.CustomPreprocLib();
             pre_processor_.reset(InferenceBackend::ImagePreprocessor::Create(pp_type, custom_preproc_lib));
+        }
+
+        if (const char *t = std::getenv("DLS_PARTIAL_BATCH_TIMEOUT_MS")) {
+            partial_batch_timeout_ms_ = std::stoi(t);
+            if (partial_batch_timeout_ms_ > 0 && batch_size_ > 1) {
+                GVA_INFO("partial batch timeout %d ms (batch-size %d)", partial_batch_timeout_ms_, batch_size_);
+                partial_batch_thread_ = std::thread(&OpenVinoImageInference::PartialBatchWatch, this);
+            }
         }
 
     } catch (const std::exception &e) {
@@ -295,6 +304,28 @@ bool OpenVinoImageInference::IsNpuStridedInputSupported() {
     }
 }
 
+void OpenVinoImageInference::StartPartialSlot(InferSlot *inference_slot) {
+    // WA: Fill non-complete batch with last element for bypass preprocessing only.
+    // When software preprocessing is used, frames are written directly into the infer-request-owned
+    // batched tensor, so any unfilled tail slots in the last partial batch already contain data from
+    // a previous request reuse.
+    if (batch_size_ > 1 && !DoNeedImagePreProcessing(nullptr) && !opencl_preproc_) {
+        size_t input_idx = 0;
+        for (auto &input_vec : inference_slot->in_tensors) {
+            for (int i = input_vec.size(); i < batch_size_; i++)
+                input_vec.push_back(input_vec.back());
+            // FIXME: move?
+            inference_slot->infer_request.set_input_tensors(input_idx, input_vec);
+            input_idx++;
+        }
+    }
+
+    // The OpenCL kernels of this batch must be done before inference reads the input.
+    if (opencl_preproc_)
+        opencl_preproc_->Finish(*inference_slot->opencl_batch);
+    inference_slot->StartAsync();
+}
+
 void OpenVinoImageInference::Flush() {
     ITT_TASK(__FUNCTION__);
 
@@ -309,25 +340,7 @@ void OpenVinoImageInference::Flush() {
             free_slots_.Release(inference_slot);
         } else {
             try {
-                // WA: Fill non-complete batch with last element for bypass preprocessing only.
-                // When software preprocessing is used, frames are written directly into the infer-request-owned
-                // batched tensor, so any unfilled tail slots in the last partial batch already contain data from
-                // a previous request reuse.
-                if (batch_size_ > 1 && !DoNeedImagePreProcessing(nullptr) && !opencl_preproc_) {
-                    size_t input_idx = 0;
-                    for (auto &input_vec : inference_slot->in_tensors) {
-                        for (int i = input_vec.size(); i < batch_size_; i++)
-                            input_vec.push_back(input_vec.back());
-                        // FIXME: move?
-                        inference_slot->infer_request.set_input_tensors(input_idx, input_vec);
-                        input_idx++;
-                    }
-                }
-
-                // The OpenCL kernels of this batch must be done before inference reads the input.
-                if (opencl_preproc_)
-                    opencl_preproc_->Finish(*inference_slot->opencl_batch);
-                inference_slot->StartAsync();
+                StartPartialSlot(inference_slot);
             } catch (const std::exception &e) {
                 GVA_ERROR("Couldn't start inference on flush: %s", e.what());
                 this->handle_error_(inference_slot->buffers);
@@ -343,7 +356,45 @@ void OpenVinoImageInference::Flush() {
     }
 }
 
+void OpenVinoImageInference::PartialBatchWatch() {
+    const auto timeout = std::chrono::milliseconds(partial_batch_timeout_ms_);
+    std::unique_lock<std::mutex> lk(requests_mutex_);
+    while (!partial_batch_stop_) {
+        InferSlot *inference_slot = current_slot_;
+        const auto now = std::chrono::steady_clock::now();
+        if (!inference_slot || inference_slot->buffers.empty()) {
+            partial_batch_cv_.wait_for(lk, timeout);
+            continue;
+        }
+        if (now - slot_first_frame_ < timeout) {
+            partial_batch_cv_.wait_for(lk, timeout - (now - slot_first_frame_));
+            continue;
+        }
+        current_slot_ = nullptr;
+        try {
+            StartPartialSlot(inference_slot);
+        } catch (const std::exception &e) {
+            GVA_ERROR("Couldn't start partial batch on timeout: %s", e.what());
+            lk.unlock();
+            handle_error_(inference_slot->buffers);
+            FreeSlot(inference_slot);
+            lk.lock();
+        }
+    }
+}
+
+void OpenVinoImageInference::StopPartialBatchWatch() {
+    {
+        std::lock_guard<std::mutex> lk(requests_mutex_);
+        partial_batch_stop_ = true;
+    }
+    partial_batch_cv_.notify_all();
+    if (partial_batch_thread_.joinable())
+        partial_batch_thread_.join();
+}
+
 void OpenVinoImageInference::Close() {
+    StopPartialBatchWatch();
     // Wake a thread that waits in SubmitImage for a free request, so it does not block the Flush below.
     free_slots_.Close();
     Flush();

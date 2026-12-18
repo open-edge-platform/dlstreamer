@@ -249,6 +249,10 @@ void OpenVinoImageInference::SubmitImage(
                                  GetImagePreProcInfo(input_preprocessors), frame->GetImageTransformationParams());
 
         inference_slot->buffers.push_back(frame);
+        if (partial_batch_timeout_ms_ > 0 && inference_slot->buffers.size() == 1) {
+            slot_first_frame_ = std::chrono::steady_clock::now();
+            partial_batch_cv_.notify_one();
+        }
     } catch (const std::exception &e) {
         GVA_ERROR("Pre-processing has failed: %s", e.what());
         // The slot stays the current one, holding only the frames that were there before this one. Drop this frame
