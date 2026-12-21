@@ -193,6 +193,32 @@ jobs:
             -f ${path_dockerfile} \
             ${{ env.DLS_REL_PATH }}
 
+      - name: 🔍 Check image layers for UIDs/GIDs unmappable by rootless Docker
+        if: needs.setup.outputs.should_run == 'true'
+        env:
+          deb_final_img: ghcr.io/${{ github.repository }}/deb-final-img-${{ matrix.ubuntu_version }}:${{ github.sha }}
+        run: |
+          # Scan every layer, not the running container: a later chown hides bad owners in lower layers.
+          tmp_dir=$(mktemp -d)
+          trap 'rm -rf "$tmp_dir"' EXIT
+          docker save "${deb_final_img}" | tar -x -C "$tmp_dir"
+          python3 - "$tmp_dir" <<'EOF'
+          import json, os, sys, tarfile
+          root = sys.argv[1]
+          bad = 0
+          for layer in json.load(open(os.path.join(root, "manifest.json")))[0]["Layers"]:
+              with tarfile.open(os.path.join(root, layer), "r:*") as tf:
+                  for m in tf:
+                      if m.uid > 65535 or m.gid > 65535:
+                          bad += 1
+                          if bad <= 20:
+                              print(f"{m.uid}:{m.gid} /{m.name} (layer {layer})")
+          if bad:
+              print(f"::error::{bad} file(s) owned by UID/GID > 65535 - image cannot be pulled with rootless Docker/Podman")
+              sys.exit(1)
+          print("✅ No files owned by UID/GID > 65535")
+          EOF
+
       - name: Build dlstreamer img with python
         if: needs.setup.outputs.should_run == 'true'
         env:
