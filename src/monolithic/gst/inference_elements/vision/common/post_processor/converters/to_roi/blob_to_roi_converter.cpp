@@ -174,6 +174,8 @@ void BlobToROIConverter::runNms(std::vector<DetectedObject> &candidates) const {
             const double union_area = candidate_area + first_candidate_area - inter_area;
 
             if (union_area <= 0.0) { // negative box sizes from a malformed model
+                GVA_WARNING("NMS skipped a pair of boxes with non-positive union area (%f): boxes %fx%f and %fx%f.",
+                            union_area, first_candidate.w, first_candidate.h, candidate.w, candidate.h);
                 ++p_candidate;
                 continue;
             }
