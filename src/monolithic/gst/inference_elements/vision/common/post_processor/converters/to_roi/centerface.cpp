@@ -94,7 +94,7 @@ const float *CenterfaceConverter::parseOutputBlob(const OutputBlobs &output_blob
 
 void CenterfaceConverter::addLandmarksTensor(DetectedObject &detected_object, const float *landmarks,
                                              int num_of_landmarks) const {
-    GstStructure *tensor = detected_object.tensors.push_back(gst_structure_copy(getModelProcOutputInfo().get()));
+    GstStructure *tensor = detected_object.tensors.add(gst_structure_copy(getModelProcOutputInfo().get()));
     gst_structure_set_name(tensor, GVA::GST_ANALYTICS_KEYPOINTS_2_TENSOR);
     gst_structure_set(tensor, "type", G_TYPE_STRING, GVA::GST_ANALYTICS_KEYPOINTS_2_TENSOR, NULL);
     gst_structure_set(tensor, "precision", G_TYPE_INT, GVA_PRECISION_FP32, NULL);

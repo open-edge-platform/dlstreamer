@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (C) 2026 Intel Corporation
+ * Copyright (C) 2025-2026 Intel Corporation
  *
  * SPDX-License-Identifier: MIT
  ******************************************************************************/
@@ -197,7 +197,7 @@ TensorsTable CustomToRoiConverter::convert(const OutputBlobs &output_blobs) {
                     &tensor_mtd)) {
                     GstStructure *s = GVA::Tensor::convert_to_tensor(tensor_mtd);
                     if (s != nullptr)
-                        detected_object.tensors.push_back(s);
+                        detected_object.tensors.add(s);
                 }
 
                 objects.push_back(std::move(detected_object));

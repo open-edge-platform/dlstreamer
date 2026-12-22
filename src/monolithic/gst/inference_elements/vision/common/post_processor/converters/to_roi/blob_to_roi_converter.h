@@ -49,8 +49,8 @@ class DetectionTensors {
                 gst_structure_free(structure);
     }
 
-    // Takes ownership of the structure and returns it
-    GstStructure *push_back(GstStructure *structure) {
+    // Takes ownership of the structure and returns it for further initialization
+    GstStructure *add(GstStructure *structure) {
         if (!structure)
             throw std::invalid_argument("Detection tensor structure is null.");
         try {
@@ -60,6 +60,10 @@ class DetectionTensors {
             throw;
         }
         return structure;
+    }
+
+    size_t size() const {
+        return items.size();
     }
 
     std::vector<GstStructure *>::const_iterator begin() const {
@@ -131,6 +135,9 @@ class BlobToROIConverter : public BlobToMetaConverter {
 
         // Hands the tensors of the detection over to the result
         std::vector<GstStructure *> toTensor(const GstStructureUniquePtr &detection_result) {
+            std::vector<GstStructure *> results;
+            results.reserve(1 + tensors.size());
+
             GstStructure *detection_tensor = gst_structure_copy(detection_result.get());
 
             gst_structure_set_name(detection_tensor, "detection"); // make sure name="detection"
@@ -148,7 +155,7 @@ class BlobToROIConverter : public BlobToMetaConverter {
                                   dim_l, "det3d_ry", G_TYPE_DOUBLE, rotation_y, "det3d_alpha", G_TYPE_DOUBLE, alpha,
                                   NULL);
 
-            std::vector<GstStructure *> results{detection_tensor};
+            results.push_back(detection_tensor);
             for (GstStructure *tensor : tensors.release())
                 results.push_back(tensor);
 
