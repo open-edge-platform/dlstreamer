@@ -1,3 +1,11 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Describes the g3drender element, which renders a LiDAR point cloud, with optional camera streams and detection metadata, into a BGR video frame in bird's-eye view, perspective, or camera projection mode.
+   :keywords: DL Streamer, g3drender, LiDAR, point cloud, BEV, bird's-eye view, perspective, cam-proj, 3D detection boxes, GstAnalyticsBatchMeta
+```
+hide_directive-->
+
 # g3drender
 
 Renders a LiDAR point cloud — with optional camera streams and cross-modal detection metadata — into a BGR video frame.
@@ -8,7 +16,7 @@ The `g3drender` element is a `GstBaseTransform` that accepts either a raw LiDAR 
 
 **Rendering modes:**
 
-- **`bev` (default)** — Bird's-eye view. The point cloud is projected top-down onto the XY plane. A metric grid and a coordinate-axis indicator are overlaid. 3D detection boxes are drawn as projected footprint polygons.
+- **`bev` (default)** — Bird's-eye view (BEV). The point cloud is projected top-down onto the XY plane. A metric grid and a coordinate-axis indicator are overlaid. 3D detection boxes are drawn as projected footprint polygons.
 - **`perspective`** — Synthetic 3D camera view. Camera position is controlled by `cam-distance`, `cam-elevation`, and `cam-azimuth`. Each LiDAR point is coloured by height. 3D detection boxes are drawn as full wire-frame cuboids.
 - **`cam-proj`** — LiDAR projected onto a real camera image. LiDAR points and 3D boxes are projected using KITTI-style calibration matrices (`P2 × R0 × Tr`) received from `g3dobjectfuser` or `g3dbevfusion` via the `g3d/calibration` sticky event.
 
@@ -17,7 +25,7 @@ In `bev` and `perspective` modes, each camera tile also shows the 3D boxes proje
 ## Properties
 
 | Property | Type | Range | Default | Description |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | `width` | int | [1, 32767] | 800 | Output frame width in pixels. Automatically doubled to `height × 2` when a batch stream is detected and `width == height`. |
 | `height` | int | [1, 32767] | 800 | Output frame height in pixels. |
 | `view-mode` | enum | 0 / 1 / 2 | 0 | Rendering mode: `0=bev`, `1=perspective`, `2=cam-proj`. |
@@ -28,14 +36,14 @@ In `bev` and `perspective` modes, each camera tile also shows the 3D boxes proje
 | `cam-elevation` | float | [5.0, 89.0] | 30.0 | Synthetic camera elevation angle in degrees (`5°` = near eye-level, `89°` = near top-down). Only effective in `perspective` mode. |
 | `cam-azimuth` | float | [-360.0, 360.0] | 180.0 | Synthetic camera horizontal azimuth in degrees. Only effective in `perspective` mode. |
 | `cam-fov` | float | [10.0, 150.0] | 60.0 | Synthetic camera vertical field of view in degrees. Only effective in `perspective` mode. |
-| `cam-proj-index` | int | [0, 255] | 0 | `gvastreammux` pad index of the camera to use as the projection background in `cam-proj` mode. The first camera in the batch is used when no camera has this index. |
+| `cam-proj-index` | int | [0, 255] | 0 | `gvastreammux` pad index of the camera to use as the projection background in `cam-proj` mode. The first camera in the batch is used when no camera has this index. Can be changed while playing; the next frame uses that camera's image and calibration. |
 | `cam-bg-grayscale` | bool | true / false | true | Convert the camera background to grayscale in `cam-proj` mode. |
 | `cam-bg-dim` | float | [0.0, 1.0] | 0.65 | Brightness multiplier for the camera background in `cam-proj` mode (`0.0=black`, `1.0=original`). |
 | `forward-axis` | enum | `x` / `y` | `x` | LiDAR axis that points in the vehicle's forward direction: `x` (KITTI) or `y` (nuScenes). `bev` mode draws it pointing up, and `perspective` mode measures `cam-azimuth` from it, so `cam-azimuth=180` looks forward from behind the vehicle either way. |
 
 ## Pipeline Examples
 
-### LiDAR-only BEV render
+### LiDAR-Only BEV Render
 
 ```bash
 # BEV with 2× zoom; render every 16th LiDAR point with a radius of 2 pixels
@@ -48,7 +56,7 @@ gst-launch-1.0 -v \
     autovideosink
 ```
 
-### Camera + LiDAR fusion with perspective render
+### Camera + LiDAR Fusion with Perspective Render
 
 ```bash
 # Perspective mode: camera at 35 m distance, 30° elevation, 180° azimuth (directly behind), 1600×800 output
@@ -63,7 +71,7 @@ gst-launch-1.0 -v \
     autovideosink
 ```
 
-### Camera + LiDAR fusion with cam-proj render
+### Camera + LiDAR Fusion with cam-proj Render
 
 `cam-proj` mode requires a camera stream and calibration matrices from `g3dobjectfuser`. The first camera stream is used by default; set `cam-proj-index` to select a different one.
 
@@ -79,7 +87,7 @@ gst-launch-1.0 -v \
     autovideosink
 ```
 
-### Multi-camera + LiDAR fusion with perspective render
+### Multi-Camera + LiDAR Fusion with Perspective Render
 
 ```bash
 # Perspective mode: camera at 35 m distance, 30° elevation, 180° azimuth (directly behind), 1600×800 output
@@ -97,8 +105,8 @@ gst-launch-1.0 -v \
 
 ## Input / Output
 
-| | Capability |
-|---|---|
+| Pad | Capability |
+| --- | --- |
 | **Sink** | `application/x-lidar` — raw LiDAR-only stream |
 | **Sink** | `multistream/x-analytics-batch(meta:GstAnalyticsBatchMeta)` — batch container with one LiDAR sub-stream and zero or more camera sub-streams |
 | **Src** | `video/x-raw, format=BGR` |
@@ -107,7 +115,7 @@ The element always allocates a new output buffer; the input buffer is not modifi
 
 **Canvas layout:**
 
-```
+```text
 # LiDAR only
 ┌──────────────────────────┐
 │       LiDAR panel        │
@@ -150,7 +158,7 @@ The element always allocates a new output buffer; the input buffer is not modifi
 └──────────────────────────────────────────────────────┘
 ```
 
-The LiDAR panel is always a `height × height` square anchored to the right edge. Each camera frame is letterboxed into its grid cell. The layout switches from 1 column to 2 columns when 4 or more camera streams are present.
+The LiDAR panel is always a `height × height` square, anchored to the right edge when there are cameras and centred when there are none (LiDAR-only input, or a batch that carries only the LiDAR, as `g3dbevfusion` does in LiDAR-only mode). Each camera frame is letterboxed into its grid cell. The layout switches from 1 column to 2 columns when 4 or more camera streams are present.
 
 ## Notes
 
@@ -160,13 +168,13 @@ The LiDAR panel is always a `height × height` square anchored to the right edge
 
 - **Any width**: output frames use GStreamer's default `BGR` layout, with each row padded to a multiple of 4 bytes, so widths that are not a multiple of 4 work with downstream elements such as `videoconvert` and encoders.
 
-- **cam-proj requires calibration**: `cam-proj` mode depends on the `g3d/calibration` sticky event emitted by `g3dobjectfuser` or `g3dbevfusion`. Without a calibration for the selected camera the element falls back to `bev`.
+- **cam-proj requires calibration**: `cam-proj` mode depends on the `g3d/calibration` sticky event emitted by `g3dobjectfuser` or `g3dbevfusion`. Without a calibration for the selected camera the element falls back to `bev`. A later event, such as the one `g3dobjectfuser` sends after reloading its calibration, replaces the earlier one from the next frame.
 
 - **3D box convention**: boxes are drawn as `GstAnalytics3DODMtd` defines them: `length` along the box's own x axis, `width` along its y axis, rotated by `yaw` counter-clockwise about +z.
 
 - **Camera labels**: each camera tile, and the `cam-proj` image, is labelled with the camera's `name` from the `g3d/calibration` event (`g3dbevfusion` sends nuScenes names such as `CAM_FRONT`), or `Cam <pad>` without one.
 
-- **Box colours**: a 3D box that `g3dobjectfuser` associated with a camera detection is white. Otherwise, when the `g3d/calibration` event lists `class-names` (as `g3dbevfusion` does), boxes are coloured per class; if not, they are green.
+- **Box colours**: a 3D box that `g3dobjectfuser` associated with a camera detection is white. Otherwise, when the `g3d/calibration` event lists `class-names` (as `g3dbevfusion` does), boxes are coloured per class; if not, they are orange. 2D camera detections without a fused 3D box are green.
 
 - **Point intensity**: points are coloured by intensity, normalised to 0..1. Intensities above 1.5 in a frame are taken to be on a 0..255 scale.
 
@@ -174,7 +182,7 @@ The LiDAR panel is always a `height × height` square anchored to the right edge
 
 ## Element Details (gst-inspect-1.0)
 
-```
+```text
 Pad Templates:
   SINK template: 'sink'
     Availability: Always

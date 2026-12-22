@@ -1,5 +1,5 @@
-name: "[DLS] [U22/24/26] Build daily cache imgs"
-run-name: "[DLS] [U22/24/26] Build daily cache imgs"
+name: "[DLS] [U24/26] Build daily cache imgs"
+run-name: "[DLS] [U24/26] Build daily cache imgs"
 on:
   schedule:
     - cron: '0 3 * * *' # 3:00 UTC every day
@@ -20,8 +20,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - path_dockerfile: ./dlstreamer-repo/docker/ubuntu/ubuntu22.Dockerfile
-            ubuntu_version: ubuntu22
           - path_dockerfile: ./dlstreamer-repo/docker/ubuntu/ubuntu24.Dockerfile
             ubuntu_version: ubuntu24
           - path_dockerfile: ./dlstreamer-repo/docker/ubuntu/ubuntu26.Dockerfile
@@ -150,7 +148,7 @@ jobs:
           from pathlib import Path
 
           root = Path("trivy-reports")
-          platforms = ("ubuntu22", "ubuntu24", "ubuntu26")
+          platforms = ("ubuntu24", "ubuntu26")
           lines = [
               "## Daily DEB image Trivy scan",
               "",
@@ -198,7 +196,7 @@ jobs:
           from zipfile import ZIP_DEFLATED, ZipFile
 
           root = Path("trivy-reports")
-          platforms = ("ubuntu22", "ubuntu24", "ubuntu26")
+          platforms = ("ubuntu24", "ubuntu26")
           reports = []
           for platform in platforms:
               matches = list((root / f"trivy-report-{platform}").glob("*.table"))
@@ -229,9 +227,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - path_dockerfile: ./dlstreamer-repo/docker/ubuntu/ubuntu22.Dockerfile
-            ubuntu_version: ubuntu22
-            build_arg: Debug
           - path_dockerfile: ./dlstreamer-repo/docker/ubuntu/ubuntu24.Dockerfile
             ubuntu_version: ubuntu24
             build_arg: Debug

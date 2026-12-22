@@ -1,6 +1,14 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Describes the gvaclassify element, which performs object classification on regions of interest or full frames, including Windows pre-processing backends, runtime property changes, and CLIP zero-shot classification.
+   :keywords: DL Streamer, gvaclassify, object classification, pre-process-backend, inference-interval, CLIP, zero-shot classification, safetensors
+```
+hide_directive-->
+
 # gvaclassify
 
-Performs object classification. Accepts the ROIs or full frame as
+Performs object classification. Accepts the regions of interest (ROIs) or full frame as
 input and outputs classification results with metadata.
 
 On Windows, the element also accepts `video/x-raw(memory:D3D11Memory)` and
@@ -8,11 +16,11 @@ On Windows, the element also accepts `video/x-raw(memory:D3D11Memory)` and
 from the Linux listing below:
 
 - `pre-process-backend` accepts `ie`, `opencv`, `d3d11`, `d3d11-surface-sharing`,
-  `d3d12` and `d3d12-surface-sharing`. If it is not set, both D3D memory types are
+  `d3d12`, and `d3d12-surface-sharing`. If it is not set, both D3D memory types are
   accepted and the backend is selected from the negotiated memory:
-  `d3d12-surface-sharing` or `d3d11-surface-sharing` on GPU, `d3d12` or `d3d11` on
-  NPU, and `ie` for system memory. A `d3d11` backend accepts only D3D11Memory, a `d3d12` backend
-  only D3D12Memory. See
+  `d3d12-surface-sharing` or `d3d11-surface-sharing` on GPU, `d3d12-surface-sharing`
+  (`d3d12` with `batch-size` above 1) or `d3d11` on NPU, and `ie` for system memory.
+  A `d3d11` backend accepts only D3D11Memory, a `d3d12` backend only D3D12Memory. See
   [Windows pre-processing backends](../dev_guide/model_preparation.md#windows-pre-processing-backends).
 - `share-d3d-ctx` (Boolean, default `true`) replaces `share-va-display-ctx`. It
   controls whether the upstream D3D11/D3D12 device is reused for inference
@@ -85,7 +93,7 @@ batch-size          : Number of frames batched together for a single inference. 
 batch-timeout       : Timeout (ms) for OpenVINO™ Automatic Batching. Waits for batch to accumulate inference requests before execution. If the number of frames collected reaches batch-size, inference is executed with a full batch and the timer is reset. If timeout occurs before collecting all frames specified by batch-size, inference is executed on collected frames individually (as if batch-size=1) and the timer is reset. If batch-timeout is set to 0, it operates as if batch-size were set to 1, executing inference on individual frames. Value -1 disables timeout, waiting indefinitely for full batch. Note: Not supported with VA backends (pre-process-backend=va or va-surface-sharing).
                         flags: readable, writable
                         Integer. Range: -1 - 2147483647 Default: -1
-core-pinning        : List or range of CPU cores to pin this inference element to (e.g., '0-3' or '0,2,3'). 
+core-pinning        : List or range of CPU cores to pin this inference element to (e.g., '0-3' or '0,2,3').
                         flags: readable, writable
                         String. Default: null
 cpu-throughput-streams: Deprecated. Use ie-config=CPU_THROUGHPUT_STREAMS=<number-streams> instead
@@ -186,7 +194,7 @@ share-va-display-ctx: Whether to share VA Display context across inference eleme
                         Boolean. Default: true
 ```
 
-## Changing properties at runtime
+## Changing Properties at Runtime
 
 `inference-interval` can be changed while the pipeline is running, with `g_object_set()` or
 `Gst.Element.set_property()` from any thread, and applies from the next frame without a restart. It is the only
@@ -198,7 +206,7 @@ When elements share a model (same `model-instance-id`), an element that has no `
 the one of the element that defines the model. An interval that was set explicitly, before the start or while running,
 is kept.
 
-## Special case: zero-shot classification with CLIP
+## Special Case: Zero-Shot Classification with CLIP
 
 `gvaclassify` supports open-vocabulary (zero-shot) image classification. Rather than a model with a
 fixed classification head, it runs a CLIP **image** encoder (vision tower + visual projection) and a
@@ -223,18 +231,18 @@ flowchart LR
    converter --> scoring --> output
 ```
 
-Only the CLIP vision tower runs on the inference device. The similarity, temperature scaling and
+Only the CLIP vision tower runs on the inference device. The similarity, temperature scaling, and
 top-k are cheap host-side operations, which keeps the device graph static-shape (important for NPU).
 
-### Selecting zero-shot mode
+### Selecting Zero-Shot Mode
 
 There is a single way to run zero-shot classification, and it has two halves:
 
 1. **`model=`** - required, as for any `gvaclassify` element. It points at the CLIP **image-encoder
-    IR** exported for zero-shot. That IR carries `model_type=clip_zeroshot` in the `model_info`
-    section of its `model.xml`, and that is what selects the `clip_zeroshot` converter.
+   IR** exported for zero-shot. That IR carries `model_type=clip_zeroshot` in the `model_info`
+   section of its `model.xml`, and that is what selects the `clip_zeroshot` converter.
 2. **`zeroshot-embeddings-file=<file>.safetensors`** - required, supplies the class bank to score
-    against.
+   against.
 
 ```text
 gvaclassify model=<clip-image-encoder>.xml zeroshot-embeddings-file=labels.safetensors
@@ -243,7 +251,7 @@ gvaclassify model=<clip-image-encoder>.xml zeroshot-embeddings-file=labels.safet
 There are two CLIP converters and they must not be confused:
 
 | `model_type` | Converter | Model output | Used for |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `clip_token` | `clip_token` | Unprojected vision-tower output | Image-to-image comparison outside the pipeline |
 | `clip_zeroshot` | `clip_zeroshot` | Projected image embedding (CLIP shared space) | Zero-shot classification against text-label embeddings |
 
@@ -252,23 +260,23 @@ converter. Both mismatches are rejected at pipeline construction with an explici
 
 - `model_type=clip_zeroshot` with no `zeroshot-embeddings-file`: there is nothing to classify against.
 - `zeroshot-embeddings-file` set on a model that is not `clip_zeroshot`: an unprojected `clip_token`
-   embedding lives in a different vector space, so cosine similarities against text embeddings would be meaningless.
+  embedding lives in a different vector space, so cosine similarities against text embeddings would be meaningless.
 
 Zero-shot properties:
 
 | Property | Meaning | Default |
-|---|---|---|
+| --- | --- | --- |
 | `zeroshot-embeddings-file` | Path to the `.safetensors` class embeddings. Required when the model is `clip_zeroshot`. | unset |
 | `zeroshot-topk` | Number of ranked classes to attach per region. | 1 |
 
-### Embeddings artifact (`.safetensors`)
+### Embeddings Artifact (`.safetensors`)
 
 The file contains a single 2-D tensor named `embeddings` (also accepted: `label_embeddings`,
 `text_embeddings`) of shape `[num_classes, embedding_dim]`, dtype `F32` or `F16`, with rows aligned
 to the configured labels. Optional file metadata includes:
 
 - `logit_scale`: the model's CLIP temperature (`logit_scale.exp()`), used to calibrate the softmax.
-- `unknown_threshold`: top-1 cosine similarity below which a result is labelled `unknown`.
+- `unknown_threshold`: top-1 cosine similarity below which a result is labeled `unknown`.
 - `model`, `labels`, `prompt`: informational values.
 
 The file is read natively (no Python or PyTorch dependency at runtime).
@@ -278,33 +286,34 @@ that, per the threat model, is treated as untrusted.
 ### Preprocessing
 
 CLIP requires specific normalization. The exported IR carries this in the `model_info` section of
-`model.xml` (`mean_values` and `scale_values` are the CLIP mean/std multiplied by 255,
-`color_space=RGB`, `resize_type=crop`). DL Streamer reads it and composes the input affine transform. The IR input keeps a fixed spatial shape
+`model.xml` (`mean_values` and `scale_values` are the CLIP mean and standard deviation
+multiplied by 255, `color_space=RGB`, `resize_type=crop`). DL Streamer reads it and composes
+the input affine transform. The IR input keeps a fixed spatial shape
 `[N, 3, 224, 224]`.
 
-### Calibration and the unknown class
+### Calibration and the Unknown Class
 
 - **`logit_scale`:** CLIP scores are `logit_scale * cosine` (the learned temperature is about 100).
-   Without it, a softmax over raw cosine in `[-1, 1]` is nearly flat and the confidences, while
-   correctly ordered, are not meaningful. The converter applies `logit_scale` from the embeddings
-   file metadata before the softmax. If it is absent, the converter falls back to `1.0` and warns.
+  Without it, a softmax over raw cosine in `[-1, 1]` is nearly flat and the confidences, while
+  correctly ordered, are not meaningful. The converter applies `logit_scale` from the embeddings
+  file metadata before the softmax. If it is absent, the converter falls back to `1.0` and warns.
 - **`unknown_threshold`:** If the top-1 cosine similarity is below this optional embeddings-file
-   metadata value, the result is labelled `unknown` (`label_id=-1`) rather than forced to the nearest
-   class. Thresholding on raw cosine keeps the decision independent of `logit_scale`. An omitted or
-   negative value disables the check.
+  metadata value, the result is labeled `unknown` (`label_id=-1`) rather than forced to the nearest
+  class. Thresholding on raw cosine keeps the decision independent of `logit_scale`. An omitted or
+  negative value disables the check.
 
-### Output metadata
+### Output Metadata
 
-Each emitted classification carries the usual `label`, `label_id`, `confidence` and `rank`, plus
-`zs_mode` (true), `zs_unknown` (bool) and `zs_model` (the model name).
+Each emitted classification carries the usual `label`, `label_id`, `confidence`, and `rank`, plus
+`zs_mode` (true), `zs_unknown` (bool), and `zs_model` (the model name).
 
-### Tooling and sample
+### Tooling and Sample
 
 Model preparation reuses the Hugging Face scripts in `scripts/download_models`:
 
 - `download_hf_models.py --model <clip_id> --export-variant clip-zeroshot` exports the CLIP image
-   encoder (the projected image embedding) to OpenVINO IR with `model_type=clip_zeroshot` and writes
-   preprocessing into `model_info`.
+  encoder (the projected image embedding) to OpenVINO™ IR with `model_type=clip_zeroshot` and writes
+  preprocessing into `model_info`.
 - `clip_text_embeddings.py` turns `labels.txt` into `labels.safetensors` with `logit_scale` metadata.
 
 See the end-to-end pipeline in
