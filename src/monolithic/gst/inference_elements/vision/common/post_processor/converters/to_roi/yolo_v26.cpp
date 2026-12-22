@@ -281,7 +281,7 @@ TensorsTable YOLOv26SegConverter::convert(const OutputBlobs &output_blobs) {
         }
 
         if (boxes_blob == nullptr || masks_blob == nullptr) {
-            std::throw_with_nested(std::runtime_error("Failed to intentify output blobs for yolo26-seg converter."));
+            std::throw_with_nested(std::runtime_error("Failed to identify output blobs for yolo26-seg converter."));
         }
 
         DetectedObjectsTable objects_table(batch_size);
