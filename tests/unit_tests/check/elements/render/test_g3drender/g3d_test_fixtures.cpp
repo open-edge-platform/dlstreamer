@@ -221,15 +221,17 @@ static void append_float_array_field(GstStructure *s, const gchar *key, const gf
 
 GstHarness *make_lidar_harness(const Scenario *sc) {
     GstHarness *h = gst_harness_new("g3drender");
-    gst_harness_set_src_caps_str(h, "application/x-lidar");
+    /* Size first: setting the caps negotiates the output canvas. */
     apply_scenario_props(sc, h);
+    gst_harness_set_src_caps_str(h, "application/x-lidar");
     return h;
 }
 
 GstHarness *make_batch_harness(const Scenario *sc) {
     GstHarness *h = gst_harness_new("g3drender");
-    gst_harness_set_src_caps_str(h, "multistream/x-analytics-batch(meta:GstAnalyticsBatchMeta)");
+    /* Size first: setting the caps negotiates the output canvas. */
     apply_scenario_props(sc, h);
+    gst_harness_set_src_caps_str(h, "multistream/x-analytics-batch(meta:GstAnalyticsBatchMeta)");
     return h;
 }
 

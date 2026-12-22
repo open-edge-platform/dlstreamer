@@ -524,13 +524,24 @@ inline guint sampled_point(guint k, guint stride) {
     return k * stride + k % stride;
 }
 
+/* Width in pixels of the BEV range when its forward range fills the panel
+ * height, so both axes share one scale. A panel of another shape shows it
+ * centred: a narrower one crops the sides, a wider one shows past them. */
+int bev_span_w(const GstG3DRender *self, int roi_h) {
+    const float x_range = self->range_x_max - self->range_x_min;
+    const float y_range = self->range_y_max - self->range_y_min;
+    return static_cast<int>(std::lround(roi_h * (y_range / x_range)));
+}
+
 cv::Point world_to_pixel_bev(float x, float y, const GstG3DRender *self, int roi_w, int roi_h) {
     bev_frame(self, x, y);
     float x_range = (self->range_x_max - self->range_x_min) / self->zoom;
     float y_range = (self->range_y_max - self->range_y_min) / self->zoom;
     float x_mid = (self->range_x_max + self->range_x_min) / 2.0f;
     float y_mid = (self->range_y_max + self->range_y_min) / 2.0f;
-    int px = static_cast<int>((1.0f - (y - (y_mid - y_range / 2.0f)) / y_range) * roi_w);
+    const int span_w = bev_span_w(self, roi_h);
+    const int x_shift = (roi_w - span_w) / 2;
+    int px = static_cast<int>((1.0f - (y - (y_mid - y_range / 2.0f)) / y_range) * span_w) + x_shift;
     int py = static_cast<int>((1.0f - (x - (x_mid - x_range / 2.0f)) / x_range) * roi_h);
     return cv::Point(px, py);
 }
@@ -610,7 +621,9 @@ void draw_bev(cv::Mat &canvas, const float *points, guint count, const GstG3DRen
     float y_mid = (self->range_y_max + self->range_y_min) / 2.0f;
     float x_off = x_mid - x_range / 2.0f;
     float y_off = y_mid - y_range / 2.0f;
-    float inv_y = roi_w / y_range;
+    const int span_w = bev_span_w(self, roi_h);
+    const int x_right = (roi_w - span_w) / 2 + span_w - 1;
+    float inv_y = span_w / y_range;
     const float intensity_scale = point_intensity_scale(points, count, static_cast<guint>(self->point_stride));
 
     if (self->point_radius == 1) {
@@ -618,7 +631,7 @@ void draw_bev(cv::Mat &canvas, const float *points, guint count, const GstG3DRen
             float x = points[i * 4 + 0], y = points[i * 4 + 1];
             const float intensity = std::clamp(points[i * 4 + 3] / intensity_scale, 0.0f, 1.0f);
             bev_frame(self, x, y);
-            int px = roi_w - 1 - static_cast<int>((y - y_off) * inv_y);
+            int px = x_right - static_cast<int>((y - y_off) * inv_y);
             int py = static_cast<int>((1.0f - (x - x_off) / x_range) * roi_h);
             if (px < 0 || px >= roi_w || py < 0 || py >= roi_h)
                 continue;
@@ -631,7 +644,7 @@ void draw_bev(cv::Mat &canvas, const float *points, guint count, const GstG3DRen
             float x = points[i * 4 + 0], y = points[i * 4 + 1];
             const float intensity = std::clamp(points[i * 4 + 3] / intensity_scale, 0.0f, 1.0f);
             bev_frame(self, x, y);
-            int px = roi_w - 1 - static_cast<int>((y - y_off) * inv_y);
+            int px = x_right - static_cast<int>((y - y_off) * inv_y);
             int py = static_cast<int>((1.0f - (x - x_off) / x_range) * roi_h);
             if (px < 0 || px >= roi_w || py < 0 || py >= roi_h)
                 continue;
@@ -811,7 +824,8 @@ void draw_perspective(cv::Mat &canvas, const float *points, guint count, GstBuff
     cv::Rodrigues(R, rvec);
     cv::Mat tvec = -R * cam_pos;
 
-    double fx = (roi_w / 2.0) / std::tan(self->cam_fov * DEG2RAD / 2.0);
+    /* cam-fov is the vertical field of view, so a narrower panel crops the sides instead of shrinking the scene. */
+    double fx = (roi_h / 2.0) / std::tan(self->cam_fov * DEG2RAD / 2.0);
     double fy = fx;
     cv::Mat K(cv::Matx<double, 3, 3>(fx, 0, roi_w / 2.0, 0, fy, roi_h / 2.0, 0, 0, 1));
     cv::Mat dist_coeffs = cv::Mat::zeros(4, 1, CV_64F);
@@ -1129,6 +1143,68 @@ void draw_camera_label(cv::Mat &canvas, const GstG3DRender *self, guint pad, cv:
                   cv::FILLED);
     cv::putText(canvas, label, cv::Point(origin.x + 4, origin.y + size.height + 3), cv::FONT_HERSHEY_SIMPLEX, 0.45,
                 cv::Scalar(220, 220, 220), 1, cv::LINE_AA);
+}
+
+/* Six cameras are a vehicle's surround rig: they are shown as two rows of
+ * three tiles with no gaps and no labels, the way the road looks from the
+ * driver's seat, with the front cameras on top and the rear ones below. */
+constexpr int kSurroundCameras = 6;
+constexpr int kSurroundCols = 3;
+constexpr std::array<const char *, kSurroundCameras> kSurroundNames = {"CAM_FRONT_LEFT", "CAM_FRONT", "CAM_FRONT_RIGHT",
+                                                                       "CAM_BACK_LEFT",  "CAM_BACK",  "CAM_BACK_RIGHT"};
+
+struct SurroundLayout {
+    int x0 = 0, y0 = 0;           /* top-left corner of the camera grid */
+    int tile_w = 0, tile_h = 0;   /* every tile has this size */
+    int lidar_x = 0, lidar_w = 0; /* LiDAR panel, full canvas height */
+};
+
+/* Tiles take the cameras' aspect ratio and, together, the full canvas height;
+ * the LiDAR panel gets the width that is left, at most a square. When the
+ * canvas is too narrow for that, the tiles shrink so the LiDAR panel keeps at
+ * least half the height in width, and the grid is centred vertically. */
+SurroundLayout surround_layout(int width, int height, int cam_w, int cam_h) {
+    const double aspect = static_cast<double>(cam_w) / cam_h;
+    const int min_lidar_w = std::max(1, height / 2);
+    SurroundLayout l;
+    l.tile_h = std::max(1, height / 2);
+    l.tile_w = std::max(1, static_cast<int>(std::lround(l.tile_h * aspect)));
+    if (kSurroundCols * l.tile_w > width - min_lidar_w) {
+        l.tile_w = std::max(1, (width - min_lidar_w) / kSurroundCols);
+        l.tile_h = std::max(1, static_cast<int>(std::lround(l.tile_w / aspect)));
+    }
+    const int grid_w = kSurroundCols * l.tile_w;
+    l.lidar_w = std::clamp(width - grid_w, 0, height);
+    l.x0 = std::max(0, (width - grid_w - l.lidar_w) / 2);
+    l.y0 = std::max(0, (height - 2 * l.tile_h) / 2);
+    l.lidar_x = l.x0 + grid_w;
+    return l;
+}
+
+/* Tile index (row-major) of each camera in @cams. With the six nuScenes names
+ * the tiles read front-left, front, front-right on top and back-left, back,
+ * back-right below; otherwise the cameras keep their mux order. */
+std::array<int, kSurroundCameras> surround_slots(const GstG3DRender *self, const std::vector<CamStream> &cams) {
+    std::array<int, kSurroundCameras> slots{};
+    std::array<bool, kSurroundCameras> taken{};
+    bool named = true;
+    for (int i = 0; i < kSurroundCameras && named; ++i) {
+        const guint pad = cams[i].index;
+        const gchar *name = pad < G3D_RENDER_MAX_CAMERAS ? self->cam_names[pad] : nullptr;
+        const auto it = name ? std::find_if(kSurroundNames.begin(), kSurroundNames.end(),
+                                            [name](const char *n) { return g_strcmp0(n, name) == 0; })
+                             : kSurroundNames.end();
+        const int slot = static_cast<int>(it - kSurroundNames.begin());
+        named = it != kSurroundNames.end() && !taken[slot];
+        if (named) {
+            slots[i] = slot;
+            taken[slot] = true;
+        }
+    }
+    if (!named)
+        for (int i = 0; i < kSurroundCameras; ++i)
+            slots[i] = i;
+    return slots;
 }
 
 /* Draws the 3D boxes of @lidar_buf onto a camera image that was scaled by
@@ -1460,13 +1536,26 @@ static GstFlowReturn gst_g3d_render_transform(GstBaseTransform *trans, GstBuffer
     // cam-proj mode: projection fills the full canvas; no separate camera panel.
     // bev/perspective:  LiDAR renders in a height×height square on the right,
     //                   camera(s) fill the remaining width on the left.
+    // six cameras:      two rows of three tiles, LiDAR in the width left over.
     int n_cams = static_cast<int>(cams.size());
     int lidar_x, lidar_w, lidar_h, cam_area_w;
+    SurroundLayout sl;
+    bool surround = false;
+    if (self->view_mode != 2 && n_cams == kSurroundCameras) {
+        sl = surround_layout(self->width, self->height, cams[0].w, cams[0].h);
+        // A canvas too small for 2x3 one-pixel tiles keeps the column layout.
+        surround = sl.lidar_x <= self->width && sl.y0 + 2 * sl.tile_h <= self->height;
+    }
     if (self->view_mode == 2) {
         lidar_x = 0;
         lidar_w = self->width;
         lidar_h = self->height;
         cam_area_w = 0;
+    } else if (surround) {
+        lidar_x = sl.lidar_x;
+        lidar_w = sl.lidar_w;
+        lidar_h = self->height;
+        cam_area_w = lidar_x - sl.x0;
     } else {
         int lidar_size = self->height;
         // Without cameras (LiDAR-only input, or a batch carrying only the LiDAR)
@@ -1480,7 +1569,7 @@ static GstFlowReturn gst_g3d_render_transform(GstBaseTransform *trans, GstBuffer
     const std::unordered_set<guint> assoc_ids = collect_associated_3d_ids(cams);
 
     // ── Render LiDAR ────────────────────────────────────────────────────────
-    if (lidar_buf) {
+    if (lidar_buf && lidar_w > 0) {
         LidarMeta *lidar_meta = reinterpret_cast<LidarMeta *>(gst_buffer_get_meta(lidar_buf, LIDAR_META_API_TYPE));
 
         if (lidar_meta) {
@@ -1512,7 +1601,32 @@ static GstFlowReturn gst_g3d_render_transform(GstBaseTransform *trans, GstBuffer
     }
 
     // ── Render camera streams ────────────────────────────────────────────────
-    if (n_cams > 0 && cam_area_w > 0) {
+    if (surround && cam_area_w > 0) {
+        const std::array<int, kSurroundCameras> slots = surround_slots(self, cams);
+        for (int i = 0; i < n_cams; ++i) {
+            CamStream &cs = cams[i];
+            cv::Mat cam_bgr = decode_cam_frame(cs);
+            if (cam_bgr.empty()) {
+                GST_WARNING_OBJECT(self, "Failed to decode camera buffer %d", i);
+                continue;
+            }
+            // Fill the tile: scale until both sides cover it, then crop the centre,
+            // so a camera with another aspect ratio is neither stretched nor letterboxed.
+            const float scale =
+                std::max(static_cast<float>(sl.tile_w) / cam_bgr.cols, static_cast<float>(sl.tile_h) / cam_bgr.rows);
+            const int sw = std::max(sl.tile_w, static_cast<int>(std::lround(cam_bgr.cols * scale)));
+            const int sh = std::max(sl.tile_h, static_cast<int>(std::lround(cam_bgr.rows * scale)));
+            cv::Mat scaled;
+            cv::resize(cam_bgr, scaled, cv::Size(sw, sh));
+            draw_2d_boxes(scaled, cs.buf, cs.w, cs.h);
+            draw_boxes_on_camera(scaled, static_cast<float>(sw) / cam_bgr.cols, self, cs.index, lidar_buf, assoc_ids);
+            const cv::Rect crop((sw - sl.tile_w) / 2, (sh - sl.tile_h) / 2, sl.tile_w, sl.tile_h);
+            const cv::Rect tile(sl.x0 + (slots[i] % kSurroundCols) * sl.tile_w,
+                                sl.y0 + (slots[i] / kSurroundCols) * sl.tile_h, sl.tile_w, sl.tile_h);
+            scaled(crop).copyTo(canvas(tile));
+        }
+        cv::line(canvas, cv::Point(lidar_x, 0), cv::Point(lidar_x, self->height), cv::Scalar(80, 80, 80), 1);
+    } else if (n_cams > 0 && cam_area_w > 0) {
         int cols = (n_cams >= 4) ? 2 : 1;
         int rows = (n_cams + cols - 1) / cols;
         int cell_w = cam_area_w / cols;
