@@ -249,8 +249,7 @@ void YOLOv8PoseConverter::parseOutputBlob(const float *data, const std::vector<s
             }
 
             // create tensor with keypoints
-            detected_object.tensors.push_back(gst_structure_copy(getModelProcOutputInfo().get()));
-            GVA::Tensor tensor(detected_object.tensors.back());
+            GVA::Tensor tensor(detected_object.tensors.push_back(gst_structure_copy(getModelProcOutputInfo().get())));
 
             tensor.set_name(GVA::GST_ANALYTICS_KEYPOINTS_2_TENSOR);
             tensor.set_type(GVA::GST_ANALYTICS_KEYPOINTS_2_TENSOR);
@@ -337,8 +336,7 @@ void YOLOv8SegConverter::parseOutputBlob(const float *boxes_data, const std::vec
             });
 
             // create segmentation mask tensor
-            detected_object.tensors.push_back(gst_structure_copy(getModelProcOutputInfo().get()));
-            GVA::Tensor tensor(detected_object.tensors.back());
+            GVA::Tensor tensor(detected_object.tensors.push_back(gst_structure_copy(getModelProcOutputInfo().get())));
             tensor.set_name("mask_yolov8");
             tensor.set_format(GVA::TENSOR_FORMAT_INSTANCE_SEGMENTATION);
             tensor.set_type(GVA::GST_ANALYTICS_SEGMENTATION_2_TENSOR);

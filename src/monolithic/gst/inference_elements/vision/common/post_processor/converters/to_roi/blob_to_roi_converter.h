@@ -15,6 +15,7 @@
 #include <atomic>
 #include <map>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -44,21 +45,21 @@ class DetectionTensors {
 
     ~DetectionTensors() {
         for (GstStructure *structure : items)
-            gst_structure_free(structure);
+            if (structure)
+                gst_structure_free(structure);
     }
 
-    // Takes ownership of the structure
-    void push_back(GstStructure *structure) {
+    // Takes ownership of the structure and returns it
+    GstStructure *push_back(GstStructure *structure) {
+        if (!structure)
+            throw std::invalid_argument("Detection tensor structure is null.");
         try {
             items.push_back(structure);
         } catch (...) {
             gst_structure_free(structure);
             throw;
         }
-    }
-
-    GstStructure *back() const {
-        return items.back();
+        return structure;
     }
 
     std::vector<GstStructure *>::const_iterator begin() const {
