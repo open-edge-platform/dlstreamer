@@ -8,7 +8,11 @@
 set -euo pipefail
 
 #If you want to use your own input file, provide an absolute path
-FILE=${1:-https://github.com/intel-iot-devkit/sample-videos/raw/master/head-pose-face-detection-female-and-male.mp4}
+FILE=${1:-}
+if [[ -z "$FILE" ]]; then
+  echo "Error: provide an input video path or URL as the first argument." >&2
+  exit 2
+fi
 OUTPUT=${2:-json} # Valid values: display, display-and-json, json, file
 DEVICE=${3:-CPU} # Valid devices: CPU, GPU,NPU?
 OUTPUT_DIRECTORY=${4:-/home/dlstreamer/} #Path where to copy output.json
@@ -34,12 +38,10 @@ cd "${BUILD_DIR}" || exit
 
 export PKG_CONFIG_PATH=/opt/intel/dlstreamer/gstreamer/lib/pkgconfig:/opt/intel/dlstreamer/lib/pkgconfig:/usr/lib/x86_64-linux-gnu/pkgconfig
 
-CMAKE_OPENCV_FLAGS=(-DCMAKE_C_FLAGS=-I/opt/opencv/include -DCMAKE_CXX_FLAGS=-I/opt/opencv/include -DCMAKE_EXE_LINKER_FLAGS=-L/opt/opencv)
-
 if [ -f /etc/lsb-release ]; then
-    cmake "${BASE_DIR}" "${CMAKE_OPENCV_FLAGS[@]}"
+    cmake "${BASE_DIR}"
 else
-    cmake3 "${BASE_DIR}" "${CMAKE_OPENCV_FLAGS[@]}"
+    cmake3 "${BASE_DIR}"
 fi
 
 make -j "$(nproc)"

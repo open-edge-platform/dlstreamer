@@ -6,7 +6,7 @@ image encoder and a post-processing converter (`clip_zeroshot`) scores the resul
 image embedding by cosine similarity against text-label embeddings supplied at runtime.
 
 For images, CLIP classifies the full frame. For video, `gvadetect` first detects faces
-with [arnabdhar/YOLOv8-Face-Detection](https://huggingface.co/arnabdhar/YOLOv8-Face-Detection),
+with a compatible face-detection model supplied through `DETECTION_MODEL`,
 and CLIP then classifies every detected face ROI.
 
 The class list lives outside the model: to change the classes you edit `labels.txt` and
@@ -31,37 +31,21 @@ regenerate the embeddings file, with no retraining and no change to the model.
 
 ## Prepare the models
 
-Use the helper scripts in `scripts/download_models` (see its README for the Python
-environment). Prepare both artifacts with the **same** CLIP model so the image and text
-embeddings share one space:
+Prepare a compatible CLIP image encoder (exported with the `clip-zeroshot` variant) and its
+text-label embeddings with the general helpers in
+[`scripts/download_models`](../../../../scripts/download_models/README.md#1-hugging-face-conversion)
+(`download_hf_models.py` and `clip_text_embeddings.py`). Both artifacts must come from the same
+CLIP model so the image and text embeddings share one space.
 
-```bash
-cd scripts/download_models
-CLIP=openai/clip-vit-base-patch32
+Video input additionally needs a compatible face-detection model, prepared with the same general
+helpers. Image input does not require this detector.
 
-# 1) CLIP image encoder -> OpenVINO IR (projected image embedding, with model_info preprocessing)
-python3 download_hf_models.py --model "$CLIP" --export-variant clip-zeroshot --outdir .
-
-# 2) Text-label embeddings -> labels.safetensors (carries the CLIP logit_scale)
-python3 clip_text_embeddings.py --model "$CLIP" \
-        --labels <path-to>/labels.txt --output labels.safetensors
-```
-
-The downloader writes the model XML to
-`openai_clip-vit-base-patch32/FP16/openai_clip-vit-base-patch32.xml` under `--outdir`.
-
-Video input additionally requires the YOLOv8 face detector. Export it to the default model path:
-
-```bash
-export MODELS_PATH="$HOME/models"
-python3 download_ultralytics_models.py --model arnabdhar/YOLOv8-Face-Detection \
-   --outdir "${MODELS_PATH}/public/arnabdhar_YOLOv8-Face-Detection/FP16" --half
-```
+The models used to validate this sample are listed in [Validation](#validation).
 
 Optionally add `--unknown-threshold 0.2` to `clip_text_embeddings.py` to label weak
 matches as `unknown` (the threshold is a top-1 cosine similarity; tune per model and label set).
 
-Copy `openai_clip-vit-base-patch32/` and `labels.safetensors` next to this sample, or set `MODEL`
+Place the prepared model and `labels.safetensors` next to this sample, or set `MODEL`
 to the exported `.xml` file and `EMBEDDINGS` to the generated `.safetensors` file:
 
 ```bash
@@ -69,9 +53,7 @@ export MODEL=/path/to/openai_clip-vit-base-patch32/FP16/openai_clip-vit-base-pat
 export EMBEDDINGS=/path/to/labels.safetensors
 ```
 
-For video, the detector defaults to
-`${MODELS_PATH}/public/arnabdhar_YOLOv8-Face-Detection/FP16/arnabdhar_YOLOv8-Face-Detection.xml`.
-Set `DETECTION_MODEL` to use another face detector XML location. The detector is not required
+For video, set `DETECTION_MODEL` to the prepared face-detector XML. The detector is not required
 for image input.
 
 ## Run
@@ -80,9 +62,7 @@ for image input.
 ./zero_shot_classification.sh [INPUT] [DEVICE] [OUTPUT]
 ```
 
-- `INPUT`: an image or video path or URI. It defaults to
-   [People Giving a Thumbs Up](https://www.pexels.com/video/people-giving-a-thumbs-up-7504884/),
-   a video by Moe Magners via Pexels.
+- `INPUT`: required image or video path/URI. Use any input supported by GStreamer; the sample has no bundled or default media.
 - `DEVICE`: device used for both YOLOv8-Face-Detection and CLIP: `CPU`, `GPU` (default), `NPU`, or
    e.g. `MULTI:GPU,CPU`.
 - `OUTPUT`: video output mode: `display` (default), `file`, `fps`, `json`, or `display-and-json`.
@@ -107,3 +87,10 @@ Edit `labels.txt` (one label per line), regenerate `labels.safetensors` with
   `model_type=clip_token` is now rejected when paired with an embeddings file.
 - Only the CLIP image encoder runs on the device; the similarity, softmax and top-k run on
   the host CPU. The model graph stays a fixed-shape vision encoder, which suits NPU execution.
+
+## Validation
+
+This sample was validated with:
+
+- Models: `openai_clip-vit-base-patch32`, `arnabdhar_YOLOv8-Face-Detection` (FP16)
+- Video: [`7504884-hd_1280_720_25fps.mp4`](https://videos.pexels.com/video-files/7504884/7504884-hd_1280_720_25fps.mp4)

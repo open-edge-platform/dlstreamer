@@ -119,8 +119,13 @@ else
   exit 1
 fi
 
+IE_CONFIG=""
+if [[ "$DEVICE" == "GPU" ]]; then
+  IE_CONFIG="ie-config=INFERENCE_PRECISION_HINT=f32"
+fi
+
 PIPELINE="gst-launch-1.0 ${SOURCE_ELEMENT} ! \
-gvamono3d model=${MODEL} device=${DEVICE} calibration-file=${CALIB} threshold=${THRESHOLD} ! queue ! \
+gvamono3d model=${MODEL} device=${DEVICE} ${IE_CONFIG} calibration-file=${CALIB} threshold=${THRESHOLD} ! queue ! \
 ${SINK_ELEMENT}"
 
 echo "${PIPELINE}"

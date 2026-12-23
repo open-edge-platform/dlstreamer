@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (C) 2018-2025 Intel Corporation
+ * Copyright (C) 2018-2026 Intel Corporation
  *
  * SPDX-License-Identifier: MIT
  ******************************************************************************/
@@ -14,7 +14,10 @@
 #include "inference_backend/logger.h"
 #include "inference_backend/pre_proc.h"
 
+#include <atomic>
+#include <condition_variable>
 #include <map>
+#include <mutex>
 
 namespace InferenceBackend {
 
@@ -28,7 +31,7 @@ class ImageInferenceAsync : public ImageInference {
     constexpr static size_t DEFAULT_THREAD_POOL_SIZE = 5;
 
     ImageInferenceAsync(const InferenceBackend::InferenceConfig &config, dlstreamer::ContextPtr vadpy_context,
-                        ImageInference::Ptr inference);
+                        ImageInference::Ptr inference, ErrorHandlingFunc error_handler);
 
     ~ImageInferenceAsync() override;
 
@@ -49,6 +52,9 @@ class ImageInferenceAsync : public ImageInference {
 
     bool IsQueueFull() override;
 
+    uint64_t GetPartialBatchId() override;
+    void StartPartialBatch(uint64_t batch_id) override;
+
     void Flush() override;
 
     void Close() override;
@@ -60,6 +66,14 @@ class ImageInferenceAsync : public ImageInference {
     std::shared_ptr<VaApiImagePool> _va_image_pool;
 
     ImageInference::Ptr _inference;
+    ErrorHandlingFunc _error_handler;
+    std::atomic<bool> _destroying{false};
+
+    // Submit tasks scheduled on _thread_pool that have not finished yet. Flush waits until there are none. Declared
+    // before _thread_pool so that they outlive it: its destructor waits for the running tasks, which update them.
+    size_t _pending_submits = 0;
+    std::mutex _pending_submits_mutex;
+    std::condition_variable _pending_submits_done;
 
     std::unique_ptr<ThreadPool> _thread_pool;
 

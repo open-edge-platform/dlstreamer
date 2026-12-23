@@ -20,6 +20,17 @@
  * attached to the lidar stream buffer as GstAnalytics3DODMtd, and a sticky
  * "g3d/calibration" event lets g3drender project them onto the camera images.
  *
+ * The calibration may also carry a per-frame table ("frames", as written by
+ * nuscenes_to_sequence.py), indexed by the LidarMeta frame_id of the lidar
+ * buffer. For each frame it can give: the lidar turns the point cloud is made
+ * of and their time lags (the 5th point column BEVFusion reads), each camera's
+ * camera2lidar at its exposure, and the capture time, which then becomes the
+ * PTS of the batch and of its lidar buffer, so a synchronised sink plays the
+ * sequence at the pace it was recorded. A lidar source that loops the sequence
+ * (multifilesrc loop=true) keeps counting frame_id, so frame_id N reads entry
+ * N modulo the table length, and each pass adds one sequence length to the
+ * recorded times so that they keep increasing.
+ *
  * |[
  * gst-launch-1.0 \
  *   multifilesrc location=CAM_FRONT/%06d.jpg caps=image/jpeg,framerate=2/1 ! jpegdec ! videoconvert ! \
@@ -56,13 +67,28 @@ namespace bev = g3d_bevfusion;
 
 enum { PROP_0, PROP_CONFIG, PROP_CALIBRATION, PROP_DEVICE, PROP_SCORE_THRESHOLD };
 
+/* One entry of the calibration's per-frame table. */
+struct FrameRecord {
+    GstClockTime pts = GST_CLOCK_TIME_NONE; // capture time; none: keep the batch's PTS
+    size_t points = 0;                      // point count of the lidar buffer; 0: not given
+    std::vector<g3d_bevfusion::LidarSweep> sweeps;
+    bool has_cameras = false;
+    std::array<g3d_bevfusion::Mat4, g3d_bevfusion::kNumCameras> camera2lidar{}; // by model slot
+};
+
 struct _GstG3DBevFusionPrivate {
     std::unique_ptr<bev::Runtime> runtime;
     // Which mux pad (GstAnalyticsBatchStream::index) carries which sensor.
     std::map<guint, int> camera_slot_by_pad;
     guint lidar_pad = 0;
     std::array<bev::CameraCalibration, bev::kNumCameras> cameras{};
+    std::vector<FrameRecord> frames; // per-frame table, empty without one
+    // Time from frame 0 of one pass of a looping sequence to frame 0 of the
+    // next: the recorded span plus one more frame interval. None when the
+    // table's times do not give one.
+    GstClockTime loop_period = GST_CLOCK_TIME_NONE;
     bool calibration_event_sent = false;
+    bool warned_truncation = false;
     guint64 frames_fusion = 0;
     guint64 frames_lidar_only = 0;
     guint64 frames_without_lidar = 0;
@@ -80,9 +106,13 @@ namespace {
 /* Load the sensor topology and calibration:
  *   { "lidar":   { "pad": <int> },
  *     "cameras": { "<pad>": { "slot": 0..5, "name": str,
- *                             "camera2lidar": [16, row-major], "intrinsics": [9, row-major] }, ... } }
+ *                             "camera2lidar": [16, row-major], "intrinsics": [9, row-major] }, ... },
+ *     "frames":  [ { "timestamp_us": <int>,
+ *                    "lidar": { "points": <int>, "sweeps": [ { "points": <int>, "time_lag": <s> }, ... ] },
+ *                    "cameras": { "<pad>": { "camera2lidar": [16] }, ... } }, ... ] }
  * "cameras" either lists all six model camera slots exactly once, or is absent
- * or empty for a lidar-only rig. */
+ * or empty for a lidar-only rig. "frames" is optional, and so is every key of
+ * a frame; a frame's "cameras", when given, covers every declared camera. */
 void load_calibration(const std::string &path, GstG3DBevFusionPrivate *priv) {
     std::ifstream f(path);
     if (!f)
@@ -115,13 +145,64 @@ void load_calibration(const std::string &path, GstG3DBevFusionPrivate *priv) {
         for (int i = 0; i < 9; i++)
             c.intrinsics[i] = static_cast<float>(k[i]);
     }
-    if (priv->camera_slot_by_pad.empty())
-        return; // lidar-only rig
-    for (int s = 0; s < bev::kNumCameras; s++)
-        if (!seen[s])
-            throw std::runtime_error("calibration: BEVFusion's camera branch needs " +
-                                     std::to_string(bev::kNumCameras) + " cameras (slots 0-5), slot " +
-                                     std::to_string(s) + " is missing; declare no cameras for a lidar-only rig");
+    if (!priv->camera_slot_by_pad.empty())
+        for (int s = 0; s < bev::kNumCameras; s++)
+            if (!seen[s])
+                throw std::runtime_error("calibration: BEVFusion's camera branch needs " +
+                                         std::to_string(bev::kNumCameras) + " cameras (slots 0-5), slot " +
+                                         std::to_string(s) + " is missing; declare no cameras for a lidar-only rig");
+
+    priv->frames.clear();
+    const nlohmann::json frames = cfg.value("frames", nlohmann::json::array());
+    priv->frames.reserve(frames.size());
+    for (size_t i = 0; i < frames.size(); i++) {
+        const nlohmann::json &f = frames[i];
+        const std::string where = "calibration: frames[" + std::to_string(i) + "]";
+        FrameRecord r;
+        if (f.contains("timestamp_us")) {
+            const int64_t us = f.at("timestamp_us").get<int64_t>();
+            if (us < 0)
+                throw std::runtime_error(where + ".timestamp_us is negative");
+            r.pts = static_cast<GstClockTime>(us) * GST_USECOND;
+        }
+        if (f.contains("lidar")) {
+            const nlohmann::json &l = f.at("lidar");
+            r.points = l.value("points", size_t{0});
+            size_t total = 0;
+            for (const auto &s : l.value("sweeps", nlohmann::json::array())) {
+                r.sweeps.push_back({s.at("points").get<size_t>(), s.at("time_lag").get<float>()});
+                total += r.sweeps.back().points;
+            }
+            if (!r.sweeps.empty() && r.points && total != r.points)
+                throw std::runtime_error(where + ": its sweeps hold " + std::to_string(total) +
+                                         " points, not lidar.points = " + std::to_string(r.points));
+        }
+        if (f.contains("cameras") && !priv->camera_slot_by_pad.empty()) {
+            const nlohmann::json &cams = f.at("cameras");
+            for (const auto &[pad, slot] : priv->camera_slot_by_pad) {
+                const std::string key = std::to_string(pad);
+                if (!cams.contains(key))
+                    throw std::runtime_error(where + ".cameras has no entry for pad " + key);
+                const auto c2l = cams.at(key).at("camera2lidar").get<std::vector<double>>();
+                if (c2l.size() != 16)
+                    throw std::runtime_error(where + ".cameras." + key + " needs 16 camera2lidar values");
+                for (int k = 0; k < 16; k++)
+                    r.camera2lidar[slot][k] = static_cast<float>(c2l[k]);
+            }
+            r.has_cameras = true;
+        }
+        priv->frames.push_back(std::move(r));
+    }
+
+    priv->loop_period = GST_CLOCK_TIME_NONE;
+    const size_t n = priv->frames.size();
+    if (n >= 2) {
+        const GstClockTime first = priv->frames[0].pts, before_last = priv->frames[n - 2].pts,
+                           last = priv->frames[n - 1].pts;
+        if (GST_CLOCK_TIME_IS_VALID(first) && GST_CLOCK_TIME_IS_VALID(before_last) && GST_CLOCK_TIME_IS_VALID(last) &&
+            first <= before_last && before_last < last)
+            priv->loop_period = last - first + (last - before_last);
+    }
 }
 
 template <std::size_t N>
@@ -234,7 +315,10 @@ static void gst_g3d_bevfusion_set_property(GObject *object, guint prop_id, const
         self->device = g_value_dup_string(value);
         break;
     case PROP_SCORE_THRESHOLD:
+        /* Settable while playing: the streaming thread reads it under the lock per frame. */
+        GST_OBJECT_LOCK(self);
         self->score_threshold = g_value_get_float(value);
+        GST_OBJECT_UNLOCK(self);
         break;
     default:
         G_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);
@@ -254,7 +338,9 @@ static void gst_g3d_bevfusion_get_property(GObject *object, guint prop_id, GValu
         g_value_set_string(value, self->device);
         break;
     case PROP_SCORE_THRESHOLD:
+        GST_OBJECT_LOCK(self);
         g_value_set_float(value, self->score_threshold);
+        GST_OBJECT_UNLOCK(self);
         break;
     default:
         G_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);
@@ -284,6 +370,7 @@ static gboolean gst_g3d_bevfusion_start(GstBaseTransform *trans) {
         return FALSE;
     }
     priv->calibration_event_sent = false;
+    priv->warned_truncation = false;
     priv->frames_fusion = priv->frames_lidar_only = priv->frames_without_lidar = 0;
     GST_INFO_OBJECT(self, "BEVFusion ready on %s; lidar on pad %u, %zu cameras", device, priv->lidar_pad,
                     priv->camera_slot_by_pad.size());
@@ -383,6 +470,35 @@ static GstFlowReturn gst_g3d_bevfusion_transform_ip(GstBaseTransform *trans, Gst
     in.num_points = num_points;
     in.point_stride = 4;
 
+    // The calibration's per-frame table, when it has one, describes this
+    // lidar frame. The point count catches a lidar stream that is not the
+    // sequence the table was written for, or does not start at its frame 0.
+    // Past the end of the table the source is looping the sequence.
+    const FrameRecord *record = nullptr;
+    size_t table_index = 0, table_pass = 0;
+    if (!priv->frames.empty()) {
+        const size_t id = lidar_meta->frame_id;
+        table_index = id % priv->frames.size();
+        table_pass = id / priv->frames.size();
+        if (priv->frames[table_index].points && priv->frames[table_index].points != num_points) {
+            gst_buffer_unmap(lidar_buf, &lidar_map);
+            GST_ELEMENT_ERROR(self, STREAM, FORMAT,
+                              ("Lidar frame %zu does not match the calibration's frames table", id),
+                              ("it has %zu points; the table has %zu frames, and %zu points for entry %zu", num_points,
+                               priv->frames.size(), priv->frames[table_index].points, table_index));
+            return GST_FLOW_ERROR;
+        }
+        record = &priv->frames[table_index];
+        in.sweeps = record->sweeps;
+    }
+    if (num_points > priv->runtime->max_points() && !priv->warned_truncation) {
+        GST_WARNING_OBJECT(self,
+                           "Lidar frame has %zu points but the model takes %zu; the rest are dropped. "
+                           "Models prepared before patch 0005 take one lidar sweep only",
+                           num_points, priv->runtime->max_points());
+        priv->warned_truncation = true;
+    }
+
     CameraFrames frames;
     if (all_cameras) {
         std::array<bev::ImageView, bev::kNumCameras> views{};
@@ -411,6 +527,14 @@ static GstFlowReturn gst_g3d_bevfusion_transform_ip(GstBaseTransform *trans, Gst
                            static_cast<size_t>(GST_VIDEO_FRAME_PLANE_STRIDE(&frames.frames[slot], 0))};
         }
         in.cameras = views;
+        if (record) {
+            // Calibration at this frame's exposures, or the static one.
+            std::array<bev::CameraCalibration, bev::kNumCameras> cameras = priv->cameras;
+            if (record->has_cameras)
+                for (int slot = 0; slot < bev::kNumCameras; slot++)
+                    cameras[slot].camera2lidar = record->camera2lidar[slot];
+            priv->runtime->set_calibration(cameras);
+        }
         priv->frames_fusion++;
     } else {
         if (priv->frames_lidar_only++ == 0 && !priv->camera_slot_by_pad.empty())
@@ -420,15 +544,41 @@ static GstFlowReturn gst_g3d_bevfusion_transform_ip(GstBaseTransform *trans, Gst
                                GST_TIME_ARGS(GST_BUFFER_PTS(buf)));
     }
 
+    GST_OBJECT_LOCK(self);
+    const float score_threshold = self->score_threshold;
+    GST_OBJECT_UNLOCK(self);
+
     std::vector<bev::Box3D> boxes;
     try {
-        boxes = priv->runtime->infer(in, self->score_threshold);
+        boxes = priv->runtime->infer(in, score_threshold);
     } catch (const std::exception &e) {
         gst_buffer_unmap(lidar_buf, &lidar_map);
         GST_ELEMENT_ERROR(self, STREAM, FAILED, ("BEVFusion inference failed"), ("%s", e.what()));
         return GST_FLOW_ERROR;
     }
     gst_buffer_unmap(lidar_buf, &lidar_map);
+
+    // Recorded capture time: the batch and its lidar buffer (which g3drender
+    // takes its output PTS from) play back at the recorded pace.
+    // A later pass of a looping sequence is shifted by whole loop periods;
+    // without one, it keeps the batch's PTS.
+    if (record && GST_CLOCK_TIME_IS_VALID(record->pts) &&
+        (table_pass == 0 || GST_CLOCK_TIME_IS_VALID(priv->loop_period))) {
+        const GstClockTime offset = table_pass ? table_pass * priv->loop_period : 0;
+        GstClockTime next = GST_CLOCK_TIME_NONE;
+        if (table_index + 1 < priv->frames.size())
+            next = priv->frames[table_index + 1].pts;
+        else if (GST_CLOCK_TIME_IS_VALID(priv->loop_period))
+            next = priv->frames[0].pts + priv->loop_period;
+        GstClockTime duration = GST_BUFFER_DURATION(buf);
+        if (GST_CLOCK_TIME_IS_VALID(next) && next > record->pts)
+            duration = next - record->pts;
+        for (GstBuffer *b : {buf, lidar_buf}) {
+            GST_BUFFER_PTS(b) = record->pts + offset;
+            GST_BUFFER_DTS(b) = GST_CLOCK_TIME_NONE;
+            GST_BUFFER_DURATION(b) = duration;
+        }
+    }
 
     GstAnalyticsRelationMeta *rmeta = gst_buffer_get_analytics_relation_meta(lidar_buf);
     if (!rmeta)
@@ -475,18 +625,23 @@ static void gst_g3d_bevfusion_class_init(GstG3DBevFusionClass *klass) {
     g_object_class_install_property(gobject_class, PROP_CALIBRATION,
                                     g_param_spec_string("calibration", "Calibration",
                                                         "JSON naming the lidar's and each camera's mux pad, with each "
-                                                        "camera's model slot, camera2lidar and intrinsics",
+                                                        "camera's model slot, camera2lidar and intrinsics, and "
+                                                        "optionally a per-frame table (lidar sweeps, camera2lidar, "
+                                                        "capture time)",
                                                         NULL, flags));
     g_object_class_install_property(gobject_class, PROP_DEVICE,
                                     g_param_spec_string("device", "Device",
                                                         "Device for the dense networks (camera encoder, geometry, "
-                                                        "detection head); the custom voxelize/bev_pool ops always run "
-                                                        "on the GPU",
+                                                        "detection head). The GPU-only voxelize, BEV-pool and sparse "
+                                                        "encoder ops run on the same GPU (GPU or GPU.<n>), or on GPU "
+                                                        "when this is CPU",
                                                         DEFAULT_DEVICE, flags));
     g_object_class_install_property(gobject_class, PROP_SCORE_THRESHOLD,
                                     g_param_spec_float("score-threshold", "Score threshold",
-                                                       "Minimum detection score to attach", 0.0f, 1.0f,
-                                                       DEFAULT_SCORE_THRESHOLD, flags));
+                                                       "Minimum detection score to attach. Setting it while playing "
+                                                       "applies from the next frame",
+                                                       0.0f, 1.0f, DEFAULT_SCORE_THRESHOLD,
+                                                       static_cast<GParamFlags>(flags | GST_PARAM_MUTABLE_PLAYING)));
 
     gst_element_class_set_static_metadata(element_class, "G3D BEVFusion", "Filter/Analytics/3D",
                                           "BEVFusion 3D object detection on a gvastreammux batch of six cameras and "
@@ -504,10 +659,13 @@ static void gst_g3d_bevfusion_init(GstG3DBevFusion *self) {
     self->config = nullptr;
     self->calibration = nullptr;
     self->device = g_strdup(DEFAULT_DEVICE);
+    /* Uncontended here; taken so score_threshold is written under the lock everywhere. */
+    GST_OBJECT_LOCK(self);
     self->score_threshold = DEFAULT_SCORE_THRESHOLD;
+    GST_OBJECT_UNLOCK(self);
     self->priv = static_cast<GstG3DBevFusionPrivate *>(gst_g3d_bevfusion_get_instance_private(self));
     new (self->priv) GstG3DBevFusionPrivate();
     // Detections are attached to the batch's inner lidar buffer; the container
-    // itself is not changed.
+    // only gets a new PTS when the calibration has per-frame timestamps.
     gst_base_transform_set_in_place(GST_BASE_TRANSFORM(self), TRUE);
 }

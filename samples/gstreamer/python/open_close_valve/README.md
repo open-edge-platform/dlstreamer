@@ -249,38 +249,23 @@ sequenceDiagram
 </br>
 
 ## Prerequisite
-This sample application requires video and model files. Those files can be downloaded in the following way:
+This sample application requires a video file and two specific models whose paths are hard-coded in `open_close_valve_sample.py` (see [Model files](#model-files)). Use any local video supported by GStreamer that contains vehicles.
 </br>
 
 #### Video sample
-Sample video file are available in the following repo: [edge-ai-resources](https://github.com/open-edge-platform/edge-ai-resources). But that particular one used in this sample can be downloaded by following command(s):
-```
-mkdir videos
-wget -P ./videos https://github.com/open-edge-platform/edge-ai-resources/raw/main/videos/cars_extended.mp4
-```
+The sample reads the video from `./videos/cars_extended.mp4` (relative to the directory it is run from). Place any local video supported by GStreamer that contains vehicles at that path, or update `video_source` in `open_close_valve_sample.py`.
 </br>
 
 #### Model files
-The sample requires two models and expects them under the directory pointed to by the
-`MODELS_PATH` environment variable (see [`scripts/download_models/README.md`](../../../../scripts/download_models/README.md)
-for setup notes - virtual environment, dependencies).
+The sample requires the following models in OpenVINO™ IR format; their paths are hard-coded in `open_close_valve_sample.py` and built from the `MODELS_PATH` environment variable:
 
-__yolo11s__ (truck/vehicle detection) is prepared with [`download_ultralytics_models.py`](../../../../scripts/download_models/download_ultralytics_models.py):
+- `yolo11s` — object detection, loaded from `$MODELS_PATH/public/yolo11s/FP16/yolo11s.xml`; prepare it with `download_ultralytics_models.py`.
+- `dima806_vehicle_10_types_image_detection` — vehicle type classification, loaded from
+  `$MODELS_PATH/public/dima806_vehicle_10_types_image_detection/FP16/dima806_vehicle_10_types_image_detection.xml`;
+  prepare it with `download_hf_models.py`.
 
-```
-python download_ultralytics_models.py --model yolo11s --outdir $MODELS_PATH/public
-```
-
-__dima806/vehicle_10_types_image_detection__ is a Hugging Face model and is prepared with [`download_hf_models.py`](../../../../scripts/download_models/download_hf_models.py):
-
-```
-python download_hf_models.py --model dima806/vehicle_10_types_image_detection --outdir $MODELS_PATH/public
-```
-
-This produces `$MODELS_PATH/public/yolo11s/FP16/yolo11s.xml` and
-`$MODELS_PATH/public/dima806_vehicle_10_types_image_detection/FP16/dima806_vehicle_10_types_image_detection.xml`
-(each with a matching `.bin`), the paths referenced by the sample's `gvadetect` and `gvaclassify` elements.
-No model-proc file is required for either model.
+See [scripts/download_models](../../../../scripts/download_models/README.md) for the helper scripts.
+No model-proc file is required for either model. The models used to validate this sample are listed in [Validation](#validation).
 
 ## Sample execution
 
@@ -298,6 +283,13 @@ The sample:
 * While both windows are active, they display the same synchronized content.
 
 
+
+## Validation
+
+This sample was validated with:
+
+- Models: `yolo11s`, `dima806_vehicle_10_types_image_detection` (FP16)
+- Video: [`cars_extended.mp4`](https://github.com/open-edge-platform/edge-ai-resources/raw/main/videos/cars_extended.mp4)
 
 ## See also
 * [Samples overview](../../../README.md)

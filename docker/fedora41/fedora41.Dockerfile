@@ -115,7 +115,7 @@ ENV PATH="/python3venv/bin:${PATH}"
 # ==============================================================================
 FROM builder AS opencv-builder
 
-ARG OPENCV_VERSION=4.13.0
+ARG OPENCV_VERSION=5.1.0
 # OpenCV
 SHELL ["/bin/bash", "-xo", "pipefail", "-c"]
 
@@ -294,7 +294,7 @@ RUN cp -a /usr/local/lib/librdkafka* ./
 # ==============================================================================
 FROM builder AS realsense-builder
 
-ARG REALSENSE_VERSION=v2.58.4
+ARG REALSENSE_VERSION=v2.59.2
 
 SHELL ["/bin/bash", "-xo", "pipefail", "-c"]
 
@@ -331,9 +331,10 @@ SHELL ["/bin/bash", "-xo", "pipefail", "-c"]
 
 
 COPY --from=gstreamer-builder ${GSTREAMER_DIR} ${GSTREAMER_DIR}
-COPY --from=opencv-builder /usr/local/include/opencv4 /usr/local/include/opencv4
+COPY --from=opencv-builder /usr/local/include/opencv5 /usr/local/include/opencv5
 COPY --from=opencv-builder /copy_libs/ /usr/local/lib64/
-COPY --from=opencv-builder /usr/local/lib64/cmake/opencv4 /usr/local/lib64/cmake/opencv4
+COPY --from=opencv-builder /usr/local/lib64/cmake/opencv5 /usr/local/lib64/cmake/opencv5
+COPY --from=opencv-builder /usr/local/lib64/pkgconfig/opencv5.pc /usr/local/lib64/pkgconfig/
 COPY --from=kafka-builder /copy_libs/ /usr/local/lib/
 COPY --from=kafka-builder /usr/local/include/librdkafka /usr/local/include/librdkafka
 COPY --from=realsense-builder /copy_libs/ /usr/local/lib64/
@@ -423,7 +424,6 @@ RUN \
 
 RUN \
     mkdir -p /${RPM_PKG_NAME}/opt/intel/ && \
-    mkdir -p /${RPM_PKG_NAME}/opt/opencv/include && \
     mkdir -p /${RPM_PKG_NAME}/opt/rdkafka && \
     mkdir -p /${RPM_PKG_NAME}/opt/dlstreamer && \
     mkdir -p /${RPM_PKG_NAME}/opt/librealsense && \
@@ -439,7 +439,11 @@ RUN \
     mkdir -p /${RPM_PKG_NAME}/opt/intel/dlstreamer/lib/girepository-1.0/ && \
     cp "${DLSTREAMER_DIR}/girs/"*.gir /${RPM_PKG_NAME}/opt/intel/dlstreamer/share/gir-1.0/ && \
     cp "${DLSTREAMER_DIR}/build/src/gst/metadata/"*.typelib /${RPM_PKG_NAME}/opt/intel/dlstreamer/lib/girepository-1.0/ && \
-    cp -a /usr/local/lib64/libopencv* /${RPM_PKG_NAME}/opt/opencv/ && \
+    mkdir -p /${RPM_PKG_NAME}/opt/intel/dlstreamer/opencv/lib64/cmake /${RPM_PKG_NAME}/opt/intel/dlstreamer/opencv/lib64/pkgconfig /${RPM_PKG_NAME}/opt/intel/dlstreamer/opencv/include && \
+    cp -a /usr/local/lib64/libopencv* /${RPM_PKG_NAME}/opt/intel/dlstreamer/opencv/lib64/ && \
+    cp -r /usr/local/lib64/cmake/opencv5 /${RPM_PKG_NAME}/opt/intel/dlstreamer/opencv/lib64/cmake/ && \
+    cp /usr/local/lib64/pkgconfig/opencv5.pc /${RPM_PKG_NAME}/opt/intel/dlstreamer/opencv/lib64/pkgconfig/ && \
+    sed -i 's|^prefix=.*|prefix=/opt/intel/dlstreamer/opencv|' /${RPM_PKG_NAME}/opt/intel/dlstreamer/opencv/lib64/pkgconfig/opencv5.pc && \
     cp -a /usr/local/lib/librdkafka* /${RPM_PKG_NAME}/opt/rdkafka/ && \
     cp -a /usr/local/lib64/librealsense* /${RPM_PKG_NAME}/opt/librealsense/ && \
     cp -r /usr/local/include/opencv4/* /${RPM_PKG_NAME}/opt/opencv/include && \

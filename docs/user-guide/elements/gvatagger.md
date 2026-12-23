@@ -1,8 +1,20 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Describes the gvatagger element, which tags H.264 and H.265 access units with GvaTriggerMeta based on NAL unit sizes so that downstream elements can skip inference on quiet frames.
+   :keywords: DL Streamer, gvatagger, GvaTriggerMeta, motion, keyframe, H.264, H.265, exponential moving average, skip inference
+```
+hide_directive-->
+
 # gvatagger
 
-Reads only H.264/H.265 NAL unit sizes (no entropy decoding, no pixel access) and tags every access unit with `GvaTriggerMeta` (`motion`, `keyframe`) based on an exponential moving average (EMA) of quiet-frame size. Nothing is dropped or delayed: the whole stream passes through unchanged, and the meta survives `GstVideoDecoder`-based decoders so a downstream element can skip inference on quiet frames.
+Reads only H.264/H.265 Network Abstraction Layer (NAL) unit sizes (no entropy decoding, no
+pixel access) and tags every access unit with `GvaTriggerMeta` (`motion`, `keyframe`) based
+on an exponential moving average (EMA) of quiet-frame size. Nothing is dropped or delayed:
+the whole stream passes through unchanged, and the meta survives `GstVideoDecoder`-based
+decoders so a downstream element can skip inference on quiet frames.
 
-```bash
+```text
 Pad Templates:
   SINK template: 'sink'
     Availability: Always
@@ -63,10 +75,10 @@ Element Properties:
 
 `gvatagger` attaches a `GstCustomMeta` named `GvaTriggerMeta` to every access unit, with two boolean fields:
 
-| Field      | Type    | Meaning                                                              |
-|------------|---------|-----------------------------------------------------------------------|
-| `motion`   | boolean | access unit's coded (VCL) size exceeds `max(k * baseline, baseline + margin)` |
-| `keyframe` | boolean | access unit is an IDR                                                  |
+| Field | Type | Meaning |
+| ----- | ---- | ------- |
+| `motion` | boolean | access unit's coded Video Coding Layer (VCL) size exceeds `max(k * baseline, baseline + margin)` |
+| `keyframe` | boolean | access unit is an Instantaneous Decoder Refresh (IDR) |
 
 During the first 60 non-IDR access units, the EMA baseline has not been established yet, so every access unit (including IDRs) is fail-safe tagged `motion=true`. In steady state, IDRs are always tagged `motion=false` (keyframes are large regardless of content) and the baseline is only updated from quiet, non-IDR access units, so motion never "trains" the baseline.
 

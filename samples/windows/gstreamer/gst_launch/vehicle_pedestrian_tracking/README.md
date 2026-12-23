@@ -17,11 +17,14 @@ The pre-processing backend is `d3d12-surface-sharing` on GPU and `d3d12` on NPU 
 
 ## Models
 
-The sample uses the following models:
-- **yolo26s** - Object detection
-- **dima806_vehicle_10_types_image_detection** - Vehicle-type classification
+`vehicle_pedestrian_tracking.ps1` requires the following models, each loaded from `%MODELS_PATH%\public\<model>\FP16\<model>.xml` (no model-proc files needed):
 
-> **NOTE**: Download models using `scripts/download_models` helpers.
+* `yolo26s` (object detection), prepared with `download_ultralytics_models.py`
+* `dima806_vehicle_10_types_image_detection` (vehicle-type classification), prepared with `download_hf_models.py` from the `dima806/vehicle_10_types_image_detection` Hugging Face model ID
+
+See [Model Conversion Scripts](../../../../../scripts/download_models/README.md) for the helpers. The models used to validate this sample are listed in [Validation](#validation).
+
+Use any video supported by the installed GStreamer plugins; the traffic-video paths in the examples are illustrative. A clip containing people and vehicles is useful for checking the output.
 
 ## Environment Variables
 
@@ -40,9 +43,10 @@ Models should be located at:
 ```
 
 Parameters:
-- **-InputSource** - Input source (default: `https://github.com/intel-iot-devkit/sample-videos/raw/master/person-bicycle-car-detection.mp4`)
+- **-InputSource** - Required input video file path or URL
   - Local file path (e.g., `C:\videos\traffic.mp4`)
   - URL (e.g., `https://...`)
+  - Optional example: [`person-bicycle-car-detection.mp4`](https://github.com/intel-iot-devkit/sample-videos/raw/master/person-bicycle-car-detection.mp4)
 - **-DetectionInterval** - Detection frequency (default: `3`)
   - `1` = detect every frame (highest accuracy, slowest)
   - `3` = detect every 3rd frame (tracking fills gaps)
@@ -67,9 +71,9 @@ Parameters:
 
 ## Examples
 
-### Use default settings (GitHub video, detect every 3rd frame, AUTO device, display)
+### Run with a local video (detect every 3rd frame, AUTO device, display)
 ```PowerShell
-.\vehicle_pedestrian_tracking.ps1
+.\vehicle_pedestrian_tracking.ps1 -InputSource "C:\videos\traffic.mp4"
 ```
 
 ### Detect every 3rd frame with tracking on GPU
@@ -175,6 +179,13 @@ graph LR
     R4C --> R5C[gvafpscounter]
     R5C --> R6C[autovideosink<br/>sync=false]
 ```
+
+## Validation
+
+This sample was validated with:
+
+- Models: `yolo26s`, `dima806_vehicle_10_types_image_detection`
+- Video: [`person-bicycle-car-detection.mp4`](https://github.com/intel-iot-devkit/sample-videos/raw/master/person-bicycle-car-detection.mp4)
 
 ## See also
 * [Windows Samples overview](../../../../README.md)

@@ -46,6 +46,8 @@ struct TestData {
     bool ignore_detections;
     std::string add_tensor_data;
     bool add_ntp_meta;
+    // >= 0: tag the buffer as gvastreammux does in passthrough mode, with this source index
+    gint passthrough_stream_index = -1;
 };
 
 namespace {
@@ -160,6 +162,16 @@ void check_pointpillars_outbuffer(GstBuffer *outbuffer, gpointer user_data) {
     assert_json_float(bbox["yaw"], 0.25, "Unexpected bbox_3d.yaw");
     assert_json_float(bbox["pitch"], 0.0, "Unexpected bbox_3d.pitch");
     assert_json_float(bbox["roll"], 0.0, "Unexpected bbox_3d.roll");
+}
+
+// gvastreammux in passthrough mode pushes each source buffer itself, tagged with a
+// one-stream batch meta that only names the source: no buffer in the stream.
+void add_passthrough_batch_meta(GstBuffer *buffer, guint stream_index) {
+    GstAnalyticsBatchMeta *meta = gst_buffer_add_analytics_batch_meta(buffer);
+    ck_assert_msg(meta != NULL, "Failed to add batch meta to buffer");
+    meta->streams = g_new0(GstAnalyticsBatchStream, 1);
+    meta->streams[0].index = stream_index;
+    meta->n_streams = 1;
 }
 
 void assert_legacy_detection_object(const json &object, const TestData *test_data, const char *message) {
@@ -300,6 +312,8 @@ void setup_inbuffer(GstBuffer *inbuffer, gpointer user_data) {
         gst_buffer_add_reference_timestamp_meta(inbuffer, ntp_caps, ntp_timestamp_ns, GST_CLOCK_TIME_NONE);
         gst_caps_unref(ntp_caps);
     }
+    if (test_data->passthrough_stream_index >= 0)
+        add_passthrough_batch_meta(inbuffer, test_data->passthrough_stream_index);
     GstVideoInfo info;
     gst_video_info_set_format(&info, TEST_BUFFER_VIDEO_FORMAT, test_data->resolution.width,
                               test_data->resolution.height);
@@ -362,6 +376,15 @@ void check_outbuffer(GstBuffer *outbuffer, gpointer user_data) {
     ck_assert_msg(strcmp(json_message["resolution"].dump().c_str(), "{\"height\":480,\"width\":640}") == 0,
                   "Message does not contain resolution %s", meta->message);
     ck_assert_msg(json_message["timestamp"] == 0, "Message does not contain timestamp %s", meta->message);
+    if (test_data->passthrough_stream_index >= 0) {
+        ck_assert_msg(json_message.value("stream_index", -1) == test_data->passthrough_stream_index,
+                      "Message does not contain the passthrough stream_index %s", meta->message);
+        ck_assert_msg(!json_message.contains("streams"), "Passthrough frame must not use the batch layout %s",
+                      meta->message);
+    } else {
+        ck_assert_msg(!json_message.contains("stream_index"), "Message has an unexpected stream_index %s",
+                      meta->message);
+    }
 
     if (test_data->add_ntp_meta) {
         ck_assert_msg(json_message.contains("rtp"), "RTP metadata missing from JSON output. Message: %s",
@@ -414,6 +437,46 @@ void check_outbuffer(GstBuffer *outbuffer, gpointer user_data) {
     }
 }
 
+// Container mode: an empty buffer whose batch meta carries every source buffer.
+struct ContainerTestData {
+    TestData *frame;
+    std::vector<guint> stream_indices;
+};
+
+void setup_container_inbuffer(GstBuffer *inbuffer, gpointer user_data) {
+    ContainerTestData *data = static_cast<ContainerTestData *>(user_data);
+    GstAnalyticsBatchMeta *meta = gst_buffer_add_analytics_batch_meta(inbuffer);
+    ck_assert_msg(meta != NULL, "Failed to add batch meta to buffer");
+    meta->streams = g_new0(GstAnalyticsBatchStream, data->stream_indices.size());
+    meta->n_streams = data->stream_indices.size();
+    for (gsize i = 0; i < meta->n_streams; ++i) {
+        GstBuffer *source = gst_buffer_new();
+        setup_inbuffer(source, data->frame);
+        meta->streams[i].index = data->stream_indices[i];
+        meta->streams[i].objects = g_new0(GstMiniObject *, 1);
+        meta->streams[i].objects[0] = GST_MINI_OBJECT_CAST(source);
+        meta->streams[i].n_objects = 1;
+    }
+}
+
+void check_container_outbuffer(GstBuffer *outbuffer, gpointer user_data) {
+    ContainerTestData *data = static_cast<ContainerTestData *>(user_data);
+    GstGVAJSONMeta *meta = GST_GVA_JSON_META_GET(outbuffer);
+    ck_assert_msg(meta != NULL && meta->message != NULL, "No JSON message on the container buffer");
+    json json_message = json::parse(meta->message);
+    ck_assert_msg(!json_message.contains("objects"), "Container batch must use the batch layout %s", meta->message);
+    const json &streams = json_message["streams"];
+    ck_assert_msg(streams.is_array() && streams.size() == data->stream_indices.size(),
+                  "Expected one entry per stream %s", meta->message);
+    for (size_t i = 0; i < streams.size(); ++i) {
+        ck_assert_msg(streams[i]["stream_index"] == data->stream_indices[i], "Unexpected stream_index %s",
+                      meta->message);
+        ck_assert_msg(streams[i]["objects"].is_array() && streams[i]["objects"].size() == 1,
+                      "Expected one object per stream %s", meta->message);
+        assert_legacy_detection_object(streams[i]["objects"][0], data->frame, "Unexpected container stream object");
+    }
+}
+
 TestData test_data[] = {
     {{640, 480}, {0.29375, 0.54375, 0.40625, 0.94167, 0.8, 0, 0}, {0x7c, 0x94, 0x06, 0x3f, 0x09, 0xd7, 0xf2, 0x3e}}};
 
@@ -454,6 +517,38 @@ GST_START_TEST(test_metaconvert_all) {
 
 GST_END_TEST;
 
+GST_START_TEST(test_metaconvert_passthrough_batch) {
+    g_print("Starting test: test_metaconvert_passthrough_batch\n");
+
+    for (int i = 0; i < G_N_ELEMENTS(test_data); i++) {
+        test_data[i].ignore_detections = false;
+        test_data[i].add_tensor_data = "all";
+        test_data[i].add_ntp_meta = false;
+        test_data[i].passthrough_stream_index = 3;
+        run_test("gvametaconvert", VIDEO_CAPS_TEMPLATE_STRING, test_data[i].resolution, &srctemplate, &sinktemplate,
+                 setup_inbuffer, check_outbuffer, &test_data[i], "add-tensor-data", TRUE, "tags",
+                 "{\"tag_key\":\"tag_val\"}", "source", "test_src", NULL);
+        test_data[i].passthrough_stream_index = -1;
+    }
+}
+
+GST_END_TEST;
+
+GST_START_TEST(test_metaconvert_container_batch) {
+    g_print("Starting test: test_metaconvert_container_batch\n");
+
+    for (int i = 0; i < G_N_ELEMENTS(test_data); i++) {
+        test_data[i].ignore_detections = false;
+        test_data[i].add_tensor_data = "all";
+        test_data[i].add_ntp_meta = false;
+        ContainerTestData container = {&test_data[i], {0, 5}};
+        run_test("gvametaconvert", VIDEO_CAPS_TEMPLATE_STRING, test_data[i].resolution, &srctemplate, &sinktemplate,
+                 setup_container_inbuffer, check_container_outbuffer, &container, "add-tensor-data", TRUE, NULL);
+    }
+}
+
+GST_END_TEST;
+
 GST_START_TEST(test_metaconvert_pointpillars_3d) {
     g_print("Starting test: test_metaconvert_pointpillars_3d\n");
     run_test("gvametaconvert", VIDEO_CAPS_TEMPLATE_STRING, pointpillars_test_data.resolution, &srctemplate,
@@ -471,6 +566,8 @@ static Suite *metaconvert_suite(void) {
     tcase_add_test(tc_chain, test_metaconvert_no_detections);
     tcase_add_test(tc_chain, test_metaconvert_all);
     tcase_add_test(tc_chain, test_metaconvert_pointpillars_3d);
+    tcase_add_test(tc_chain, test_metaconvert_passthrough_batch);
+    tcase_add_test(tc_chain, test_metaconvert_container_batch);
 #ifdef AUDIO
     tcase_add_test(tc_chain, test_metaconvert_audio);
 #endif

@@ -65,19 +65,12 @@ Configurable element properties (via gst-launch-1.0):
 
 ## Models
 
-This sample uses pre-trained models from [Hugging Face](https://huggingface.co/), converted to OpenVINO™ IR format:
-* __[arnabdhar/YOLOv8-Face-Detection](https://huggingface.co/arnabdhar/YOLOv8-Face-Detection)__ — face detection (used by `gvadetect`)
-  * Prepare with [Ultralytics conversion](../../../../../scripts/download_models/README.md#2-ultralytics-conversion)
-* __[dima806/fairface_age_image_detection](https://huggingface.co/dima806/fairface_age_image_detection)__ — age estimation (used by the first `gvaclassify`)
-  * Prepare with [Hugging Face model conversion](../../../../../scripts/download_models/README.md#1-hugging-face-conversion)
-* __[dima806/fairface_gender_image_detection](https://huggingface.co/dima806/fairface_gender_image_detection)__ — gender classification (used by the second `gvaclassify`)
-  * Prepare with [Hugging Face model conversion](../../../../../scripts/download_models/README.md#1-hugging-face-conversion)
+The sample script requires specific models in OpenVINO™ IR format; the model paths are hard-coded and cannot be changed via arguments:
+* `arnabdhar_YOLOv8-Face-Detection` — face detection (used by `gvadetect`), loaded from `$MODELS_PATH/public/arnabdhar_YOLOv8-Face-Detection/FP16/arnabdhar_YOLOv8-Face-Detection.xml`; prepare it with `download_ultralytics_models.py`.
+* `dima806_fairface_age_image_detection` — age estimation (used by the first `gvaclassify`), loaded from `$MODELS_PATH/public/dima806_fairface_age_image_detection/FP16/dima806_fairface_age_image_detection.xml`; prepare it with `download_hf_models.py`.
+* `dima806_fairface_gender_image_detection` — gender classification (used by the second `gvaclassify`), loaded from `$MODELS_PATH/public/dima806_fairface_gender_image_detection/FP16/dima806_fairface_gender_image_detection.xml`; prepare it with `download_hf_models.py`.
 
-### Model storage location
-
-The sample reads models from `$MODELS_PATH/public/<org>_<model>/FP16/<org>_<model>.xml`,
-the same layout produced by the conversion scripts above. `MODELS_PATH` must be set
-before running the sample.
+See [scripts/download_models](../../../../../scripts/download_models/README.md) for the helper scripts. `MODELS_PATH` must be set before running the sample. The models used to validate this sample are listed in [Validation](#validation).
 
 ## Prerequisites
 
@@ -100,14 +93,14 @@ Before running, ensure the DL Streamer environment is properly configured and
 ./face_detection_and_classification.sh [INPUT_VIDEO] [DEVICE] [SINK_ELEMENT]
 ```
 
-The sample takes three command-line *optional* parameters:
+The sample requires `INPUT_VIDEO`; device and sink are optional:
 1. [INPUT_VIDEO] to specify input video file.
    The input could be
    * local video file
    * web camera device (ex. `/dev/video0`)
    * RTSP camera (URL starting with `rtsp://`) or other streaming source (ex URL starting with `http://`)
 
-   If parameter is not specified, the sample by default streams video example from HTTPS link (utilizing `urisourcebin` element) so requires internet connection.
+  Use any video supported by GStreamer; a clip containing faces is useful for this example. An optional sample is [`head-pose-face-detection-female-and-male.mp4`](https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/master/head-pose-face-detection-female-and-male.mp4).
 
 2. [DEVICE] to specify device for detection and classification (used for both age and gender models). Default CPU.
    Please refer to OpenVINO™ toolkit documentation for supported devices.
@@ -124,17 +117,17 @@ Age values are logged to `/tmp/age_log.txt` (configurable via `log-file-path` pr
 
 Examples:
 ```sh
-# Default: stream from HTTPS, CPU detection, display mode
-./face_detection_and_classification.sh
+# Use any local video or supported stream that contains faces.
+./face_detection_and_classification.sh /path/to/video.mp4 CPU display
 
-# Same source explicitly specified, CPU, FPS-only mode (no display required)
+# Use the same input with CPU, FPS-only mode (no display required)
 ./face_detection_and_classification.sh \
-    https://github.com/intel-iot-devkit/sample-videos/raw/master/head-pose-face-detection-female-and-male.mp4 \
+  /path/to/video.mp4 \
     CPU fps
 
-# Same source, CPU, write metadata to output.json
+# Use a local video and write metadata to output.json
 ./face_detection_and_classification.sh \
-    https://github.com/intel-iot-devkit/sample-videos/raw/master/head-pose-face-detection-female-and-male.mp4 \
+  /path/to/video.mp4 \
     CPU json
 
 # Local video file (replace with an existing path on your machine), CPU, file output
@@ -155,6 +148,13 @@ The sample:
 * Prints gst-launch-1.0 full command line into console
 * Starts the command and either visualizes video with bounding boxes and age + gender labels or prints FPS
 * Logs detected ages to `/tmp/age_log.txt`
+
+## Validation
+
+This sample was validated with:
+
+- Models: `arnabdhar_YOLOv8-Face-Detection`, `dima806_fairface_age_image_detection`, `dima806_fairface_gender_image_detection` (FP16)
+- Video: [`head-pose-face-detection-female-and-male.mp4`](https://github.com/intel-iot-devkit/sample-videos/raw/master/head-pose-face-detection-female-and-male.mp4)
 
 ## See also
 * [Samples overview](../../../../README.md)

@@ -17,10 +17,7 @@ Pipeline elements:
 
 ## Models
 
-- **yolov8_license_plate_detector** - YOLOv8-based license plate detector
-- **ch_PP-OCRv4_rec_infer** - PaddlePaddle OCR V4 recognition model
-
-> **NOTE**: Prepare required models with [`download_other_models.py`](../../../../../scripts/download_models/download_other_models.py) `yolov8_license_plate_detector,ch_PP-OCRv4_rec_infer` before using this sample.
+`license_plate_recognition.ps1` requires the `yolov8_license_plate_detector` (plate detection) and `ch_PP-OCRv4_rec_infer` (OCR) models, loaded from `%MODELS_PATH%\public\<model>\FP32\<model>.xml` (no model-proc files needed). Prepare them with `download_other_models.py` (see [Model Conversion Scripts](../../../../../scripts/download_models/README.md)). The models used to validate this sample are listed in [Validation](#validation).
 
 ## Environment Variables
 
@@ -32,6 +29,8 @@ Models should be located at:
 - `%MODELS_PATH%\public\yolov8_license_plate_detector\FP32\yolov8_license_plate_detector.xml`
 - `%MODELS_PATH%\public\ch_PP-OCRv4_rec_infer\FP32\ch_PP-OCRv4_rec_infer.xml`
 
+Use any video supported by the installed GStreamer plugins; the parking-video paths below are examples. A clip with visible license plates is useful for checking the result.
+
 ## Running
 
 ```PowerShell
@@ -39,7 +38,7 @@ Models should be located at:
 ```
 
 Parameters:
-- **-InputSource** - Input source (default: `https://github.com/open-edge-platform/edge-ai-resources/raw/main/videos/ParkingVideo.mp4`)
+- **-InputSource** - Required input video file path or URL
   - Local file path (e.g., `C:\videos\parking.mp4`)
   - URL (e.g., `https://...`)
 - **-Device** - Inference device (default: `GPU`)
@@ -58,9 +57,9 @@ Parameters:
 
 ## Examples
 
-### Use default settings (GitHub video, GPU, benchmark mode)
+### Run with a local video (GPU, benchmark mode)
 ```PowerShell
-.\license_plate_recognition.ps1
+.\license_plate_recognition.ps1 -InputSource "C:\videos\parking.mp4"
 ```
 
 ### Display with real-time visualization
@@ -174,6 +173,13 @@ graph LR
     O4C --> O5C[gvafpscounter]
     O5C --> O6C[autovideosink<br/>sync=false]
 ```
+
+## Validation
+
+This sample was validated with:
+
+- Models: `yolov8_license_plate_detector`, `ch_PP-OCRv4_rec_infer` (FP32)
+- Video: [`ParkingVideo.mp4`](https://github.com/open-edge-platform/edge-ai-resources/raw/main/videos/ParkingVideo.mp4)
 
 ## See also
 * [Windows Samples overview](../../../../README.md)

@@ -26,12 +26,7 @@ Configuration options in the Python script:
 
 ## Models
 
-The sample uses by default the following pre-trained model from OpenVINO™ Toolkit [Open Model Zoo](https://github.com/openvinotoolkit/open_model_zoo)
-*   __centerface__ is primary detection network for finding faces
-
-> **NOTE**: Before running samples (including this one), prepare required models using scripts in `scripts/download_models` (see `scripts/download_models/README.md` for per-model commands and per-script venv setup).
-
-You can modify the script to use other detection models (e.g., person detection, vehicle detection) by changing the model path in the shell script.
+The sample script requires the `centerface` face detector; the model name and path are hard-coded as `$MODELS_PATH/public/centerface/FP16/centerface.xml`. The models used to validate this sample are listed in [Validation](#validation).
 
 ## Running
 
@@ -47,14 +42,14 @@ Run sample:
 ./save_frames_with_roi.sh [INPUT_VIDEO] [DEVICE] [SINK_ELEMENT]
 ```
 
-The sample takes three command-line *optional* parameters:
+The sample requires an input source; device and sink are optional:
 1. [INPUT_VIDEO] to specify input video file.
    The input could be
    * local video file
    * web camera device (ex. `/dev/video0`)
    * RTSP camera (URL starting with `rtsp://`) or other streaming source (ex URL starting with `http://`)
 
-   If parameter is not specified, the sample by default streams video example from HTTPS link (utilizing `urisourcebin` element) so requires internet connection.
+   Use any local video, supported stream URL, or camera source. A clip containing faces is useful for checking the output.
 
 2. [DEVICE] to specify device for detection. Default GPU.
    Please refer to OpenVINO™ toolkit documentation for supported devices.
@@ -84,6 +79,13 @@ Saved: saved_frames/frame_00002.jpg (format: NV12, shape: (1080, 1920))
 ```
 
 The saved frames are numbered sequentially and include all detected objects with their bounding boxes and labels.
+
+## Validation
+
+This sample was validated with:
+
+- Model: `centerface` (FP16)
+- Video: [`head-pose-face-detection-female-and-male.mp4`](https://github.com/intel-iot-devkit/sample-videos/raw/master/head-pose-face-detection-female-and-male.mp4)
 
 ## See also
 * [Samples overview](../../../../README.md)

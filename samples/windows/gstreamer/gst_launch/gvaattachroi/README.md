@@ -40,7 +40,7 @@ graph LR
 
 ## Models
 
-The sample uses YOLOv8s model (or other supported YOLO variants) from MODELS_PATH.
+Use any video supported by the installed GStreamer plugins. The sample needs a compatible object-detection model in OpenVINO IR format that `gvadetect` can run without a model-proc file. The script loads the model selected with `-Model` from `%MODELS_PATH%\public\<model>\<precision>\<model>.xml`. Prepare models with the general helpers described in [Model Conversion Scripts](../../../../../scripts/download_models/README.md). The models used to validate this sample are listed in [Validation](#validation).
 
 ## ROI Definition
 
@@ -49,7 +49,7 @@ The sample uses YOLOv8s model (or other supported YOLO variants) from MODELS_PAT
 Specify ROI coordinates directly as a parameter:
 
 ```PowerShell
-.\gvaattachroi_sample.ps1 -RoiCoords "100,150,540,360"
+.\gvaattachroi_sample.ps1 -InputSource C:\videos\traffic.mp4 -RoiCoords "100,150,540,360"
 ```
 
 Format: `x_top_left,y_top_left,x_bottom_right,y_bottom_right`
@@ -77,12 +77,12 @@ Use a JSON file to define multiple ROIs. See the example `roi_list.json` file in
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| -InputSource | DEFAULT | Local file path or URI. Use 'DEFAULT' for built-in sample video |
+| -InputSource | (required) | Local file path or URI |
 | -Device | CPU | Inference device: CPU, GPU, NPU |
 | -OutputType | display | Output type: display, json, fps, display-and-json |
 | -RoiCoords | (empty) | ROI coordinates: x_top_left,y_top_left,x_bottom_right,y_bottom_right |
 | -Model | yolov8s | Model name (from MODELS_PATH/public/) |
-| -Precision | FP32 | Model precision: FP32, FP16, INT8 |
+| -Precision | FP16 | Model precision: FP32, FP16, INT8 |
 | -FrameLimiter | (empty) | Optional GStreamer element to insert after decode (e.g., " ! identity eos-after=1000") |
 
 Notes:
@@ -94,13 +94,13 @@ Notes:
 - Use ROI list file (default):
 ```PowerShell
 $env:MODELS_PATH = "C:\models"
-.\gvaattachroi_sample.ps1
+.\gvaattachroi_sample.ps1 -InputSource C:\videos\traffic.mp4
 ```
 
 - Specify ROI coordinates directly:
 ```PowerShell
 $env:MODELS_PATH = "C:\models"
-.\gvaattachroi_sample.ps1 -RoiCoords "100,150,540,360"
+.\gvaattachroi_sample.ps1 -InputSource C:\videos\traffic.mp4 -RoiCoords "100,150,540,360"
 ```
 
 - GPU with custom video and JSON output:
@@ -117,17 +117,17 @@ $env:MODELS_PATH = "C:\models"
 
 - Process only first 1000 frames (for testing):
 ```PowerShell
-.\gvaattachroi_sample.ps1 -OutputType json -FrameLimiter " ! identity eos-after=1000"
+.\gvaattachroi_sample.ps1 -InputSource C:\videos\traffic.mp4 -OutputType json -FrameLimiter " ! identity eos-after=1000"
 ```
 
 - Use different model:
 ```PowerShell
-.\gvaattachroi_sample.ps1 -Model yolo11s -Precision FP16 -Device GPU
+.\gvaattachroi_sample.ps1 -InputSource C:\videos\traffic.mp4 -Model yolo11s -Precision FP16 -Device GPU
 ```
 
 - NPU device with INT8 model:
 ```PowerShell
-.\gvaattachroi_sample.ps1 -Device NPU -Model yolov8s -Precision INT8 -OutputType json
+.\gvaattachroi_sample.ps1 -InputSource C:\videos\traffic.mp4 -Device NPU -Model yolov8s -Precision INT8 -OutputType json
 ```
 
 ## Understanding ROI Coordinates
@@ -200,6 +200,13 @@ Monitor only the road area, ignoring sidewalks and buildings:
 
 ### 2. Retail Analytics
 Monitor checkout counters, ignoring aisles. Define multiple ROIs in `roi_list.json` for different counter areas.
+
+## Validation
+
+This sample was validated with:
+
+- Model: `yolov8s` (FP16)
+- Video: [`1192116-sd_640_360_30fps.mp4`](https://videos.pexels.com/video-files/1192116/1192116-sd_640_360_30fps.mp4)
 
 ## See also
 

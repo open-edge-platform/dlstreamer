@@ -145,7 +145,7 @@ ENV PATH="/python3venv/bin:${PATH}"
 # ==============================================================================
 FROM builder AS opencv-builder
 
-ARG OPENCV_VERSION=4.13.0
+ARG OPENCV_VERSION=5.1.0
 
 SHELL ["/bin/bash", "-xo", "pipefail", "-c"]
 
@@ -327,7 +327,7 @@ RUN cp -a /usr/local/lib/librdkafka* ./
 # ==============================================================================
 FROM builder AS realsense-builder
 
-ARG REALSENSE_VERSION=v2.58.4
+ARG REALSENSE_VERSION=v2.59.2
 
 SHELL ["/bin/bash", "-xo", "pipefail", "-c"]
 
@@ -365,9 +365,9 @@ SHELL ["/bin/bash", "-xo", "pipefail", "-c"]
 
 
 COPY --from=gstreamer-builder ${GSTREAMER_DIR} ${GSTREAMER_DIR}
-COPY --from=opencv-builder /usr/local/include/opencv4 /usr/local/include/opencv4
+COPY --from=opencv-builder /usr/local/include/opencv5 /usr/local/include/opencv5
 COPY --from=opencv-builder /copy_libs/ /usr/local/lib/
-COPY --from=opencv-builder /usr/local/lib/cmake/opencv4 /usr/local/lib/cmake/opencv4
+COPY --from=opencv-builder /usr/local/lib/cmake/opencv5 /usr/local/lib/cmake/opencv5
 COPY --from=kafka-builder /usr/local/include/librdkafka /usr/local/include/librdkafka
 COPY --from=kafka-builder /copy_libs/ /usr/local/lib/
 COPY --from=realsense-builder /copy_libs/ /usr/local/lib/
@@ -382,9 +382,9 @@ COPY --from=realsense-builder /usr/local/include/librealsense2 /usr/local/includ
 # no separate OpenVINO Runtime archive download is needed.
 # The archive also contains Python bindings in python/openvino/ and
 # python/openvino_genai/ for Python 3.11/3.12/3.13 - exposed via PYTHONPATH.
-ARG OPENVINO_GENAI_VERSION=2026.5.0.0.dev20261030
+ARG OPENVINO_GENAI_VERSION=2026.5.0.0
 ARG OPENVINO_GENAI_VER=openvino_genai_ubuntu22_${OPENVINO_GENAI_VERSION}_x86_64
-ARG OPENVINO_GENAI_PKG=https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/nightly/${OPENVINO_GENAI_VERSION}/${OPENVINO_GENAI_VER}.tar.gz
+ARG OPENVINO_GENAI_PKG=https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/2026.5/linux/${OPENVINO_GENAI_VER}.tar.gz
 
 # Register with ldconfig here too (not just in the final "dlstreamer" stage):
 # this dlstreamer-dev image is also run directly (e.g. in CI unit tests), and
@@ -394,7 +394,7 @@ ARG OPENVINO_GENAI_PKG=https://storage.openvinotoolkit.org/repositories/openvino
 # "source setupvars.sh" used below for the cmake build itself.
 RUN \
     mkdir -p /opt/intel && \
-    curl -L ${OPENVINO_GENAI_PKG} | tar -xz -C /opt/intel && \
+    curl -L ${OPENVINO_GENAI_PKG} | tar -xz --no-same-owner --no-same-permissions -C /opt/intel && \
     mv "/opt/intel/${OPENVINO_GENAI_VER}" /opt/intel/openvino_genai && \
     ln -s /opt/intel/openvino_genai /opt/intel/openvino && \
     echo "/opt/intel/openvino/runtime/lib/intel64" > /etc/ld.so.conf.d/openvino.conf && \
@@ -464,7 +464,6 @@ RUN apt-get update && \
 
 RUN \
     mkdir -p /deb-pkg/opt/intel/ && \
-    mkdir -p /deb-pkg/opt/opencv/include && \
     mkdir -p /deb-pkg/opt/rdkafka && \
     mkdir -p /deb-pkg/opt/librealsense && \
     cp -r "${DLSTREAMER_DIR}/build/intel64/${BUILD_ARG}" /deb-pkg/opt/intel/dlstreamer && \
@@ -479,8 +478,10 @@ RUN \
     mkdir -p /deb-pkg/opt/intel/dlstreamer/share/gir-1.0 && \
     cp "${DLSTREAMER_DIR}/girs/"*.gir /deb-pkg/opt/intel/dlstreamer/share/gir-1.0/ && \
     cp "${DLSTREAMER_DIR}/build/src/gst/metadata/"*.typelib /deb-pkg/opt/intel/dlstreamer/lib/girepository-1.0/ && \
-    cp -a /usr/local/lib/libopencv*.so* /deb-pkg/opt/opencv/ && \
-    cp -r /usr/local/include/opencv4/* /deb-pkg/opt/opencv/include && \
+    mkdir -p /deb-pkg/opt/intel/dlstreamer/opencv/lib/cmake /deb-pkg/opt/intel/dlstreamer/opencv/lib/pkgconfig /deb-pkg/opt/intel/dlstreamer/opencv/include && \
+    cp -a /usr/local/lib/libopencv*.so* /deb-pkg/opt/intel/dlstreamer/opencv/lib/ && \
+    cp -r /usr/local/include/opencv5 /deb-pkg/opt/intel/dlstreamer/opencv/include/ && \
+    cp -r /usr/local/lib/cmake/opencv5 /deb-pkg/opt/intel/dlstreamer/opencv/lib/cmake/ && \
     cp -a /usr/local/lib/librdkafka*.so* /deb-pkg/opt/rdkafka/ && \
     cp -a /usr/local/lib/librealsense* /deb-pkg/opt/librealsense/ && \
     rm -rf /deb-pkg/opt/intel/dlstreamer/archived && \
@@ -593,13 +594,13 @@ RUN \
     rm -rf /var/lib/apt/lists/* && \
     rm -f /*.deb && \
     useradd -ms /bin/bash dlstreamer && \
-    chown -R dlstreamer: /opt/intel/dlstreamer /opt/opencv /opt/librealsense /opt/rdkafka && \
-    chmod -R u+rw /opt/intel/dlstreamer /opt/opencv /opt/librealsense /opt/rdkafka
+    chown -R dlstreamer: /opt/intel/dlstreamer /opt/librealsense /opt/rdkafka && \
+    chmod -R u+rw /opt/intel/dlstreamer /opt/librealsense /opt/rdkafka
 
 # DL Streamer environment variables
 ENV LIBVA_DRIVER_NAME=iHD
 ENV GST_PLUGIN_PATH=/opt/intel/dlstreamer/lib:/opt/intel/dlstreamer/gstreamer/lib/gstreamer-1.0:/opt/intel/dlstreamer/gstreamer/lib/:
-ENV LD_LIBRARY_PATH=/opt/intel/dlstreamer/gstreamer/lib:/opt/intel/dlstreamer/lib:/opt/intel/dlstreamer/lib/gstreamer-1.0:/usr/lib:/opt/intel/dlstreamer/lib:/opt/opencv:/opt/rdkafka:/opt/librealsense:/usr/local/lib/gstreamer-1.0:/usr/local/lib
+ENV LD_LIBRARY_PATH=/opt/intel/dlstreamer/gstreamer/lib:/opt/intel/dlstreamer/lib:/opt/intel/dlstreamer/lib/gstreamer-1.0:/usr/lib:/opt/intel/dlstreamer/lib:/opt/intel/dlstreamer/opencv/lib:/opt/rdkafka:/opt/librealsense:/usr/local/lib/gstreamer-1.0:/usr/local/lib
 ENV LIBVA_DRIVERS_PATH=/usr/lib/x86_64-linux-gnu/dri
 ENV GST_VA_ALL_DRIVERS=1
 ENV MODEL_PROC_PATH=/opt/intel/dlstreamer/samples/gstreamer/model_proc

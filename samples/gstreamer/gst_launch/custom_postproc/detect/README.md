@@ -35,22 +35,7 @@ The pipeline uses the `gvadetect` element with the `custom-postproc-lib` paramet
 
 ## Model
 
-The sample uses the **YOLOv11s** model from Ultralytics, which should be available in the `$MODELS_PATH/public/yolo11s/FP32/` directory. These instructions assume that the DL Streamer framework is installed on your local system, along with the OpenVINO™ model downloader and converter tools, as described in this [tutorial](../../../../../docs/user-guide/tutorial.md#setup).
-
-For the YOLOv11s model, it is also necessary to install the Ultralytics Python package:
-
-```sh
-uv pip install ultralytics
-```
-
-Use [`download_ultralytics_models.py`](../../../../../scripts/download_models/download_ultralytics_models.py) to export YOLO models. To do this, please follow [`README`](../../../../../scripts/download_models/README.md). To prepare YOLOv11s in FP32, execute:
-
-```sh
-cd ../../../../../scripts/download_models
-python3 download_ultralytics_models.py --model yolo11s.pt --outdir "${MODELS_PATH}/public/yolo11s/FP32"
-```
-
-> **NOTE**: Remember to set the `MODELS_PATH` environment variable, which is required by both the model download script and the script that runs the sample.
+The sample script requires the **YOLOv11s** detector (`yolo11s`); the path is hard-coded as `$MODELS_PATH/public/yolo11s/FP16/yolo11s.xml`, and the custom post-processing library parses the YOLOv11 output format. Prepare it with the `download_ultralytics_models.py` helper from [`scripts/download_models`](../../../../../scripts/download_models/README.md#2-ultralytics-conversion). The models used to validate this sample are listed in [Validation](#validation).
 
 ## Running
 
@@ -58,7 +43,7 @@ python3 download_ultralytics_models.py --model yolo11s.pt --outdir "${MODELS_PAT
 ./build_and_run.sh [DEVICE] [OUTPUT] [INPUT]
 ```
 
-The script takes three optional parameters:
+The script takes three positional parameters; `INPUT` is required, so `DEVICE` and `OUTPUT` must be given before it:
 
 1. **[DEVICE]** - Inference device (default: `GPU`)
    * Supported values: `CPU`, `GPU`, `NPU`
@@ -70,7 +55,7 @@ The script takes three optional parameters:
    * `json` - Save metadata to JSON file
    * `display-and-json` - Show on screen and save to JSON
 
-3. **[INPUT]** - Input source (default: sample video from URL)
+3. **[INPUT]** - Required local video path, stream URL, or camera device.
    * Local video file path
    * Web camera device (e.g., `/dev/video0`)
    * RTSP stream URL
@@ -78,16 +63,16 @@ The script takes three optional parameters:
 
 ## Examples
 
-Run with default parameters (GPU device, file output, sample video):
+Run on a local video (GPU device, file output):
 
 ```sh
-./build_and_run.sh
+./build_and_run.sh GPU file /path/to/video.mp4
 ```
 
 Run with CPU device and display output:
 
 ```sh
-./build_and_run.sh CPU display
+./build_and_run.sh CPU display /path/to/video.mp4
 ```
 
 Run with GPU device, JSON output, and local video file:
@@ -197,6 +182,13 @@ The library:
 * Each model output layer has a separate `GstTensor` contained within one `GstTensorMeta`
 * Tensors are always passed in **unbatched** format (batch dimension = 1) regardless of pipeline batch-size setting
 * The library supports **object detection** tasks with `GstAnalyticsODMtd` metadata and **classification** tasks with `GstAnalyticsClsMtd` metadata
+
+## Validation
+
+This sample was validated with:
+
+- Model: `yolo11s` (FP16)
+- Video: [`1192116-sd_640_360_30fps.mp4`](https://videos.pexels.com/video-files/1192116/1192116-sd_640_360_30fps.mp4)
 
 ## See also
 

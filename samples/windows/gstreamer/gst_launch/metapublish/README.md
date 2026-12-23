@@ -37,16 +37,20 @@ graph LR
 
 ## Models
 
-The sample uses by default the following pre-trained models from OpenVINO™ Toolkit [Open Model Zoo](https://github.com/openvinotoolkit/open_model_zoo)
-*   __centerface__ is primary detection network for detecting faces that appear within video frames
-*   __dima806_facial_age_image_detection__ classifies age of detected face(s)
-*   __dima806_fairface_gender_image_detection__ classifies gender of detected face(s)
+`metapublish.ps1` requires the following models, each loaded from `%MODELS_PATH%\public\<model>\FP16\<model>.xml`:
+
+* `centerface` (face detection)
+* `dima806_facial_age_image_detection` and `dima806_fairface_gender_image_detection` (age and gender classification), prepared with `download_hf_models.py` from the corresponding `dima806/...` Hugging Face model IDs
+
+See [Model Conversion Scripts](../../../../../scripts/download_models/README.md) for the helpers. The models used to validate this sample are listed in [Validation](#validation).
+
+Use any video or stream supported by the installed GStreamer plugins. The commands below use `C:\videos\test.mp4` as an example input.
 
 The sample contains `model_proc` subfolder with .json files for each model with description of model input/output formats and post-processing rules for classification models.
 
 ## Running
 
-This sample takes up to five command-line parameters. If no parameters specified, the sample displays pretty printed JSON messages to console (METHOD=file, OUTPUT=stdout)
+This sample takes an input source and optional output parameters. With `-Method file` and no `-Output`, it displays pretty-printed JSON messages in the console.
 
 > **NOTE**: Before running this sample with output to MQTT or Kafka, refer to the [gvametapublish documentation](../../../../../docs/user-guide/elements/gvametapublish.md) for how to set up a MQTT or Kafka listener.
 
@@ -58,7 +62,7 @@ This sample takes up to five command-line parameters. If no parameters specified
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| -InputSource | DEFAULT | Input source (default: sample video URL) |
+| -InputSource | (required) | Local video path or URL |
 | -Method | file | Metapublish method: file, kafka, mqtt |
 | -Output | (auto) | Output destination (stdout for file, localhost:9092 for kafka, localhost:1883 for mqtt) |
 | -Format | (auto) | Output format: json, json-lines (auto: json for file, json-lines for kafka/mqtt) |
@@ -68,35 +72,35 @@ This sample takes up to five command-line parameters. If no parameters specified
 
 ### Examples
 
-1. Launch sample with no parameters to see stdout with pretty json
+1. Run with a local video and print pretty JSON to stdout
    ```PowerShell
    $env:MODELS_PATH = "C:\models"
-   .\metapublish.ps1
+   .\metapublish.ps1 -InputSource C:\videos\test.mp4
    ```
 
 2. Override the file or absolute path of output file
    ```PowerShell
-   .\metapublish.ps1 -Method file -Output "C:\output\inferences.json"
+   .\metapublish.ps1 -InputSource C:\videos\test.mp4 -Method file -Output "C:\output\inferences.json"
    ```
 
 3. Output results to MQTT broker running at localhost:1883 with your listener subscribed to 'dlstreamer' topic
    ```PowerShell
-   .\metapublish.ps1 -Method mqtt
+   .\metapublish.ps1 -InputSource C:\videos\test.mp4 -Method mqtt
    ```
 
 4. Output to Kafka broker running at localhost:9092
    ```PowerShell
-   .\metapublish.ps1 -Method kafka -Topic "video-analytics"
+   .\metapublish.ps1 -InputSource C:\videos\test.mp4 -Method kafka -Topic "video-analytics"
    ```
 
 5. Use GPU device for inference
    ```PowerShell
-   .\metapublish.ps1 -Device GPU -Method file -Output "gpu_results.json"
+   .\metapublish.ps1 -InputSource C:\videos\test.mp4 -Device GPU -Method file -Output "gpu_results.json"
    ```
 
 6. Use NPU device for inference
    ```PowerShell
-   .\metapublish.ps1 -Device NPU -Method file -Output "npu_results.json"
+   .\metapublish.ps1 -InputSource C:\videos\test.mp4 -Device NPU -Method file -Output "npu_results.json"
    ```
 
 ## Sample Output
@@ -104,6 +108,13 @@ This sample takes up to five command-line parameters. If no parameters specified
 The sample
 * prints gst-launch command line into console
 * starts the command and emits inference events that include the evaluated age and gender for each face detected within video input frames
+
+## Validation
+
+This sample was validated with:
+
+- Models: `centerface` (FP16), `dima806_facial_age_image_detection`, `dima806_fairface_gender_image_detection` (FP16)
+- Video: [`head-pose-face-detection-female-and-male.mp4`](https://github.com/intel-iot-devkit/sample-videos/raw/master/head-pose-face-detection-female-and-male.mp4)
 
 ## See also
 

@@ -1,12 +1,20 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Describes the gvagenai element, which runs Vision Language Model inference on video using OpenVINO™ GenAI or an OpenAI-compatible server, and attaches the generated text as metadata.
+   :keywords: DL Streamer, gvagenai, Vision Language Model, VLM, OpenVINO™ GenAI, video summarization, openai-http, generation-config, scheduler-config, pipeline-config
+```
+hide_directive-->
+
 # gvagenai
 
-Performs inference with Vision Language Models using OpenVINO™ GenAI.
+Performs inference with Vision Language Models (VLMs) using OpenVINO™ GenAI.
 Accepts video and text prompts as input, and outputs text description.
 It can be used to generate text summarizations from video.
 
-[Visual Language Models supported by OpenVINO™ GenAI](https://openvinotoolkit.github.io/openvino.genai/docs/supported-models/#vision-language-models-vlms)
+[Vision Language Models supported by OpenVINO™ GenAI](https://openvinotoolkit.github.io/openvino.genai/docs/supported-models/#vision-language-models-vlms)
 
-[Prerequisites steps](../dev_guide/advanced_install/advanced_install_guide_compilation.md#step-5-install-openvino-genai)
+[Prerequisite steps](../dev_guide/advanced_install/advanced_install_guide_compilation.md#step-5-install-openvino-genai)
 
 ## Overview
 
@@ -16,6 +24,7 @@ one text-generation pass per chunk against a text prompt, and attaches the gener
 (plus optional performance metrics) as metadata. Pixel data is not modified.
 
 Key operations:
+
 - **Frame sampling**: `frame-rate` selects how many frames per second are forwarded to the model (`0` = all frames).
 - **Frame selection**: `trigger-obj-classes` can force frames with selected upstream detection metadata to the model. With `frame-rate=0`, only matching frames are analyzed; with `frame-rate>0`, matching frames are analyzed in addition to regular sampling.
 - **Chunking**: `chunk-size` frames are accumulated, then submitted together as one inference. Frames are presented either as independent images or as a single video clip (see [Vision Mode](#vision-mode)).
@@ -25,7 +34,7 @@ Key operations:
 ## Properties
 
 | Property | Type | Description | Default |
-|----------|------|-------------|---------|
+| -------- | ---- | ----------- | ------- |
 | backend | String | Inference backend: `openvino-genai` (local OpenVINO™ GenAI) or `openai-http` (remote OpenAI-compatible server). See [Backend](#backend). | openvino-genai |
 | model-path | String | Path to the local OpenVINO™ GenAI VLM model directory (`openvino-genai` backend), or the model name to request from the server (`openai-http` backend). Required. | null |
 | device | String | Inference device: `CPU`, `GPU`, `GPU.<id>`, or `NPU`. Used by the `openvino-genai` backend only. | CPU |
@@ -43,7 +52,7 @@ Key operations:
 | model-instance-id | String | Identifier for sharing a loaded model instance with other `gvagenai` elements, instead of loading a separate copy. Used by the `openvino-genai` backend only. See [Model Sharing](#model-sharing). | null |
 | metrics | Boolean | Include performance metrics in the JSON output. | false |
 | post-metrics | Boolean | Post a `dlstreamer/genai-request` bus message with the performance of every generation request. See [Per-request metrics](#per-request-metrics). `openvino-genai` backend only. | false |
-| http-server-url | String | Base URL of the OpenAI-compatible server (e.g. `http://localhost:8000/v1`). Required for the `openai-http` backend. | null |
+| http-server-url | String | Base URL of the OpenAI-compatible server (e.g., `http://localhost:8000/v1`). Required for the `openai-http` backend. | null |
 | http-api-key | String | Optional Bearer token / API key for the HTTP server. `openai-http` backend only. | null |
 | http-timeout | String | Optional request timeout in milliseconds. `openai-http` backend only. | null |
 
@@ -54,7 +63,7 @@ Key operations:
 The `backend` property selects the inference backend:
 
 | Value | Behavior |
-|-------|----------|
+| ----- | -------- |
 | `openvino-genai` | (default) Runs the model locally via the OpenVINO™ GenAI `VLMPipeline`. Uses `model-path`, `device`, `model-cache-path`, `scheduler-config`, and `pipeline-config`. |
 | `openai-http` | Sends frames and the prompt to a remote OpenAI-compatible Chat Completions server (vLLM, OVMS, Ollama, LM Studio, OpenAI, Azure OpenAI, ...). Uses `http-server-url`, `http-api-key`, and `http-timeout`; `model-path` is used as the model name in the request. |
 
@@ -63,10 +72,10 @@ data URLs) regardless of `vision-mode`, since the Chat Completions API has no vi
 type. `scheduler-config`, `pipeline-config`, `device`, and `model-cache-path` are ignored by
 this backend.
 
-The diagram below shows the high-level architecture (HLD) of how a chunk of frames flows
+The diagram below shows the high-level architecture of how a chunk of frames flows
 from `gvagenai` through the `openai-http` backend to the remote server:
 
-![openai-http backend architecture diagram](http-backend-diagram.png)
+![openai-http backend architecture diagram](../_images/http-backend-diagram.png)
 
 ### Model Sharing
 
@@ -74,8 +83,8 @@ By default (`model-instance-id` unset), each `gvagenai` element loads its own is
 model instance. Set the same non-empty `model-instance-id` string on multiple `gvagenai`
 elements (using the `openvino-genai` backend) in the same process — the same convention
 used by `gvadetect`/`gvaclassify` — to make them share one loaded model instance instead of
-each loading a redundant copy. This avoids duplicating model weights (which can be several
-GB) when multiple streams (e.g. branches after a `tee`) use the same model.
+each loading a redundant copy. This avoids duplicating model weights (which can be several GB)
+when multiple streams (e.g., branches after a `tee`) use the same model.
 
 Elements sharing a `model-instance-id` are expected to use matching `model-path`, `device`,
 `model-cache-path`, `scheduler-config`, and `pipeline-config` — the value is used verbatim
@@ -88,14 +97,14 @@ lower memory usage.
 
 This property is ignored by the `openai-http` backend, which is already stateless per
 element; to share a model across separate **processes**, point multiple `openai-http`
-elements at the same server (e.g. OVMS, vLLM) via `http-server-url` instead.
+elements at the same server (e.g., OVMS, vLLM) via `http-server-url` instead.
 
 ### Generation Config
 
-The `generation-config` property accepts config parameters in
+The `generation-config` property accepts configuration parameters in
 the `KEY=VALUE,KEY=VALUE` format. For detailed information about these
-parameters, refer to the [OpenVINO™ GenAI GenerationConfig
-documentation](https://docs.openvino.ai/2026/api/genai_api/_autosummary/openvino_genai.GenerationConfig.html)
+parameters, refer to the [OpenVINO™ GenAI API
+reference](https://docs.openvino.ai/2026/api/genai_api/api.html)
 and [Optimization Techniques](https://openvinotoolkit.github.io/openvino.genai/docs/category/optimization-techniques).
 
 Available `generation-config` keys:
@@ -107,9 +116,9 @@ Available `generation-config` keys:
 | ignore_eos                     | Boolean |                                                  |
 | min_new_tokens                 | Integer |                                                  |
 | eos_token_id                   | Integer |                                                  |
-| stop_strings                   | String  | Semicolon-separated, e.g. `STOP;END;DONE`        |
+| stop_strings                   | String  | Semicolon-separated, e.g., `STOP;END;DONE`       |
 | include_stop_str_in_output     | Boolean |                                                  |
-| stop_token_ids                 | Integer | Semicolon-separated, e.g. `1;2;3`                |
+| stop_token_ids                 | Integer | Semicolon-separated, e.g., `1;2;3`               |
 | repetition_penalty             | Float   |                                                  |
 | presence_penalty               | Float   |                                                  |
 | frequency_penalty              | Float   |                                                  |
@@ -142,8 +151,8 @@ and `pipeline-config`.
 For more information, see [Visual Token Pruning](https://openvinotoolkit.github.io/openvino.genai/docs/concepts/optimization-techniques/visual-token-pruning).
 
 > [!NOTE]
-> Structured output (`json_schema`, `regex`, `grammar`, `backend`), is currently not 
-> supported. Those values contain special characters (commas, spaces and `=`)
+> Structured output (`json_schema`, `regex`, `grammar`, `backend`) is currently not
+> supported. Those values contain special characters (commas, spaces, and `=`)
 > which cannot fit the `KEY=VALUE,KEY=VALUE` grammar.
 
 Example:
@@ -154,44 +163,44 @@ generation-config="max_new_tokens=100,temperature=0.7,do_sample=true"
 
 ### Scheduler Config
 
-The `scheduler-config` property accepts config parameters in the
+The `scheduler-config` property accepts configuration parameters in the
 `KEY=VALUE,KEY=VALUE` format. For detailed information about these
-parameters, refer to the [OpenVINO™ GenAI SchedulerConfig
-documentation](https://docs.openvino.ai/2026/api/genai_api/_autosummary/openvino_genai.SchedulerConfig.html)
+parameters, refer to the [OpenVINO™ GenAI API
+reference](https://docs.openvino.ai/2026/api/genai_api/api.html)
 and [Optimization Techniques](https://openvinotoolkit.github.io/openvino.genai/docs/category/optimization-techniques).
 
 Available `scheduler-config` keys:
 
-| Key                                                 | Type    | Comment                                                     |
-|-----------------------------------------------------|---------|-------------------------------------------------------------|
-| max_num_batched_tokens                              | Integer |                                                             |
-| num_kv_blocks                                       | Integer |                                                             |
-| cache_size                                          | Integer |                                                             |
-| num_linear_attention_blocks                         | Integer |                                                             |
-| cache_interval_multiplier                           | Integer |                                                             |
-| dynamic_split_fuse                                  | Boolean |                                                             |
-| use_cache_eviction                                  | Boolean | Enables the `cache_eviction_*` keys                         |
-| max_num_seqs                                        | Integer |                                                             |
-| enable_prefix_caching                               | Boolean |                                                             |
-| use_sparse_attention                                | Boolean | Enables the `sparse_attention_*` keys                       |
-| cache_eviction_start_size                           | Integer |                                                             |
-| cache_eviction_recent_size                          | Integer |                                                             |
-| cache_eviction_max_cache_size                       | Integer |                                                             |
-| cache_eviction_aggregation_mode                     | Enum    | `AggregationMode`: `SUM`, `NORM_SUM`, or `ADAPTIVE_RKV`     |
-| cache_eviction_apply_rotation                       | Boolean |                                                             |
-| cache_eviction_snapkv_window_size                   | Integer | `0` disables SnapKV aggregation                             |
-| cache_eviction_kvcrush_budget                       | Integer | KVCrush blocks; `0` disables                                |
-| cache_eviction_kvcrush_rng_seed                     | Integer |                                                             |
+| Key                                                 | Type    | Comment                                                             |
+| --------------------------------------------------- | ------- | ------------------------------------------------------------------- |
+| max_num_batched_tokens                              | Integer |                                                                     |
+| num_kv_blocks                                       | Integer |                                                                     |
+| cache_size                                          | Integer |                                                                     |
+| num_linear_attention_blocks                         | Integer |                                                                     |
+| cache_interval_multiplier                           | Integer |                                                                     |
+| dynamic_split_fuse                                  | Boolean |                                                                     |
+| use_cache_eviction                                  | Boolean | Enables the `cache_eviction_*` keys                                 |
+| max_num_seqs                                        | Integer |                                                                     |
+| enable_prefix_caching                               | Boolean |                                                                     |
+| use_sparse_attention                                | Boolean | Enables the `sparse_attention_*` keys                               |
+| cache_eviction_start_size                           | Integer |                                                                     |
+| cache_eviction_recent_size                          | Integer |                                                                     |
+| cache_eviction_max_cache_size                       | Integer |                                                                     |
+| cache_eviction_aggregation_mode                     | Enum    | `AggregationMode`: `SUM`, `NORM_SUM`, or `ADAPTIVE_RKV`             |
+| cache_eviction_apply_rotation                       | Boolean |                                                                     |
+| cache_eviction_snapkv_window_size                   | Integer | `0` disables SnapKV aggregation                                     |
+| cache_eviction_kvcrush_budget                       | Integer | KVCrush blocks; `0` disables                                        |
+| cache_eviction_kvcrush_rng_seed                     | Integer |                                                                     |
 | cache_eviction_kvcrush_anchor_point_mode            | Enum    | `AnchorPointMode`: `RANDOM`, `ZEROS`, `ONES`, `MEAN`, `ALTERNATING` |
-| cache_eviction_adaptive_rkv_attention_mass          | Float   | Used with `ADAPTIVE_RKV` aggregation mode                   |
-| cache_eviction_adaptive_rkv_window_size             | Integer | Used with `ADAPTIVE_RKV` aggregation mode                   |
-| sparse_attention_mode                               | Enum    | `SparseAttentionMode`: `TRISHAPE` or `XATTENTION`           |
-| sparse_attention_num_last_dense_tokens_in_prefill   | Integer |                                                             |
-| sparse_attention_num_retained_start_tokens_in_cache | Integer | TRISHAPE mode                                               |
-| sparse_attention_num_retained_recent_tokens_in_cache| Integer | TRISHAPE mode                                               |
-| sparse_attention_xattention_threshold               | Float   | XATTENTION mode                                             |
-| sparse_attention_xattention_block_size              | Integer | XATTENTION mode                                             |
-| sparse_attention_xattention_stride                  | Integer | XATTENTION mode                                             |
+| cache_eviction_adaptive_rkv_attention_mass          | Float   | Used with `ADAPTIVE_RKV` aggregation mode                           |
+| cache_eviction_adaptive_rkv_window_size             | Integer | Used with `ADAPTIVE_RKV` aggregation mode                           |
+| sparse_attention_mode                               | Enum    | `SparseAttentionMode`: `TRISHAPE` or `XATTENTION`                   |
+| sparse_attention_num_last_dense_tokens_in_prefill   | Integer |                                                                     |
+| sparse_attention_num_retained_start_tokens_in_cache | Integer | TRISHAPE mode                                                       |
+| sparse_attention_num_retained_recent_tokens_in_cache | Integer | TRISHAPE mode                                                       |
+| sparse_attention_xattention_threshold               | Float   | XATTENTION mode                                                     |
+| sparse_attention_xattention_block_size              | Integer | XATTENTION mode                                                     |
+| sparse_attention_xattention_stride                  | Integer | XATTENTION mode                                                     |
 
 `cache_eviction_*` keys take effect only when `use_cache_eviction=true`, and
 `sparse_attention_*` keys only when `use_sparse_attention=true`. The KVCrush
@@ -209,7 +218,7 @@ scheduler-config="max_num_batched_tokens=256,cache_size=10,use_cache_eviction=tr
 The `pipeline-config` property accepts OpenVINO™ device properties in the
 `KEY=VALUE,KEY=VALUE` format. These are passed to the pipeline at construction and
 coerced to the expected type by the plugin. Refer to the [OpenVINO™ Query Device Properties - Configuration](https://docs.openvino.ai/2026/openvino-workflow/running-inference/inference-devices-and-modes/query-device-properties.html)
-for overview on setting and getting device properties.
+for an overview of setting and getting device properties.
 
 Example:
 
@@ -217,7 +226,8 @@ Example:
 pipeline-config="CACHE_MODE=OPTIMIZE_SPEED"
 ```
 
-This sets `CACHE_MODE` (`OPTIMIZE_SPEED` or `OPTIMIZE_SIZE`), controls model-cache behaviour.
+This sets `CACHE_MODE` (`OPTIMIZE_SPEED` or `OPTIMIZE_SIZE`), which controls model-cache
+behavior.
 
 #### Per-device properties
 
@@ -242,10 +252,10 @@ This sets `MAX_PROMPT_LEN` and `MIN_RESPONSE_LEN` on the `NPU` device block.
 The `vision-mode` property controls how the frames accumulated for one inference
 (`chunk-size` frames) are presented to the model:
 
-| Value   | Behavior                                                                       |
-|---------|--------------------------------------------------------------------------------|
-| `image` | (default) Frames are sent as independent images. Works with any VLM.           |
-| `video` | Frames are sent as a single video clip. Requires a video-capable model.        |
+| Value   | Behavior                                                                |
+| ------- | ----------------------------------------------------------------------- |
+| `image` | (default) Frames are sent as independent images. Works with any VLM.    |
+| `video` | Frames are sent as a single video clip. Requires a video-capable model. |
 
 In `video` mode the frames are stacked into one clip and tagged with the model's native
 video tag, so the model receives temporal context (frame ordering and, when available,
@@ -253,8 +263,8 @@ playback rate) rather than a set of unrelated stills. This is the correct mode f
 like action recognition or "describe what happens over time".
 
 Video mode requires a model that supports video input, for example **Qwen2-VL**,
-**Qwen2.5-VL**, **Qwen3-VL** or **LLaVA-NeXT-Video**. Image-only models (e.g. Phi-3.5-vision,
-MiniCPM-V) must use `image` mode. For more information, see [Use Image or Video Tags in Prompt](https://openvinotoolkit.github.io/openvino.genai/docs/use-cases/image-processing/#use-image-or-video-tags-in-prompt).
+**Qwen2.5-VL**, **Qwen3-VL**, or **LLaVA-NeXT-Video**. Image-only models (e.g.,
+Phi-3.5-vision, MiniCPM-V) must use `image` mode. For more information, see [Use Image or Video Tags in Prompt](https://openvinotoolkit.github.io/openvino.genai/docs/use-cases/image-processing/#use-image-or-video-tags-in-prompt).
 
 The clip's frame rate is derived automatically from the input stream and the `frame-rate`
 sampling property. For a single frame (`chunk-size=1`), `image` mode is preferred.
@@ -270,7 +280,7 @@ vision-mode=video chunk-size=16 frame-rate=2
 `gvagenai` supports two complementary frame selection mechanisms:
 
 | Mechanism | Properties | Behavior |
-|-----------|------------|----------|
+| --------- | ---------- | -------- |
 | Fixed-rate sampling | `frame-rate` | Sends frames to the VLM at approximately the requested frames per second. `frame-rate=0` means all frames when no trigger is configured. |
 | Detection-driven selection | `trigger-obj-classes`, `trigger-mode` | Sends frames whose upstream object-detection metadata matches selected classes. |
 
@@ -281,7 +291,7 @@ Class names in `trigger-obj-classes` must match the labels produced by the detec
 When `trigger-obj-classes` is set, `frame-rate` controls the selection mode:
 
 | `frame-rate` value | Behavior |
-|--------------------|----------|
+| ------------------ | -------- |
 | `0` | Pure event-driven mode: only frames matching `trigger-obj-classes` are sent to the VLM. |
 | `>0` | Hybrid mode: regular `frame-rate` sampling is used, and matching trigger frames are sent in addition to the sampled frames. |
 
@@ -324,22 +334,22 @@ gst-launch-1.0 filesrc location=video.mp4 ! decodebin3 ! \
 ## Input/Output
 
 - **Input**: `video/x-raw` in `RGB`, `RGBA`, `RGBx`, `BGR`, `BGRA`, `BGRx`, `NV12`, or `I420`; also `video/x-raw(memory:DMABuf)` (`DMA_DRM`) and `video/x-raw(memory:VAMemory)` (`NV12`) on Linux, and `video/x-raw(memory:D3D11Memory)` / `video/x-raw(memory:D3D12Memory)` (`NV12`, `BGRA`) on Windows. The element converts the frame to RGB internally; an explicit `videoconvert` is not required.
-- **Output**: identical to input. The element operates in-place, pixel data is passed through unchanged and only metadata is added.
+- **Output**: identical to input. The element operates in-place; pixel data is passed through unchanged, and only metadata is added.
 
 ## Metadata
 
 `gvagenai` attaches the generated text as metadata rather than modifying the frame:
 
 - **`GstAnalyticsClsMtd`**: the classification metadata, added on every frame once a result exists (the latest result persists across frames until the next inference). It carries the result as label + confidence on the buffer's `GstAnalyticsRelationMeta`.
-- **`GstGVAJSONMeta`**: added on inference frames only (when a chunk completes). Its `message` is a JSON string with the generated `result`, a `confidence` score (when available), the frame `timestamp`/`timestamp_seconds`, and optionally a `metrics` block (load time, token counts, and latency/throughput statistics in milliseconds). Consume it with `gvametapublish`. Avoid placing a `gvametaconvert` after `gvagenai`, it will produce a second JSON message from the classification metadata, which is distinct from (and lacks the metrics/timestamp of) the one `gvagenai` already wrote.
+- **`GstGVAJSONMeta`**: added on inference frames only (when a chunk completes). Its `message` is a JSON string with the generated `result`, a `confidence` score (when available), the frame `timestamp`/`timestamp_seconds`, and optionally a `metrics` block (load time, token counts, and latency/throughput statistics in milliseconds). Consume it with `gvametapublish`. Avoid placing a `gvametaconvert` after `gvagenai`; it will produce a second JSON message from the classification metadata, which is distinct from (and lacks the metrics/timestamp of) the one `gvagenai` already wrote.
 
 **Confidence semantics**: for beam search or sampling, `confidence` is the per-token geometric-mean probability in `[0, 1]`. For greedy decoding the pipeline does not compute per-token scores, so confidence is unavailable and omitted from the JSON and reported as `0` in the classification metadata.
 
-## Per-request metrics
+## Per-Request Metrics
 
 With `post-metrics=true`, every completed generation request posts a `GST_MESSAGE_ELEMENT`
 from the `gvagenai` element, with the structure name `dlstreamer/genai-request`. It carries
-that request's time to first token, time per output token, durations and token counts, as
+that request's time to first token, time per output token, durations, and token counts, as
 measured by OpenVINO™ GenAI. The fields are listed in
 [Structured Metrics Messages](../dev_guide/metrics_messages.md).
 
@@ -352,9 +362,9 @@ message is posted and a warning is logged once.
 
 ## Pipeline Examples
 
-A script with source selection, scaling, and all options is provided in [samples/gstreamer/gst_launch/gvagenai](../../../samples/gstreamer/gst_launch/gvagenai).
+A script with source selection, scaling, and all options is provided in [samples/gstreamer/gst_launch/gvagenai](https://github.com/open-edge-platform/dlstreamer/tree/main/samples/gstreamer/gst_launch/gvagenai).
 
-### Video summarization to JSON
+### Video Summarization to JSON
 
 ```bash
 gst-launch-1.0 filesrc location=video.mp4 ! decodebin3 ! \
@@ -366,7 +376,7 @@ gst-launch-1.0 filesrc location=video.mp4 ! decodebin3 ! \
   fakesink async=false
 ```
 
-### Overlay the result on the video
+### Overlay the Result on the Video
 
 ```bash
 gst-launch-1.0 filesrc location=video.mp4 ! decodebin3 ! \

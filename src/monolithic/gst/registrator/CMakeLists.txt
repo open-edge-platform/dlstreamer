@@ -68,4 +68,6 @@ if(ENABLE_GENAI)
     target_link_libraries(${TARGET_NAME} PRIVATE gvagenai)
 endif()
 
+dls_add_plugin(${TARGET_NAME})
+
 install(TARGETS ${TARGET_NAME} DESTINATION ${DLSTREAMER_PLUGINS_INSTALL_PATH})

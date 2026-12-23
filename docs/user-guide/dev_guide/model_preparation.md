@@ -39,10 +39,8 @@ consists of two files:
 
 You can either:
 
-1. Choose a pre-trained model that is already available in the OpenVINO IR
-  format.
-2. Use
-   [OpenVINO™ Toolkit Model Conversion](https://docs.openvino.ai/2026/openvino-workflow/model-preparation/convert-model-to-ir.html)
+1. Choose a pre-trained model that is already available in the OpenVINO IR format.
+2. Use [OpenVINO™ Toolkit Model Conversion](https://docs.openvino.ai/2026/openvino-workflow/model-preparation/convert-model-to-ir.html)
    method for converting your model from the training framework format
    (e.g., TensorFlow) to the IR format.
 
@@ -86,17 +84,19 @@ inference element to one from the table below.**
 **Default behavior**: If the property is not set, Pipeline Framework
 will pick `ie` if the system memory is used in the pipeline, `va` - for GPU
 memory (VAMemory and DMABuf). On Windows, `d3d12-surface-sharing` is picked for
-D3D12Memory and `d3d11-surface-sharing` for D3D11Memory when the inference device
-is a GPU; `d3d12` and `d3d11` are picked for NPU, AUTO and MULTI devices, or when
-surface sharing is not supported with the current settings (see
+D3D12Memory when the inference device is a GPU or an NPU, and `d3d11-surface-sharing`
+for D3D11Memory when it is a GPU; `d3d11` is picked for D3D11Memory on NPU, `d3d12`
+for D3D12Memory on NPU with `batch-size` above 1, `d3d12`
+and `d3d11` for AUTO and MULTI devices or when surface sharing is not supported with
+the current settings (see
 [Windows pre-processing backends](#windows-pre-processing-backends)).
 
 | pre-process-backend | Description | Memory type in pipeline | Configurable with model-proc? |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | ie | Short for “Inference Engine”. It resizes an image with a bilinear algorithm and sets color format which is deduced from current media. All that’s done with capabilities provided by Inference Engine from OpenVINO™ Toolkit. | System | No |
 | opencv | All power of OpenCV is leveraged for input image pre-processing. Provides a wide variety of operations that can be performed on image. | System | Yes |
 | <br>va<br><br> | Should be used in pipelines with GPU memory. Performs mapping to the system memory and uses VA pre-processor. | <br>VAMemory<br>and<br>DMABuf<br><br> | Yes |
-| <br>va-surface-sharing<br><br> | Should be used in pipelines with GPU memory and GPU inference device. Doesn’t perform mapping to the system memory. As a pre-processor, it performs image resize, crop, and sets color format to NV12. | <br>VAMemory<br><br> | Partially |
+| <br>va-surface-sharing<br><br> | Should be used in pipelines with GPU memory and GPU inference device. Does not perform mapping to the system memory. As a pre-processor, it performs image resize, crop, and sets color format to NV12. | <br>VAMemory<br><br> | Partially |
 
 ### Windows pre-processing backends
 
@@ -104,11 +104,11 @@ On Windows, the VA backends are replaced by Direct3D backends. `ie` and
 `opencv` are available for system memory, as on Linux.
 
 | pre-process-backend | Description | Memory type in pipeline |
-|---|---|---|
+| --- | --- | --- |
 | d3d11 | Resizes, crops and converts the color format on the GPU with the GStreamer D3D11 converter, then maps the result to system memory for inference. Works with GPU and NPU inference devices. | D3D11Memory |
 | d3d11-surface-sharing | Converts the frame on the GPU into a BGRA/RGBA texture at model input size and passes it to OpenVINO™ through OpenCL/D3D11 interop. The frame is not copied to system memory. GPU inference device only. | D3D11Memory |
 | d3d12 | Same as `d3d11`, using the GStreamer D3D12 converter. Works with GPU and NPU inference devices. | D3D12Memory |
-| d3d12-surface-sharing | Converts the frame on the GPU into a BGRA/RGBA texture at model input size and copies it into a shared D3D12 buffer. OpenCL imports the buffer through `cl_khr_external_memory`, so the frame is not copied to system memory. GPU inference device only. | D3D12Memory |
+| d3d12-surface-sharing | Converts the frame on the GPU into a BGRA/RGBA texture at model input size and copies it into a shared D3D12 buffer. On GPU, OpenCL imports the buffer through `cl_khr_external_memory`. On NPU, the GPU writes the image as planar BGR/RGB into a D3D12 cross-adapter shared heap, which the NPU imports directly. In both cases the frame is not copied to system memory. GPU or NPU inference device (a single device, not AUTO or MULTI). | D3D12Memory |
 
 Notes:
 
@@ -161,6 +161,7 @@ gvadetect model=MODEL1_FILE_PATH.xml model-proc=MODEL1_FILE_PATH.json ! gvaclass
 <!--hide_directive
 :::{toctree}
 :maxdepth: 2
+:hidden:
 
 download_public_models
 :::

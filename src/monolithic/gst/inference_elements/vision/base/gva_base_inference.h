@@ -29,6 +29,9 @@ typedef struct {
 
 #define DEFAULT_BATCH_TIMEOUT -1
 
+// Larger sizes only exhaust memory or time while the model is reshaped and compiled
+#define MAX_RESHAPE_DIMENSION 16384
+
 G_BEGIN_DECLS
 
 #define GST_TYPE_GVA_BASE_INFERENCE_REGION (gst_gva_base_inference_get_inf_region())

@@ -11,6 +11,10 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 
+#include <chrono>
+#include <stdexcept>
+#include <string>
+
 using namespace InferenceBackend;
 
 namespace {
@@ -243,30 +247,41 @@ VaApiImagePool::VaApiImagePool(VaApiContext *context, SizeParams size_params, Im
 }
 
 VaApiImage *VaApiImagePool::AcquireBuffer() {
+    // Pool images come back when the inference requests holding them complete. A wait this long means the requests of
+    // the model instance stopped completing; failing here (the caller holds the instance lock) is what keeps every
+    // stream sharing the instance from stalling silently while their decoded frames pile up (issue #1240).
+    constexpr std::chrono::seconds kAcquireTimeout{30};
+    const auto deadline = std::chrono::steady_clock::now() + kAcquireTimeout;
     std::unique_lock<std::mutex> lock(_free_images_mutex);
-    for (;;) {
+    VaApiImage *free_image = nullptr;
+    const auto find_free_image = [&] {
         for (auto &image : _images) {
             if (image->completed) {
-                image->completed = false;
-                return image.get();
+                free_image = image.get();
+                return true;
             }
         }
-        _free_image_condition_variable.wait(lock);
-    }
+        return false;
+    };
+    // The pool is scanned once more when the deadline passes, so an image released just then is taken instead of
+    // being reported as a timeout.
+    if (!_free_image_condition_variable.wait_until(lock, deadline, find_free_image))
+        throw std::runtime_error("No VA-API pre-processing image became free in " +
+                                 std::to_string(kAcquireTimeout.count()) +
+                                 " s: the inference requests of this model instance are not completing");
+    free_image->completed = false;
+    return free_image;
 }
 
 void VaApiImagePool::ReleaseBuffer(VaApiImage *image) {
     if (!image)
         throw std::runtime_error("Received VA-API image is null");
 
-    image->completed = true;
-    _free_image_condition_variable.notify_one();
-}
-
-void VaApiImagePool::Flush() {
-    std::unique_lock<std::mutex> lock(_free_images_mutex);
-    for (auto &image : _images) {
-        if (!image->completed)
-            image->sync.wait();
+    {
+        // Under the mutex: a release between AcquireBuffer's check and its wait would otherwise notify nobody, and
+        // AcquireBuffer would sleep with a free image in the pool.
+        std::lock_guard<std::mutex> lock(_free_images_mutex);
+        image->completed = true;
     }
+    _free_image_condition_variable.notify_one();
 }

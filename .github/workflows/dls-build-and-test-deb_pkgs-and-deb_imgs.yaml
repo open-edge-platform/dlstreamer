@@ -193,6 +193,32 @@ jobs:
             -f ${path_dockerfile} \
             ${{ env.DLS_REL_PATH }}
 
+      - name: 🔍 Check image layers for UIDs/GIDs unmappable by rootless Docker
+        if: needs.setup.outputs.should_run == 'true'
+        env:
+          deb_final_img: ghcr.io/${{ github.repository }}/deb-final-img-${{ matrix.ubuntu_version }}:${{ github.sha }}
+        run: |
+          # Scan every layer, not the running container: a later chown hides bad owners in lower layers.
+          tmp_dir=$(mktemp -d)
+          trap 'rm -rf "$tmp_dir"' EXIT
+          docker save "${deb_final_img}" | tar -x -C "$tmp_dir"
+          python3 - "$tmp_dir" <<'EOF'
+          import json, os, sys, tarfile
+          root = sys.argv[1]
+          bad = 0
+          for layer in json.load(open(os.path.join(root, "manifest.json")))[0]["Layers"]:
+              with tarfile.open(os.path.join(root, layer), "r:*") as tf:
+                  for m in tf:
+                      if m.uid > 65535 or m.gid > 65535:
+                          bad += 1
+                          if bad <= 20:
+                              print(f"{m.uid}:{m.gid} /{m.name} (layer {layer})")
+          if bad:
+              print(f"::error::{bad} file(s) owned by UID/GID > 65535 - image cannot be pulled with rootless Docker/Podman")
+              sys.exit(1)
+          print("✅ No files owned by UID/GID > 65535")
+          EOF
+
       - name: Build dlstreamer img with python
         if: needs.setup.outputs.should_run == 'true'
         env:
@@ -409,8 +435,13 @@ jobs:
           mkdir -p $DLS_REL_PATH/test_hello_dlstreamer
           cd $DLS_REL_PATH/test_hello_dlstreamer
           export MODELS_PATH=${{ env.MODELS_PATH }}
-          echo "Running hello_dlstreamer.sh on CPU with model yolo11s"
-          /opt/intel/dlstreamer/scripts/hello_dlstreamer.sh --output=file --device=CPU --model=yolo11s --precision=INT8
+          VIDEO_INPUT="${{ env.VIDEO_INPUTS_PATH }}/Pexels_Videos_1192116-sd_640_360_30fps.mp4"
+          if [[ ! -f "$VIDEO_INPUT" ]]; then
+              echo "::error::Hello DL Streamer input video not found: $VIDEO_INPUT"
+              exit 1
+          fi
+          echo "Running hello_dlstreamer.sh on CPU with model yolo11s and input $VIDEO_INPUT"
+          /opt/intel/dlstreamer/scripts/hello_dlstreamer.sh --input="$VIDEO_INPUT" --output=file --device=CPU --model=yolo11s --precision=INT8
           OUTPUT_FILE_FOUND=0
           echo "## 💻 ${runner_print_label} On host tests summary" >> $GITHUB_STEP_SUMMARY
           for file in *.mp4; do
@@ -439,7 +470,7 @@ jobs:
         env:
           runner_print_label: ${{ matrix.runner_print_label }}
         run: |
-          if [[ "${runner_print_label}" == "ARL" ]]; then
+          if [[ "${runner_print_label}" == "ARL" ]] || [[ "${runner_print_label}" == "PTL" ]]; then
             echo "HOST_TEST_CONFIGS=samples_config.json watermark_config.json" >> $GITHUB_ENV
           else
             echo "HOST_TEST_CONFIGS=samples_config.json" >> $GITHUB_ENV
@@ -529,8 +560,11 @@ jobs:
           done
 
           # Merge retry results into the final report; no retries - final report isn't produced, initial is used as-is
+          # merge_retry_reports.py belongs to the pipeline tests, so run it with their venv: pipeline_test/entry_point.sh
+          # creates it with uv from pipeline_test/requirements.txt (which has openpyxl). The tests above already created it.
+          PIPELINE_TEST_PYTHON=/tmp/dlstreamer-pipeline-test-venv/bin/python
           if [ "${#RETRY_XLSX_REPORTS[@]}" -gt 0 ]; then
-            if ! python3 ./pipeline_test/regression_test/merge_retry_reports.py \
+            if ! "$PIPELINE_TEST_PYTHON" ./pipeline_test/regression_test/merge_retry_reports.py \
                 --base "${REPORT_BASE}_initial.xlsx" \
                 --retries "${RETRY_XLSX_REPORTS[@]}" \
                 --output "${REPORT_BASE}_final.xlsx"; then

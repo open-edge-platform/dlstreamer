@@ -1,1 +1,5 @@
-.pointpillars
+pointpillars_ov_model_*/
+pointpillars_demo_data/
+.pointpillars_ov_model.*/
+.pointpillars_demo_data.*/
+g3dinference_output.json

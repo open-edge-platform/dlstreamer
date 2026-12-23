@@ -11,13 +11,13 @@ Note that this sample doesn't contain .json files with post-processing rules as 
 
 ## Models
 
-The sample uses by default the following pre-trained models from OpenVINO™ Toolkit [Open Model Zoo](https://github.com/openvinotoolkit/open_model_zoo)
-*   __centerface__ is primary detection network for finding faces and generates facial landmark points
-*   __dima806/facial_age_image_detection__ ageestimation on detected faces
-*   __dima806/fairface_gender_image_detection__ gender estimation on detected faces
-*   __dima806/face_emotions_image_detection__ emotions recognition
+The sample script requires specific models in OpenVINO™ IR format; `draw_face_attributes.sh` hard-codes their paths and the callback post-processing is written for their outputs:
+*   __centerface__ — face detection with facial landmark points, loaded from `$MODELS_PATH/public/centerface/FP16/centerface.xml`
+*   __dima806_facial_age_image_detection__ — age estimation, loaded from `$MODELS_PATH/public/dima806_facial_age_image_detection/FP16/dima806_facial_age_image_detection.xml`
+*   __dima806_fairface_gender_image_detection__ — gender estimation, loaded from `$MODELS_PATH/public/dima806_fairface_gender_image_detection/FP16/dima806_fairface_gender_image_detection.xml`
+*   __dima806_face_emotions_image_detection__ — emotion recognition, loaded from `$MODELS_PATH/public/dima806_face_emotions_image_detection/FP16/dima806_face_emotions_image_detection.xml`
 
-> **NOTE**: Before running samples (including this one), prepare required models using scripts in `scripts/download_models` (see `scripts/download_models/README.md` for per-model commands and per-script venv setup).
+Prepare the `dima806_*` models with `download_hf_models.py`. See [scripts/download_models](../../../../scripts/download_models/README.md) for the helper scripts. `MODELS_PATH` must be set before running the sample. The models used to validate this sample are listed in [Validation](#validation).
 
 ## Running
 
@@ -25,7 +25,7 @@ The sample uses by default the following pre-trained models from OpenVINO™ Too
 ./draw_face_attributes.sh [INPUT_VIDEO]
 ```
 
-If no input parameters specified, the sample by default streams video example from HTTPS link (utilizing `urisourcebin` element) so requires internet connection.
+`INPUT_VIDEO` is required. Use any local video, supported stream URL, or camera source; a clip containing faces is useful for this sample.
 The command-line parameter INPUT_VIDEO allows to change input video and supports
 * local video file
 * web camera device (ex. `/dev/video0`)
@@ -36,6 +36,13 @@ The command-line parameter INPUT_VIDEO allows to change input video and supports
 The sample
 * prints GStreamer pipeline string as passed to function `gst_parse_launch`
 * starts the pipeline and visualizes video with bounding boxes around detected faces, facial landmarks points, head pose, and text with classification results (age/gender, emotion) for each detected face
+
+## Validation
+
+This sample was validated with:
+
+- Models: `centerface` (FP16), `dima806_facial_age_image_detection`, `dima806_fairface_gender_image_detection`, `dima806_face_emotions_image_detection` (FP16)
+- Video: [`head-pose-face-detection-female-and-male.mp4`](https://github.com/intel-iot-devkit/sample-videos/raw/master/head-pose-face-detection-female-and-male.mp4)
 
 ## See also
 * [Samples overview](../../../README.md)

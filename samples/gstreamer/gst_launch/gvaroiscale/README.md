@@ -38,25 +38,17 @@ The pipeline combines the following elements:
 
 ## Input video and model
 
-The sample needs a video with people and a YOLOv8s detection model. The script does not download either of them; you must provide both.
+The sample needs a video with people and a compatible object-detection model that includes the `person` class. The script does not download either of them; you must provide both.
 
 ### Video
 
-Provide an input video that contains people and pass it with `--input`. For example, you can download [people-detection.mp4](https://github.com/intel-iot-devkit/sample-videos/raw/master/people-detection.mp4) from the [intel-iot-devkit/sample-videos](https://github.com/intel-iot-devkit/sample-videos) repository:
-
-```bash
-curl -fL -o people-detection.mp4 \
-    https://github.com/intel-iot-devkit/sample-videos/raw/master/people-detection.mp4
-```
+Use any local video supported by GStreamer that contains people, and pass its path with `--input`. The video used in examples is only illustrative; obtain a suitable clip from a source available to you. An optional example is [`people-detection.mp4`](https://github.com/intel-iot-devkit/sample-videos/raw/master/people-detection.mp4).
 
 ### Model
 
-This sample expects the `yolov8s` model in FP16 precision from Ultralytics, converted to OpenVINO IR.
+Prepare a compatible OpenVINO IR object-detection model with a `person` class using the general helpers in [scripts/download_models/](../../../../scripts/download_models/README.md).
 
-Use the model conversion scripts in [scripts/download_models/](../../../../scripts/download_models/README.md) to prepare it.
-Before running them, create and activate the dedicated model-download virtual environment described in [scripts/download_models/README.md](../../../../scripts/download_models/README.md).
-
-Pass the resulting OpenVINO IR model XML to the script with `--model`. Keep its matching `.bin` weights file alongside it.
+Pass the resulting OpenVINO IR model XML to the script with `--model`. Keep its matching `.bin` weights file alongside it. The models used to validate this sample are listed in [Validation](#validation).
 
 ## Usage
 
@@ -105,6 +97,13 @@ Run with your own video, model, output directory and pipeline settings:
 Saving frames to `roi_scaled_frames` does not consume them: the same scaled ROI frames continue to the next pipeline element, which is `fakesink` in this sample.
 
 Frames without a matching person ROI are dropped by `gvaroiscale` and are not written to the scaled ROI directory.
+
+## Validation
+
+This sample was validated with:
+
+- Model: `yolov8s` (FP16)
+- Video: [`people-detection.mp4`](https://github.com/intel-iot-devkit/sample-videos/raw/master/people-detection.mp4)
 
 ## See Also
 

@@ -816,9 +816,30 @@ json convert_batch_stream(GstGvaMetaConvert *converter, GstAnalyticsBatchStream 
     return jstream;
 }
 
+/* gvastreammux tags its output with a GstAnalyticsBatchMeta in both output modes:
+ * - container: an empty buffer whose meta carries the buffer of every source;
+ * - passthrough: the source buffer itself, tagged with a one-stream meta that only
+ *   names the source (streams[0].index) and carries no buffer.
+ * Only the first is a batch. A passthrough buffer is an ordinary video frame. */
+bool batch_meta_carries_buffers(const GstAnalyticsBatchMeta *batch_meta) {
+    for (gsize i = 0; i < batch_meta->n_streams; ++i)
+        for (gsize j = 0; j < batch_meta->streams[i].n_objects; ++j)
+            if (GST_IS_BUFFER(batch_meta->streams[i].objects[j]))
+                return true;
+    return false;
+}
+
+/* Source index of a frame pushed by gvastreammux in passthrough mode, or -1. */
+gint passthrough_stream_index(GstBuffer *buffer) {
+    GstAnalyticsBatchMeta *batch_meta = gst_buffer_get_analytics_batch_meta(buffer);
+    if (!batch_meta || batch_meta->n_streams != 1 || batch_meta_carries_buffers(batch_meta))
+        return -1;
+    return static_cast<gint>(batch_meta->streams[0].index);
+}
+
 json convert_analytics_batch_meta(GstGvaMetaConvert *converter, GstBuffer *buffer) {
     GstAnalyticsBatchMeta *batch_meta = gst_buffer_get_analytics_batch_meta(buffer);
-    if (!batch_meta || batch_meta->n_streams == 0)
+    if (!batch_meta || batch_meta->n_streams == 0 || !batch_meta_carries_buffers(batch_meta))
         return json::object();
 
     json result = json::object();
@@ -939,6 +960,11 @@ gboolean to_json(GstGvaMetaConvert *converter, GstBuffer *buffer) {
             }
 
             if (!jframe.is_null()) {
+                /* A frame from gvastreammux in passthrough mode: tell which source it is. */
+                const gint stream_index = passthrough_stream_index(buffer);
+                if (stream_index >= 0) {
+                    jframe["stream_index"] = stream_index;
+                }
                 if (!jframe_objects.empty()) {
                     jframe["objects"] = jframe_objects;
                 }
