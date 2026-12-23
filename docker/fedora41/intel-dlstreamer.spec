@@ -82,7 +82,6 @@ done
 %license LICENSE
 /opt/intel/dlstreamer/
 /opt/rdkafka/
-/opt/ffmpeg/
 /opt/librealsense/
 
 %changelog
