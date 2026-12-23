@@ -19,6 +19,8 @@ CapsFeature get_caps_feature(GstCaps *caps) {
             return D3D11_MEMORY_CAPS_FEATURE;
         if (gst_caps_features_contains(features, D3D12MEMORY_FEATURE_STR))
             return D3D12_MEMORY_CAPS_FEATURE;
+        if (gst_caps_features_contains(features, VULKANIMAGE_FEATURE_STR))
+            return VULKAN_IMAGE_CAPS_FEATURE;
     }
     return SYSTEM_MEMORY_CAPS_FEATURE;
 }

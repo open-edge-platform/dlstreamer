@@ -28,6 +28,9 @@ ImagePreprocessor *ImagePreprocessor::Create(ImagePreprocessorType type, const s
     case ImagePreprocessorType::D3D12:
         p = CreatePreProcOpenCV(custom_preproc_lib);
         break;
+    case ImagePreprocessorType::VULKAN:
+        p = CreatePreProcOpenCV(custom_preproc_lib);
+        break;
     }
     if (p == nullptr)
         throw std::runtime_error("Failed to allocate Image preprocessor");
