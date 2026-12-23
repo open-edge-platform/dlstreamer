@@ -143,8 +143,7 @@ void YOLOv26PoseConverter::parseOutputBlob(const float *data, const std::vector<
             }
 
             // create tensor with keypoints
-            GstStructure *gst_structure = gst_structure_copy(getModelProcOutputInfo().get());
-            GVA::Tensor tensor(gst_structure);
+            GVA::Tensor tensor(detected_object.tensors.add(gst_structure_copy(getModelProcOutputInfo().get())));
 
             tensor.set_name(GVA::GST_ANALYTICS_KEYPOINTS_2_TENSOR);
             tensor.set_type(GVA::GST_ANALYTICS_KEYPOINTS_2_TENSOR);
@@ -167,8 +166,7 @@ void YOLOv26PoseConverter::parseOutputBlob(const float *data, const std::vector<
             tensor.set_vector<std::string>("point_names", names);
             tensor.set_vector<uint32_t>("point_connections", connections);
 
-            detected_object.tensors.push_back(tensor.gst_structure());
-            objects.push_back(detected_object);
+            objects.push_back(std::move(detected_object));
         }
         output_data += object_size;
     }
@@ -236,8 +234,7 @@ void YOLOv26SegConverter::parseOutputBlob(const float *boxes_data, const std::ve
             });
 
             // create segmentation mask tensor
-            GstStructure *gst_structure = gst_structure_copy(getModelProcOutputInfo().get());
-            GVA::Tensor tensor(gst_structure);
+            GVA::Tensor tensor(detected_object.tensors.add(gst_structure_copy(getModelProcOutputInfo().get())));
             tensor.set_name("mask_yolo26");
             tensor.set_format(GVA::TENSOR_FORMAT_INSTANCE_SEGMENTATION);
             tensor.set_type(GVA::GST_ANALYTICS_SEGMENTATION_2_TENSOR);
@@ -248,9 +245,7 @@ void YOLOv26SegConverter::parseOutputBlob(const float *boxes_data, const std::ve
             tensor.set_data(reinterpret_cast<const void *>(cropped_mask.data),
                             cropped_mask.rows * cropped_mask.cols * sizeof(float));
 
-            // add tensor to the list of detected objects
-            detected_object.tensors.push_back(tensor.gst_structure());
-            objects.push_back(detected_object);
+            objects.push_back(std::move(detected_object));
         }
         output_data += object_size;
     }
