@@ -128,6 +128,7 @@ class InferenceImpl {
     void InferenceCompletionCallback(std::map<std::string, InferenceBackend::OutputBlob::Ptr> blobs,
                                      std::vector<std::shared_ptr<InferenceBackend::ImageInference::IFrameBase>> frames);
     void UpdateOutputFrames(std::shared_ptr<InferenceFrame> &inference_roi);
+    void DiscardRegions(GvaBaseInference *element, GstBuffer *buffer, uint64_t count);
     Model CreateModel(GvaBaseInference *gva_base_inference, const std::string &model_file,
                       const std::string &model_proc_path, const std::string &labels_str,
                       const std::string &custom_preproc_lib);
