@@ -5,6 +5,7 @@
  ******************************************************************************/
 
 #include <glib/gstdio.h>
+#include <gst/analytics/gstanalyticsbatchmeta.h>
 #include <gst/check/gstcheck.h>
 #include <gst/check/gstharness.h>
 #include <gst/video/video.h>
@@ -206,6 +207,30 @@ static const Scenario SCENARIOS[] = {
      FALSE,
      1600,
      800,
+     -50,
+     50,
+     -50,
+     50,
+     2,
+     4,
+     2.0f,
+     0,
+     35,
+     30,
+     180,
+     60,
+     FALSE},
+    /* n_cams=6 is a surround rig: 2 rows x 3 tiles with no gaps or labels, and a
+     * LiDAR panel of half the height in width (the narrowest it gets) */
+    {"batch_six_cams",
+     "batch_six_cams.png",
+     6,
+     640,
+     240,
+     TRUE,
+     FALSE,
+     2160,
+     480,
      -50,
      50,
      -50,
@@ -876,6 +901,99 @@ GST_END_TEST;
 /* A width whose BGR rows are not a multiple of 4 bytes: the frame has GStreamer's default
  * stride, padded to 4 bytes, so its size matches the caps and videoconvert reads the same
  * picture instead of rejecting the buffer. */
+/* g3d/calibration event that only names the cameras, one per mux pad. */
+static GstEvent *build_camera_names_event(const gchar *const *names, guint n_cams) {
+    GstStructure *root =
+        gst_structure_new("g3d/calibration", "modality", G_TYPE_STRING, "lidar", "cameras", G_TYPE_UINT, n_cams, NULL);
+    for (guint i = 0; i < n_cams; i++) {
+        GstStructure *cam =
+            gst_structure_new("camera", "index", G_TYPE_INT, (gint)i, "name", G_TYPE_STRING, names[i], NULL);
+        gchar key[32];
+        g_snprintf(key, sizeof(key), "camera-%u", i);
+        GValue cam_val = G_VALUE_INIT;
+        g_value_init(&cam_val, GST_TYPE_STRUCTURE);
+        g_value_take_boxed(&cam_val, cam);
+        gst_structure_take_value(root, key, &cam_val);
+    }
+    return gst_event_new_custom(GST_EVENT_CUSTOM_DOWNSTREAM_STICKY, root);
+}
+
+/* Six cameras, each painted one solid colour, render as two rows of three tiles
+ * that touch each other. With the nuScenes names the tiles are placed by name
+ * (front-left, front, front-right / back-left, back, back-right) whatever the pad
+ * order; with unknown names they keep the pad order. */
+static void check_surround_slots(const gchar *const *names, const gint expected_slot[6]) {
+    const Scenario sc = {"surround_slots",
+                         NULL,
+                         6,
+                         640,
+                         240,
+                         FALSE,
+                         FALSE,
+                         2400,
+                         480,
+                         -50,
+                         50,
+                         -50,
+                         50,
+                         2,
+                         4,
+                         2.0f,
+                         0,
+                         35,
+                         30,
+                         180,
+                         60,
+                         FALSE};
+    GstHarness *h = make_batch_harness(&sc);
+    GstBuffer *buf = build_batch_buf(h, &sc);
+    GstAnalyticsBatchMeta *meta = gst_buffer_get_analytics_batch_meta(buf);
+    for (gint pad = 0; pad < 6; pad++) {
+        GstMapInfo cm;
+        ck_assert(gst_buffer_map(GST_BUFFER_CAST(meta->streams[pad].objects[0]), &cm, GST_MAP_WRITE));
+        for (gsize k = 0; k < cm.size; k += 3) {
+            cm.data[k] = (guint8)(20 + 40 * pad);
+            cm.data[k + 1] = 200;
+            cm.data[k + 2] = (guint8)(230 - 40 * pad);
+        }
+        gst_buffer_unmap(GST_BUFFER_CAST(meta->streams[pad].objects[0]), &cm);
+    }
+    gst_harness_push_event(h, build_camera_names_event(names, 6));
+    gst_harness_push(h, buf);
+    GstBuffer *out = gst_harness_pull(h);
+    ck_assert(out != NULL);
+    GstMapInfo m;
+    ck_assert(gst_buffer_map(out, &m, GST_MAP_READ));
+
+    /* 640x240 tiles fill the 480-row canvas: the grid starts at (0, 0) with no gaps. */
+    const gsize stride = (gsize)sc.width * 3;
+    for (gint pad = 0; pad < 6; pad++) {
+        const gint x0 = (expected_slot[pad] % 3) * 640, y0 = (expected_slot[pad] / 3) * 240;
+        const gint probes[][2] = {{x0, y0}, {x0 + 639, y0 + 239}, {x0 + 320, y0 + 120}};
+        for (const auto &p : probes) {
+            const guint8 *px = m.data + (gsize)p[1] * stride + (gsize)p[0] * 3;
+            ck_assert_msg(px[0] == 20 + 40 * pad && px[1] == 200 && px[2] == 230 - 40 * pad,
+                          "camera on pad %d not found at (%d, %d) of slot %d", pad, p[0], p[1], expected_slot[pad]);
+        }
+    }
+    gst_buffer_unmap(out, &m);
+    gst_buffer_unref(out);
+    gst_harness_teardown(h);
+}
+
+GST_START_TEST(test_surround_tiles_by_name) {
+    /* the pad order of g3dbevfusion.sh */
+    static const gchar *const nuscenes[] = {"CAM_FRONT", "CAM_FRONT_RIGHT", "CAM_FRONT_LEFT",
+                                            "CAM_BACK",  "CAM_BACK_LEFT",   "CAM_BACK_RIGHT"};
+    static const gint by_name[] = {1, 2, 0, 4, 3, 5};
+    check_surround_slots(nuscenes, by_name);
+
+    static const gchar *const other[] = {"north", "east", "south", "west", "up", "down"};
+    static const gint by_pad[] = {0, 1, 2, 3, 4, 5};
+    check_surround_slots(other, by_pad);
+}
+GST_END_TEST;
+
 GST_START_TEST(test_unaligned_width) {
     const Scenario sc = {"unaligned_width",
                          NULL,
@@ -979,6 +1097,7 @@ static Suite *g3drender_suite(void) {
 
     TCase *tc_layout = tcase_create("output-layout");
     tcase_add_test(tc_layout, test_unaligned_width);
+    tcase_add_test(tc_layout, test_surround_tiles_by_name);
     suite_add_tcase(s, tc_layout);
 
     return s;

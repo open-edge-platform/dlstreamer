@@ -151,6 +151,13 @@ The element always allocates a new output buffer; the input buffer is not modifi
 │   camera 2  │  camera 3  │                          │
 └─────────────┴────────────┴──────────────────────────┘
 
+# LiDAR + 6 cameras (a vehicle's surround rig: 2 rows × 3 tiles, no gaps, no labels)
+┌──────────────┬──────────────┬──────────────┬─────────────┐
+│  FRONT_LEFT  │    FRONT     │ FRONT_RIGHT  │ LiDAR panel │
+├──────────────┼──────────────┼──────────────┤ (remaining  │
+│  BACK_LEFT   │     BACK     │  BACK_RIGHT  │   width)    │
+└──────────────┴──────────────┴──────────────┴─────────────┘
+
 # cam-proj mode (full canvas, any number of cameras)
 ┌──────────────────────────────────────────────────────┐
 │         camera background + LiDAR projection         │
@@ -158,11 +165,18 @@ The element always allocates a new output buffer; the input buffer is not modifi
 └──────────────────────────────────────────────────────┘
 ```
 
-The LiDAR panel is always a `height × height` square, anchored to the right edge when there are cameras and centred when there are none (LiDAR-only input, or a batch that carries only the LiDAR, as `g3dbevfusion` does in LiDAR-only mode). Each camera frame is letterboxed into its grid cell. The layout switches from 1 column to 2 columns when 4 or more camera streams are present.
+Up to five cameras, the LiDAR panel is a `height × height` square, anchored to the right edge when there are cameras and centred when there are none (LiDAR-only input, or a batch that carries only the LiDAR, as `g3dbevfusion` does in LiDAR-only mode). Each camera frame is letterboxed into its grid cell. The layout switches from 1 column to 2 columns when 4 or 5 camera streams are present.
+
+Six cameras are shown as a vehicle's surround view, the way the road looks from the driver's seat:
+
+- The tiles touch each other and carry no labels. Each tile has the cameras' aspect ratio, and the two rows together fill the canvas height. A camera of another aspect ratio fills its tile and is cropped at the centre.
+- The tiles are placed by the camera names in the `g3d/calibration` event: `CAM_FRONT_LEFT`, `CAM_FRONT`, `CAM_FRONT_RIGHT` on top and `CAM_BACK_LEFT`, `CAM_BACK`, `CAM_BACK_RIGHT` below, as `g3dbevfusion` names them. With other names the cameras fill the tiles in `gvastreammux` pad order.
+- The LiDAR panel takes the width that is left, at most `height × height`, and any extra width is split evenly on both sides. If the tiles would leave the LiDAR panel less than half the height in width, the tiles shrink and the grid is centred vertically.
+- For nuScenes' 1600×900 images, `width=2400 height=720` gives 640×360 tiles and a 480×720 LiDAR panel with no margins.
 
 ## Notes
 
-- **BEV range and zoom**: LiDAR has no native image resolution. In `bev` mode the internal render range defaults to ±50 m on each axis, mapped to the output canvas. `zoom=2.0` halves the visible range (25 m), zooming in; `zoom=0.5` doubles it (100 m), zooming out. `zoom` has no effect in `perspective` or `cam-proj` mode.
+- **BEV range and zoom**: LiDAR has no native image resolution. In `bev` mode the internal render range defaults to ±50 m on each axis, mapped to the output canvas. `zoom=2.0` halves the visible range (25 m), zooming in; `zoom=0.5` doubles it (100 m), zooming out. `zoom` has no effect in `perspective` or `cam-proj` mode. Both axes share one scale, set by the forward range filling the panel height: a panel narrower than it is tall, as in the six-camera layout, crops the sides, and a wider one shows beyond them.
 
 - **Auto-double width**: When the input is a batch stream and `width == height`, `g3drender` automatically doubles `width` to `height × 2` during caps negotiation so the default square canvas fits the side-by-side camera + LiDAR layout. Set `width` to a value other than `height` to suppress this behaviour.
 
@@ -172,7 +186,7 @@ The LiDAR panel is always a `height × height` square, anchored to the right edg
 
 - **3D box convention**: boxes are drawn as `GstAnalytics3DODMtd` defines them: `length` along the box's own x axis, `width` along its y axis, rotated by `yaw` counter-clockwise about +z.
 
-- **Camera labels**: each camera tile, and the `cam-proj` image, is labelled with the camera's `name` from the `g3d/calibration` event (`g3dbevfusion` sends nuScenes names such as `CAM_FRONT`), or `Cam <pad>` without one.
+- **Camera labels**: each camera tile, and the `cam-proj` image, is labelled with the camera's `name` from the `g3d/calibration` event (`g3dbevfusion` sends nuScenes names such as `CAM_FRONT`), or `Cam <pad>` without one. The six-camera layout has no labels; there the names place the tiles.
 
 - **Box colours**: a 3D box that `g3dobjectfuser` associated with a camera detection is white. Otherwise, when the `g3d/calibration` event lists `class-names` (as `g3dbevfusion` does), boxes are coloured per class; if not, they are orange. 2D camera detections without a fused 3D box are green.
 

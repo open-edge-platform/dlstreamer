@@ -85,7 +85,7 @@ gst-launch-1.0 -e \
     g3dlidarparse frame-rate=12 ! queue ! mux.sink_6 \
   gvastreammux name=mux output-mode=container sync-mode=first-pts max-wait-time=5000000000 ! \
   g3dbevfusion config=bevfusion_ov_model_2026.5.0/g3dbevfusion.json calibration=scene/calibration.json ! \
-  g3drender forward-axis=y point-stride=8 width=2400 height=900 ! videoconvert ! video/x-raw,format=NV12 ! \
+  g3drender forward-axis=y point-stride=8 width=2400 height=720 ! videoconvert ! video/x-raw,format=NV12 ! \
   vah264enc rate-control=cqp ! h264parse ! mp4mux ! filesink location=out.mp4
 ```
 

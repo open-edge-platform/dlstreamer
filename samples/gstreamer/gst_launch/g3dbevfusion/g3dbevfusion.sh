@@ -18,7 +18,7 @@
 # written by nuscenes_to_sequence.py; 2 for one written with --frames keyframes).
 # Each frame's recorded capture time, from calibration.json, becomes its PTS.
 # RENDER_OPTS replaces the g3drender properties, for example
-#   RENDER_OPTS="view-mode=perspective forward-axis=y point-stride=2 width=2400 height=900"
+#   RENDER_OPTS="view-mode=perspective forward-axis=y point-stride=2 width=2400 height=720"
 #   RENDER_OPTS="view-mode=cam-proj cam-proj-index=0 point-stride=2 width=1600 height=900"
 # ==============================================================================
 
@@ -61,8 +61,13 @@ fi
 
 if [[ -n "$OUTPUT" ]]; then
   # nuScenes lidar: +y is the vehicle's forward axis. A frame of ten sweeps has
-  # ~270k points; draw every 8th.
-  RENDER_OPTS=${RENDER_OPTS:-"forward-axis=y point-stride=8 width=2400 height=900"}
+  # ~270k points; draw every 8th. With cameras, 2400x720 fits two rows of three
+  # 640x360 tiles (nuScenes images are 16:9) and a 480x720 LiDAR panel.
+  SIZE="width=2400 height=900"
+  if [[ "$MODE" == "fusion" ]]; then
+    SIZE="width=2400 height=720"
+  fi
+  RENDER_OPTS=${RENDER_OPTS:-"forward-axis=y point-stride=8 ${SIZE}"}
   if [[ "$OUTPUT" == "display" ]]; then
     SINK="g3drender ${RENDER_OPTS} ! videoconvert ! autovideosink sync=true"
   elif [[ "$OUTPUT" == *.mp4 ]]; then
