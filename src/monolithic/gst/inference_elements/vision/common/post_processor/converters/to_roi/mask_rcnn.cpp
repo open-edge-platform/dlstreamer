@@ -134,12 +134,19 @@ TensorsTable MaskRCNNConverter::convert(const OutputBlobs &output_blobs) {
                     confidence = output_data[TWO_TENSORS_OFFSET_BS];
 
                     main_class = output_data[TWO_TENSORS_OFFSET_CS];
-                    mask = masks_data + box_stride * box_index + masks_width * masks_height * (main_class - 1);
                 }
 
                 // early exit if entire box has low detection confidence
                 if (confidence < confidence_threshold) {
                     continue;
+                }
+
+                if (!three_output_tensors) {
+                    if (main_class < 1 || static_cast<size_t>(main_class) > number_of_classes)
+                        throw std::invalid_argument("Class id " + std::to_string(main_class) +
+                                                    " is out of the range of the masks output.");
+                    mask = masks_data + box_stride * box_index +
+                           masks_width * masks_height * static_cast<size_t>(main_class - 1);
                 }
 
                 auto detected_object = DetectedObject(x, y, w, h, 0, confidence, main_class,
