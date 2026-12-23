@@ -176,10 +176,10 @@ reshape             : If true, model input layer will be reshaped to resolution 
                         Boolean. Default: false
 reshape-height      : Height to which the network will be reshaped.
                         flags: readable, writable
-                        Unsigned Integer. Range: 0 - 4294967295 Default: 0
-reshape-width       : Width to which the network will be reshaped.
+                        Unsigned Integer. Range: 0 - 16384 Default: 0
+  reshape-width       : Width to which the network will be reshaped.
                         flags: readable, writable
-                        Unsigned Integer. Range: 0 - 4294967295 Default: 0
+                        Unsigned Integer. Range: 0 - 16384 Default: 0
 scale-method        : Scale method to use in pre-preprocessing before inference. Only default and scale-method=fast (VAAPI based) supported in this element
                         flags: readable, writable
                         String. Default: null
