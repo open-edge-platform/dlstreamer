@@ -1,12 +1,10 @@
 openvino_bevfusion fixes that g3dbevfusion relies on: detection head weights,
 sparse encoder layout, OpenVINO 2026 compatibility and checkpoint sanitizing.
 
-Squashed from https://github.com/openvinotoolkit/openvino_contrib/pull/1197
-(head 1d7ca25ae8d53ea510c19b47bb16061b834e2104, without 824938c4, its
-workaround for the OpenVINO GPU ScatterNDUpdate bug CVS-199050, which
-OpenVINO 2026.5.0 fixes), against openvino_contrib master
-192fffa4a6533502d1a523e7853f5d982be57dd8. Remove this patch once the PR is
-merged and g3dbevfusion_prepare_model.sh pins a commit that contains it.
+The first commit of https://github.com/openvinotoolkit/openvino_contrib/pull/1231,
+against openvino_contrib master 192fffa4a6533502d1a523e7853f5d982be57dd8.
+Remove this patch once the PR is merged and g3dbevfusion_prepare_model.sh
+pins a commit that contains it.
 
 diff --git a/modules/openvino_bevfusion/bevfusion/sparse_encoder_extension.py b/modules/openvino_bevfusion/bevfusion/sparse_encoder_extension.py
 index 606b299add30372a91c55df0af0b7e4aa222a625..1f71b3c4455b6034a8c6c39fc340d773eb74ff23 100644
