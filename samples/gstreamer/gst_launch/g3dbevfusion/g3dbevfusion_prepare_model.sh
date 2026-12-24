@@ -13,8 +13,8 @@ OPENVINO_CONTRIB_URL="${OPENVINO_CONTRIB_URL:-https://github.com/openvinotoolkit
 OPENVINO_CONTRIB_REF="${OPENVINO_CONTRIB_REF:-192fffa4a6533502d1a523e7853f5d982be57dd8}"
 # openvino_bevfusion fixes that g3dbevfusion relies on (detection head weights,
 # sparse encoder layout, OpenVINO 2026 compatibility, ...), from
-# openvinotoolkit/openvino_contrib#1197. Drop them and move the commit above
-# once that PR is merged.
+# openvinotoolkit/openvino_contrib#1231, one patch per commit. Drop all of
+# them and move the commit above once that PR is merged.
 PATCH_DIR="${SCRIPT_DIR}/patches"
 CHECKPOINT_URL="https://download.openmmlab.com/mmdetection3d/v1.1.0_models/bevfusion/bevfusion_lidar-cam_voxel0075_second_secfpn_8xb4-cyclic-20e_nus-3d-5239b1af.pth"
 TORCH_VERSION="${TORCH_VERSION:-2.13.0}"
@@ -31,10 +31,10 @@ Usage:
   openvino-version  Full OpenVINO version of the DL Streamer that will run the
                     pipeline, as published on PyPI, for example 2026.5.0. It must
                     be 2026.5.0 or later: on earlier releases the OpenVINO GPU
-                    plugin miscomputes the detection head (CVS-199050). A
-                    pre-release such as 2026.5.0rc2 or 2026.5.0.dev20261030 is
-                    accepted too, for a DL Streamer built on an OpenVINO nightly;
-                    set PIP_EXTRA_INDEX_URL to the index that has it (for example
+                    plugin miscomputes the detection head. A pre-release such as
+                    2026.5.0rc2 or 2026.5.0.dev20261030 is accepted too, for a
+                    DL Streamer built on an OpenVINO nightly; set
+                    PIP_EXTRA_INDEX_URL to the index that has it (for example
                     https://storage.openvinotoolkit.org/simple/wheels/nightly).
 
 Prepares bevfusion_ov_model_<openvino-version>/, everything g3dbevfusion loads
@@ -86,9 +86,9 @@ OV_VERSION="$1"
   fail "Expected a full OpenVINO version such as 2026.5.0 or 2026.5.0.dev20261030, got: ${OV_VERSION}"
 # Before 2026.5 the GPU plugin computes the detection head's local-max mask
 # (zeros_like plus slice assignments, exported as ScatterNDUpdate) incorrectly,
-# and fusion detects nothing (CVS-199050).
+# and fusion detects nothing.
 (( BASH_REMATCH[1] > 2026 || (BASH_REMATCH[1] == 2026 && BASH_REMATCH[2] >= 5) )) ||
-  fail "OpenVINO ${OV_VERSION} is too old: g3dbevfusion needs 2026.5.0 or later, as earlier GPU plugins miscompute the detection head (CVS-199050)"
+  fail "OpenVINO ${OV_VERSION} is too old: g3dbevfusion needs 2026.5.0 or later, as earlier GPU plugins miscompute the detection head"
 OUT_DIR="${BEVFUSION_MODEL_DIR:-${SCRIPT_DIR}/bevfusion_ov_model_${OV_VERSION}}"
 
 if [[ -f "${OUT_DIR}/g3dbevfusion.json" ]]; then
