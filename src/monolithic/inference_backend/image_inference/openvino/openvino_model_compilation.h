@@ -29,7 +29,7 @@ namespace OpenVino {
 dlstreamer::OpenVINOContextPtr CreateRemoteContext(const std::string &device, MemoryType memory_type,
                                                    const dlstreamer::ContextPtr &app_context);
 
-// Compiles the model on the device, using OpenVINO auto-batching or NPU strided input when the model needs them.
+// Compiles the model on the device, with NPU strided input when the model needs it.
 // remote_context is the result of CreateRemoteContext() and may be null.
 ov::CompiledModel CompileModelForDevice(const PreparedModel &prepared, const ConfigHelper &config,
                                         const std::string &device, MemoryType memory_type,
