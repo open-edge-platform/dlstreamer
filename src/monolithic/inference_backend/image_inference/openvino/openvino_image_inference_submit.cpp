@@ -18,6 +18,7 @@
 #include "safe_arithmetic.hpp"
 
 #include <cassert>
+#include <iterator>
 #include <stdexcept>
 
 using namespace InferenceBackend;
@@ -223,7 +224,8 @@ void OpenVinoImageInference::SubmitImage(
 
     // A partial batch already holds earlier frames: remember the sizes so that a failure rolls back only what this
     // frame added.
-    const size_t prev_buffers = inference_slot->buffers.size();
+    size_t prev_buffers = inference_slot->buffers.size();
+    std::vector<IFrameBase::Ptr> dropped;
     std::vector<size_t> prev_tensors;
     for (const auto &in_vec : inference_slot->in_tensors)
         prev_tensors.push_back(in_vec.size());
@@ -244,9 +246,15 @@ void OpenVinoImageInference::SubmitImage(
 
         ApplyInputPreprocessors(inference_slot, input_preprocessors);
 
-        if (opencl_preproc_)
-            opencl_preproc_->Add(*inference_slot->opencl_batch, inference_slot->buffers.size(), frame->GetImage(),
-                                 GetImagePreProcInfo(input_preprocessors), frame->GetImageTransformationParams());
+        if (opencl_preproc_) {
+            const size_t first =
+                opencl_preproc_->Add(*inference_slot->opencl_batch, inference_slot->buffers.size(), frame->GetImage(),
+                                     GetImagePreProcInfo(input_preprocessors), frame->GetImageTransformationParams());
+            if (first != OpenclPreprocessor::kNoneDropped) {
+                dropped = TakeFrames(inference_slot, first);
+                prev_buffers = inference_slot->buffers.size();
+            }
+        }
 
         inference_slot->buffers.push_back(frame);
         if (partial_batch_timeout_ms_ > 0 && inference_slot->buffers.size() == 1) {
@@ -262,6 +270,10 @@ void OpenVinoImageInference::SubmitImage(
             inference_slot->in_tensors[i].resize(prev_tensors[i]);
         --frames_in_flight_;
         frames_done_.notify_all();
+        if (!dropped.empty()) {
+            lk.unlock();
+            PushDroppedFrames(std::move(dropped));
+        }
         std::throw_with_nested(std::runtime_error("Pre-processing was failed."));
     }
 
@@ -269,9 +281,18 @@ void OpenVinoImageInference::SubmitImage(
         // start inference asynchronously if enough buffers for batching
         if (inference_slot->buffers.size() >= safe_convert<size_t>(batch_size_)) {
             current_slot_ = nullptr;
-            if (opencl_preproc_)
-                opencl_preproc_->Finish(*inference_slot->opencl_batch);
-            inference_slot->StartAsync();
+            if (opencl_preproc_) {
+                const size_t first = opencl_preproc_->Finish(*inference_slot->opencl_batch);
+                if (first != OpenclPreprocessor::kNoneDropped) {
+                    auto taken = TakeFrames(inference_slot, first);
+                    dropped.insert(dropped.end(), std::make_move_iterator(taken.begin()),
+                                   std::make_move_iterator(taken.end()));
+                }
+            }
+            if (inference_slot->buffers.empty())
+                FreeSlot(inference_slot);
+            else
+                inference_slot->StartAsync();
         }
     } catch (const std::exception &e) {
         // The slot holds the whole batch now: fail all of its frames, as Flush() and the completion callback do.
@@ -282,5 +303,10 @@ void OpenVinoImageInference::SubmitImage(
         lk.unlock();
         handle_error_(inference_slot->buffers);
         FreeSlot(inference_slot);
+    }
+    if (!dropped.empty()) {
+        if (lk.owns_lock())
+            lk.unlock();
+        PushDroppedFrames(std::move(dropped));
     }
 }

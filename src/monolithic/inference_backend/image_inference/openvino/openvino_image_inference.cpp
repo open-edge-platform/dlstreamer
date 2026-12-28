@@ -34,6 +34,7 @@
 #include <dlstreamer/openvino/context.h>
 
 #include <algorithm>
+#include <iterator>
 #include <cstdlib>
 #include <chrono>
 #include <functional>
@@ -304,7 +305,25 @@ bool OpenVinoImageInference::IsNpuStridedInputSupported() {
     }
 }
 
-void OpenVinoImageInference::StartPartialSlot(InferSlot *inference_slot) {
+auto OpenVinoImageInference::TakeFrames(InferSlot *inference_slot, size_t first) -> std::vector<IFrameBase::Ptr> {
+    auto &buffers = inference_slot->buffers;
+    first = std::min(first, buffers.size());
+    std::vector<IFrameBase::Ptr> taken(std::make_move_iterator(buffers.begin() + first),
+                                       std::make_move_iterator(buffers.end()));
+    buffers.resize(first);
+    return taken;
+}
+
+void OpenVinoImageInference::PushDroppedFrames(std::vector<IFrameBase::Ptr> frames) {
+    const size_t count = frames.size();
+    if (count == 0)
+        return;
+    handle_error_(std::move(frames));
+    frames_in_flight_ -= count;
+    frames_done_.notify_all();
+}
+
+auto OpenVinoImageInference::StartPartialSlot(InferSlot *inference_slot) -> std::vector<IFrameBase::Ptr> {
     // WA: Fill non-complete batch with last element for bypass preprocessing only.
     // When software preprocessing is used, frames are written directly into the infer-request-owned
     // batched tensor, so any unfilled tail slots in the last partial batch already contain data from
@@ -321,9 +340,24 @@ void OpenVinoImageInference::StartPartialSlot(InferSlot *inference_slot) {
     }
 
     // The OpenCL kernels of this batch must be done before inference reads the input.
-    if (opencl_preproc_)
-        opencl_preproc_->Finish(*inference_slot->opencl_batch);
-    inference_slot->StartAsync();
+    std::vector<IFrameBase::Ptr> dropped;
+    if (opencl_preproc_) {
+        const size_t first = opencl_preproc_->Finish(*inference_slot->opencl_batch);
+        if (first != OpenclPreprocessor::kNoneDropped)
+            dropped = TakeFrames(inference_slot, first);
+    }
+    try {
+        if (inference_slot->buffers.empty())
+            FreeSlot(inference_slot);
+        else
+            inference_slot->StartAsync();
+    } catch (...) {
+        // Back into the slot: the callers fail all of its frames.
+        for (auto &frame : dropped)
+            inference_slot->buffers.push_back(std::move(frame));
+        throw;
+    }
+    return dropped;
 }
 
 void OpenVinoImageInference::Flush() {
@@ -340,7 +374,7 @@ void OpenVinoImageInference::Flush() {
             free_slots_.Release(inference_slot);
         } else {
             try {
-                StartPartialSlot(inference_slot);
+                PushDroppedFrames(StartPartialSlot(inference_slot));
             } catch (const std::exception &e) {
                 GVA_ERROR("Couldn't start inference on flush: %s", e.what());
                 this->handle_error_(inference_slot->buffers);
@@ -371,13 +405,19 @@ void OpenVinoImageInference::PartialBatchWatch() {
             continue;
         }
         current_slot_ = nullptr;
+        std::vector<IFrameBase::Ptr> dropped;
         try {
-            StartPartialSlot(inference_slot);
+            dropped = StartPartialSlot(inference_slot);
         } catch (const std::exception &e) {
             GVA_ERROR("Couldn't start partial batch on timeout: %s", e.what());
             lk.unlock();
             handle_error_(inference_slot->buffers);
             FreeSlot(inference_slot);
+            lk.lock();
+        }
+        if (!dropped.empty()) {
+            lk.unlock();
+            PushDroppedFrames(std::move(dropped));
             lk.lock();
         }
     }

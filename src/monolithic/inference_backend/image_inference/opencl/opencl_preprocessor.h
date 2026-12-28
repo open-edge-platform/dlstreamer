@@ -81,14 +81,19 @@ class OpenclPreprocessor {
     // A new model input, owned by the preprocessor.
     OpenclBatch &CreateBatch();
 
+    // Add and Finish return the first batch element of a frame that could not be synchronised (FrameSyncError): its
+    // entries, the last ones of the batch, are removed and the caller drops its frames from that index on. Add then
+    // puts the new image at that index. kNoneDropped otherwise.
+    static constexpr size_t kNoneDropped = static_cast<size_t>(-1);
+
     // Enqueues the pre-processing of image->rect (the whole frame if empty) into batch element `index`. Returns
     // without waiting for the GPU. On failure nothing is added.
-    void Add(OpenclBatch &batch, size_t index, const ImagePtr &image, const InputImageLayerDesc::Ptr &pre_proc_info,
-             const ImageTransformationParams::Ptr &image_transform_info);
+    size_t Add(OpenclBatch &batch, size_t index, const ImagePtr &image, const InputImageLayerDesc::Ptr &pre_proc_info,
+               const ImageTransformationParams::Ptr &image_transform_info);
 
     // Enqueues what is not yet and waits until the whole batch is written. The batch is empty afterwards, also if
     // this throws.
-    void Finish(OpenclBatch &batch);
+    size_t Finish(OpenclBatch &batch);
 
   private:
     struct Impl;

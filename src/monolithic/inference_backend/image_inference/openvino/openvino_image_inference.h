@@ -159,7 +159,13 @@ class OpenVinoImageInference : public InferenceBackend::ImageInference {
 
   private:
     void FreeSlot(InferSlot *inference_slot);
-    void StartPartialSlot(InferSlot *inference_slot);
+    // Frames whose OpenCL pre-processing was dropped (their surface could not be synchronised): taken out of the slot,
+    // then passed on without results by PushDroppedFrames, which calls handle_error_ and so must not hold
+    // requests_mutex_ where the callers avoid it.
+    std::vector<IFrameBase::Ptr> TakeFrames(InferSlot *inference_slot, size_t first);
+    void PushDroppedFrames(std::vector<IFrameBase::Ptr> frames);
+    // Returns the frames dropped by the OpenCL pre-processing, for PushDroppedFrames.
+    std::vector<IFrameBase::Ptr> StartPartialSlot(InferSlot *inference_slot);
     void PartialBatchWatch();
     void StopPartialBatchWatch();
     bool DoNeedImagePreProcessing(const InferenceBackend::ImagePtr src_img);

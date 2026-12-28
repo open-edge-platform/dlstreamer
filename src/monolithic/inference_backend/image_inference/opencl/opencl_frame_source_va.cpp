@@ -10,6 +10,7 @@
 #include "opencl_frame_source.h"
 #include "opencl_utils.h"
 
+#include "inference_backend/image_inference.h"
 #include "inference_backend/logger.h"
 #include "safe_arithmetic.hpp"
 #include "vaapi_utils.h"
@@ -173,8 +174,20 @@ class VaFrameSource : public OpenclFrameSource {
         const auto acquire = acquire_;
         const auto release = release_;
         const cl_mem mems[2] = {planes->planes[0], planes->planes[1]};
-        planes->acquire = [acquire, mems](cl_command_queue queue) {
-            opencl::Check(acquire(queue, 2, mems, 0, nullptr, nullptr), "clEnqueueAcquireVA_APIMediaSurfacesINTEL");
+        const VADisplay display = display_;
+        planes->acquire = [acquire, mems, display, surface](cl_command_queue queue) {
+            const cl_int err = acquire(queue, 2, mems, 0, nullptr, nullptr);
+            if (err != CL_SUCCESS) {
+                // The driver reports a failed vaSyncSurface of the surface as CL_OUT_OF_RESOURCES.
+                const VaDpyWrapper dpy = VaDpyWrapper::fromHandle(display);
+                const VAStatus sts = dpy.drvVtable().vaSyncSurface(dpy.drvCtx(), surface);
+                if (sts == VA_STATUS_ERROR_DECODING_ERROR || sts == VA_STATUS_ERROR_OPERATION_FAILED)
+                    throw FrameSyncError("OpenCL pre-processing: VA surface " + std::to_string(surface) +
+                                             " cannot be synchronised (cl " + std::to_string(err) + ", vaSyncSurface sts " +
+                                             std::to_string(sts) + ")",
+                                         sts);
+            }
+            opencl::Check(err, "clEnqueueAcquireVA_APIMediaSurfacesINTEL");
         };
         planes->release = [release, mems](cl_command_queue queue) {
             opencl::Check(release(queue, 2, mems, 0, nullptr, nullptr), "clEnqueueReleaseVA_APIMediaSurfacesINTEL");

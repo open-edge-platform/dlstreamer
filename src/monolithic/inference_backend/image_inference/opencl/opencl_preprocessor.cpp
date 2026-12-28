@@ -5,17 +5,22 @@
  ******************************************************************************/
 
 #include "opencl_preprocessor.h"
+#include "inference_backend/image_inference.h"
+
+#include <cstdio>
 
 #include "opencl_context.h"
 #include "opencl_preproc_geometry.h"
 #include "opencl_utils.h"
 
 #include "dlstreamer/base/context.h"
+#include "inference_backend/image_inference.h"
 #include "inference_backend/logger.h"
 #include "inference_backend/opencl_interop_queue.h"
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -331,8 +336,9 @@ struct OpenclPreprocessor::Impl {
         throw std::logic_error("OpenCL pre-processing: unknown source layout");
     }
 
-    void Add(OpenclBatch &batch, size_t index, const ImagePtr &image, const InputImageLayerDesc::Ptr &pre_proc_info,
-             const ImageTransformationParams::Ptr &image_transform_info) {
+    size_t Add(OpenclBatch &batch, size_t index, const ImagePtr &image, const InputImageLayerDesc::Ptr &pre_proc_info,
+               const ImageTransformationParams::Ptr &image_transform_info) {
+        size_t dropped = OpenclPreprocessor::kNoneDropped;
         if (!image)
             throw std::invalid_argument("OpenCL pre-processing: null frame");
         if (index >= settings.batch_size || batch.num_rois >= settings.batch_size)
@@ -345,8 +351,11 @@ struct OpenclPreprocessor::Impl {
             OpenclSourcePlanesPtr planes = SourceFor(*image).GetPlanes(image, queue);
             if (batch.group_planes &&
                 (batch.group_planes != planes || batch.group_frame_width != image->width ||
-                 batch.group_frame_height != image->height || batch.group_colorimetry != colorimetry))
-                Launch(batch);
+                 batch.group_frame_height != image->height || batch.group_colorimetry != colorimetry)) {
+                dropped = LaunchOrDrop(batch);
+                if (dropped != OpenclPreprocessor::kNoneDropped)
+                    index = dropped;
+            }
             if (!batch.group_planes) {
                 batch.group_planes = std::move(planes);
                 batch.group_first = batch.num_rois;
@@ -374,6 +383,32 @@ struct OpenclPreprocessor::Impl {
             roi.fill[c] = g.fill_rgb[settings.rgb ? c : 2 - c];
         roi.index = static_cast<uint32_t>(index);
         ++batch.num_rois;
+        return dropped;
+    }
+
+    // Launches the entries not launched yet. If their frame cannot be synchronised, they are removed instead and the
+    // batch element of the first one is returned.
+    size_t LaunchOrDrop(OpenclBatch &batch) {
+        try {
+            Launch(batch);
+            consecutive_sync_failures = 0;
+            return OpenclPreprocessor::kNoneDropped;
+        } catch (const FrameSyncError &e) {
+            if (++consecutive_sync_failures >= kMaxConsecutiveSyncFailures)
+                throw std::runtime_error(std::to_string(consecutive_sync_failures) +
+                                         " frames in a row could not be synchronised, the device is not recovering "
+                                         "(last failure: " +
+                                         e.what() + ")");
+            const size_t first = batch.rois[batch.group_first].index;
+            const size_t count = batch.num_rois - batch.group_first;
+            batch.num_rois = batch.group_first;
+            batch.group_planes.reset();
+            const unsigned n = ++skipped_frames;
+            if (n <= 10 || n % 1000 == 0)
+                fprintf(stderr, "WARNING: skipping inference on %zu ROI(s) of a frame that cannot be synchronised "
+                                "(%u so far): %s\n", count, n, e.what());
+            return first;
+        }
     }
 
     void SetDstArg(cl_kernel kernel, cl_uint arg, const OpenclBatch &batch) {
@@ -474,7 +509,8 @@ struct OpenclPreprocessor::Impl {
                       "clEnqueueReadBuffer");
     }
 
-    void Finish(OpenclBatch &batch) {
+    size_t Finish(OpenclBatch &batch) {
+        size_t dropped = OpenclPreprocessor::kNoneDropped;
         auto reset = [&batch]() {
             batch.group_planes.reset();
             batch.launched.clear();
@@ -482,7 +518,7 @@ struct OpenclPreprocessor::Impl {
             batch.group_first = 0;
         };
         try {
-            Launch(batch);
+            dropped = LaunchOrDrop(batch);
             if (!on_device && batch.device_memory)
                 CopyToHost(batch);
             opencl::Check(clFinish(queue), "clFinish");
@@ -492,7 +528,12 @@ struct OpenclPreprocessor::Impl {
             throw;
         }
         reset();
+        return dropped;
     }
+
+    static constexpr unsigned kMaxConsecutiveSyncFailures = 30;
+    unsigned consecutive_sync_failures = 0;
+    unsigned skipped_frames = 0;
 };
 
 OpenclPreprocessor::OpenclPreprocessor(cl_context device_context, dlstreamer::ContextPtr app_context,
@@ -515,14 +556,14 @@ OpenclBatch &OpenclPreprocessor::CreateBatch() {
     return impl_->CreateBatch();
 }
 
-void OpenclPreprocessor::Add(OpenclBatch &batch, size_t index, const ImagePtr &image,
-                             const InputImageLayerDesc::Ptr &pre_proc_info,
-                             const ImageTransformationParams::Ptr &image_transform_info) {
-    impl_->Add(batch, index, image, pre_proc_info, image_transform_info);
+size_t OpenclPreprocessor::Add(OpenclBatch &batch, size_t index, const ImagePtr &image,
+                               const InputImageLayerDesc::Ptr &pre_proc_info,
+                               const ImageTransformationParams::Ptr &image_transform_info) {
+    return impl_->Add(batch, index, image, pre_proc_info, image_transform_info);
 }
 
-void OpenclPreprocessor::Finish(OpenclBatch &batch) {
-    impl_->Finish(batch);
+size_t OpenclPreprocessor::Finish(OpenclBatch &batch) {
+    return impl_->Finish(batch);
 }
 
 } // namespace InferenceBackend
