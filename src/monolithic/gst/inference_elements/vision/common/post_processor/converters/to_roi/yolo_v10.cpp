@@ -28,6 +28,12 @@ void YOLOv10Converter::parseOutputBlob(const float *data, const std::vector<size
     }
 
     size_t dims_size = dims.size();
+
+    if (dims_size < BlobToROIConverter::min_dims_size)
+        throw std::invalid_argument("Output blob dimensions size " + std::to_string(dims_size) +
+                                    " is not supported (less than " +
+                                    std::to_string(BlobToROIConverter::min_dims_size) + ").");
+
     const float *__restrict output_data = data;
 
     const auto [input_width, input_height] =
@@ -35,13 +41,11 @@ void YOLOv10Converter::parseOutputBlob(const float *data, const std::vector<size
 
     const auto [object_size, max_proposal_count] = std::make_pair(dims[dims_size - 1], dims[dims_size - 2]);
 
+    if (object_size <= static_cast<size_t>(YOLOV10_OFFSET_L) + (oob ? 1 : 0))
+        throw std::invalid_argument("Output blob object size " + std::to_string(object_size) + " is too small.");
+
     const float inv_width = 1.0f / static_cast<float>(input_width);
     const float inv_height = 1.0f / static_cast<float>(input_height);
-
-    if (dims_size < BlobToROIConverter::min_dims_size)
-        throw std::invalid_argument("Output blob dimensions size " + std::to_string(dims_size) +
-                                    " is not supported (less than " +
-                                    std::to_string(BlobToROIConverter::min_dims_size) + ").");
 
     for (size_t box_index = 0; box_index < max_proposal_count; ++box_index) {
         const float box_score = output_data[YOLOV10_OFFSET_BS];

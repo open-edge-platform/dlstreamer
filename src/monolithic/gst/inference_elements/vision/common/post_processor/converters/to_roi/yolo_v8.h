@@ -36,6 +36,15 @@ const int YOLOV8_OFFSET_W = 2;  // width of bounding box center
 const int YOLOV8_OFFSET_H = 3;  // height of bounding box center
 const int YOLOV8_OFFSET_CS = 4; // class probability
 
+// Pose output: box confidence at YOLOV8_OFFSET_CS, then keypoints
+const int YOLOV8_OFFSET_KEYPOINTS = 5;      // first keypoint
+const int YOLOV8_KEYPOINT_SIZE = 3;         // values per keypoint: x, y, score
+const int YOLOV8_KEYPOINT_OFFSET_X = 0;     // x coordinate of the keypoint
+const int YOLOV8_KEYPOINT_OFFSET_Y = 1;     // y coordinate of the keypoint
+const int YOLOV8_KEYPOINT_OFFSET_SCORE = 2; // keypoint detection confidence
+
+const size_t YOLOV8_MASK_DOWNSCALE = 4; // masks have 1/4 of the model input resolution
+
 class YOLOv8Converter : public BlobToROIConverter {
   protected:
     void parseOutputBlob(const float *data, const std::vector<size_t> &dims, std::vector<DetectedObject> &objects,

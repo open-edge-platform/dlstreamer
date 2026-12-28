@@ -115,6 +115,12 @@ struct Image {
     // NHWC buffer. Used by D3D11 surface sharing to avoid CPU readback.
     std::function<void *(void *cl_context)> create_cl_buffer;
 
+    // NPU counterpart of create_cl_buffer (D3D12 surface sharing, format BGRP/RGBP): the
+    // producer writes the image pixels into a D3D12 cross-adapter shared heap as a planar
+    // u8 NCHW buffer and returns the heap's NT handle (HANDLE as void*). The handle is
+    // stable per pooled surface, so the consumer may cache its import of it.
+    std::function<void *()> create_npu_shared_handle;
+
     Image() = default;
 };
 

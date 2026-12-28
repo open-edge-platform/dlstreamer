@@ -15,12 +15,77 @@
 #include <dlstreamer/gst/videoanalytics/tensor.h>
 #include <gst/gst.h>
 
+#include <algorithm>
+#include <limits>
 #include <map>
 #include <memory>
 #include <string>
 #include <vector>
 
 using namespace post_processing;
+
+namespace {
+
+/*
+ * For every proposal whose best class score exceeds threshold, calls on_candidate(proposal_index, score, class_id),
+ * in proposal order.
+ *
+ * YOLOv8 output blobs are channel-major: [object_size, num_proposals], so field f of proposal i is at
+ * data[f * num_proposals + i]. Instead of transposing the whole blob, the class score rows are read in place.
+ * Scores, class ids and proposal order match cv::minMaxLoc run on each row of the transposed blob: NaN scores are
+ * ignored and ties go to the lowest class id.
+ *
+ * Scores are scanned row by row so that the compiler can vectorize the inner max loop (MSVC /O2, GCC -O3 or
+ * -O2 -ftree-vectorize; plain GCC -O2 stays scalar).
+ */
+template <typename Callback>
+void forEachProposalAboveThreshold(const float *data, size_t num_proposals, size_t class_offset, size_t class_count,
+                                   double threshold, Callback &&on_candidate) {
+    constexpr size_t block_size = 512;
+    float max_scores[block_size];
+    const float *class_rows = data + class_offset * num_proposals;
+
+    for (size_t block_start = 0; block_start < num_proposals; block_start += block_size) {
+        const size_t block_len = std::min(block_size, num_proposals - block_start);
+
+        // 1. best class score of each proposal in this block
+        std::fill_n(max_scores, block_len, -std::numeric_limits<float>::infinity());
+        for (size_t c = 0; c < class_count; ++c) {
+            const float *row = class_rows + c * num_proposals + block_start;
+            for (size_t j = 0; j < block_len; ++j)
+                max_scores[j] = row[j] > max_scores[j] ? row[j] : max_scores[j];
+        }
+
+        // 2. for proposals above the threshold, find which class the best score belongs to and report it
+        for (size_t j = 0; j < block_len; ++j) {
+            const float max_score = max_scores[j];
+            if (max_score > threshold) {
+                const size_t i = block_start + j;
+                size_t class_id = 0;
+                while (class_rows[class_id * num_proposals + i] != max_score)
+                    ++class_id;
+                on_candidate(i, max_score, class_id);
+            }
+        }
+    }
+}
+
+// Columns of the keypoint positions matrix
+enum KeypointPosition : size_t { POSITION_X, POSITION_Y, POSITION_SIZE };
+
+// Dimensions of the masks output: [batch, mask count, height, width]
+enum MasksDim : size_t { MASKS_DIM_BATCH, MASKS_DIM_COUNT, MASKS_DIM_HEIGHT, MASKS_DIM_WIDTH, MASKS_DIMS_SIZE };
+
+// Dimensions of the segmentation boxes output: [batch, object size, boxes]
+enum BoxesDim : size_t { BOXES_DIM_BATCH, BOXES_DIM_OBJECT, BOXES_DIM_COUNT, BOXES_DIMS_SIZE };
+
+// A skeleton connection is a pair of point indices
+constexpr size_t POINTS_PER_CONNECTION = 2;
+
+// Pose models detect a single class
+constexpr size_t POSE_LABEL_ID = 0;
+
+} // namespace
 
 void YOLOv8Converter::parseOutputBlob(const float *data, const std::vector<size_t> &dims,
                                       std::vector<DetectedObject> &objects, bool oob) const {
@@ -36,31 +101,28 @@ void YOLOv8Converter::parseOutputBlob(const float *data, const std::vector<size_
 
     size_t object_size = dims[dims_size - 2];
     size_t max_proposal_count = dims[dims_size - 1];
+    // OBB models add the rotation angle as the last value of an object
+    const size_t angle_count = oob ? 1 : 0;
+    size_t non_class_fields = YOLOV8_OFFSET_CS + angle_count;
 
-    // transpose
-    cv::Mat outputs(object_size, max_proposal_count, CV_32F, (float *)data);
-    cv::transpose(outputs, outputs);
-    float *output_data = (float *)outputs.data;
+    if (object_size < non_class_fields)
+        throw std::invalid_argument("Output blob object size " + std::to_string(object_size) +
+                                    " is not supported (less than " + std::to_string(non_class_fields) + ").");
 
-    for (size_t i = 0; i < max_proposal_count; ++i) {
-        float *classes_scores = output_data + YOLOV8_OFFSET_CS;
-        cv::Mat scores(1, object_size - YOLOV8_OFFSET_CS - (oob ? 1 : 0), CV_32FC1, classes_scores);
-        cv::Point class_id;
-        double maxClassScore;
-        cv::minMaxLoc(scores, 0, &maxClassScore, 0, &class_id);
-        if (maxClassScore > confidence_threshold) {
+    // blob layout is [object_size, max_proposal_count]: field f of proposal i is at data[f * max_proposal_count + i]
+    auto field = [&](size_t f, size_t i) { return data[f * max_proposal_count + i]; };
 
-            float x = output_data[YOLOV8_OFFSET_X];
-            float y = output_data[YOLOV8_OFFSET_Y];
-            float w = output_data[YOLOV8_OFFSET_W];
-            float h = output_data[YOLOV8_OFFSET_H];
-            float r = oob ? output_data[object_size - 1] : 0;
-            objects.push_back(DetectedObject(x, y, w, h, r, maxClassScore, class_id.x,
-                                             BlobToMetaConverter::getLabelByLabelId(class_id.x), 1.0f / input_width,
-                                             1.0f / input_height, true));
-        }
-        output_data += object_size;
-    }
+    forEachProposalAboveThreshold(data, max_proposal_count, YOLOV8_OFFSET_CS, object_size - non_class_fields,
+                                  confidence_threshold, [&](size_t i, float max_class_score, size_t class_id) {
+                                      float x = field(YOLOV8_OFFSET_X, i);
+                                      float y = field(YOLOV8_OFFSET_Y, i);
+                                      float w = field(YOLOV8_OFFSET_W, i);
+                                      float h = field(YOLOV8_OFFSET_H, i);
+                                      float r = oob ? field(object_size - angle_count, i) : 0;
+                                      objects.push_back(DetectedObject(x, y, w, h, r, max_class_score, class_id,
+                                                                       BlobToMetaConverter::getLabelByLabelId(class_id),
+                                                                       1.0f / input_width, 1.0f / input_height, true));
+                                  });
 }
 
 TensorsTable YOLOv8Converter::convert(const OutputBlobs &output_blobs) {
@@ -166,68 +228,66 @@ void YOLOv8PoseConverter::parseOutputBlob(const float *data, const std::vector<s
 
     size_t object_size = dims[boxes_dims_size - 2];
     size_t max_proposal_count = dims[boxes_dims_size - 1];
-    size_t keypoint_count = (object_size - YOLOV8_OFFSET_CS - 1) / 3;
 
-    // Transpose objects
-    cv::Mat outputs(object_size, max_proposal_count, CV_32F, (float *)data);
-    cv::transpose(outputs, outputs);
-    float *output_data = (float *)outputs.data;
+    if (object_size < static_cast<size_t>(YOLOV8_OFFSET_KEYPOINTS + YOLOV8_KEYPOINT_SIZE))
+        throw std::invalid_argument("Output blob object size " + std::to_string(object_size) + " is too small.");
+
+    size_t keypoint_count = (object_size - YOLOV8_OFFSET_KEYPOINTS) / YOLOV8_KEYPOINT_SIZE;
+
+    // blob layout is [object_size, max_proposal_count]: field f of proposal i is at data[f * max_proposal_count + i]
+    auto field = [&](size_t f, size_t i) { return data[f * max_proposal_count + i]; };
+    const float *confidence_row = data + YOLOV8_OFFSET_CS * max_proposal_count;
+
+    const std::vector<std::string> names(coco17_descriptor->point_names,
+                                         coco17_descriptor->point_names + coco17_descriptor->point_count);
+    const std::vector<uint32_t> connections(coco17_descriptor->skeleton_connections,
+                                            coco17_descriptor->skeleton_connections +
+                                                coco17_descriptor->skeleton_connection_count * POINTS_PER_CONNECTION);
 
     for (size_t i = 0; i < max_proposal_count; ++i) {
-        float confidence = output_data[YOLOV8_OFFSET_CS];
+        float confidence = confidence_row[i];
         if (confidence > confidence_threshold) {
 
             // coordinates are relative to bounding box center
-            float w = output_data[YOLOV8_OFFSET_W];
-            float h = output_data[YOLOV8_OFFSET_H];
-            float x = output_data[YOLOV8_OFFSET_X] - w / 2;
-            float y = output_data[YOLOV8_OFFSET_Y] - h / 2;
+            float w = field(YOLOV8_OFFSET_W, i);
+            float h = field(YOLOV8_OFFSET_H, i);
+            float x = field(YOLOV8_OFFSET_X, i) - w / 2;
+            float y = field(YOLOV8_OFFSET_Y, i) - h / 2;
 
-            auto detected_object =
-                DetectedObject(x, y, w, h, 0, confidence, 0, BlobToMetaConverter::getLabelByLabelId(0),
-                               1.0f / input_width, 1.0f / input_height, false);
+            auto detected_object = DetectedObject(x, y, w, h, 0, confidence, POSE_LABEL_ID,
+                                                  BlobToMetaConverter::getLabelByLabelId(POSE_LABEL_ID),
+                                                  1.0f / input_width, 1.0f / input_height, false);
 
             // create relative keypoint positions within bounding box
-            cv::Mat positions(keypoint_count, 2, CV_32F);
+            cv::Mat positions(keypoint_count, POSITION_SIZE, CV_32F);
             std::vector<float> confidences(keypoint_count, 0.0f);
             for (size_t k = 0; k < keypoint_count; k++) {
-                float position_x = output_data[YOLOV8_OFFSET_CS + 1 + k * 3 + 0];
-                float position_y = output_data[YOLOV8_OFFSET_CS + 1 + k * 3 + 1];
-                positions.at<float>(k, 0) = (position_x - x) / w;
-                positions.at<float>(k, 1) = (position_y - y) / h;
-                confidences[k] = output_data[YOLOV8_OFFSET_CS + 1 + k * 3 + 2];
+                const size_t keypoint = YOLOV8_OFFSET_KEYPOINTS + k * YOLOV8_KEYPOINT_SIZE;
+                positions.at<float>(k, POSITION_X) = (field(keypoint + YOLOV8_KEYPOINT_OFFSET_X, i) - x) / w;
+                positions.at<float>(k, POSITION_Y) = (field(keypoint + YOLOV8_KEYPOINT_OFFSET_Y, i) - y) / h;
+                confidences[k] = field(keypoint + YOLOV8_KEYPOINT_OFFSET_SCORE, i);
             }
 
             // create tensor with keypoints
-            GstStructure *gst_structure = gst_structure_copy(getModelProcOutputInfo().get());
-            GVA::Tensor tensor(gst_structure);
+            GVA::Tensor tensor(detected_object.tensors.add(gst_structure_copy(getModelProcOutputInfo().get())));
 
             tensor.set_name(GVA::GST_ANALYTICS_KEYPOINTS_2_TENSOR);
             tensor.set_type(GVA::GST_ANALYTICS_KEYPOINTS_2_TENSOR);
             tensor.set_format(coco17_descriptor->semantic_tag);
 
             // set tensor data (positions)
-            tensor.set_dims({static_cast<uint32_t>(keypoint_count), 2});
-            tensor.set_data(reinterpret_cast<const void *>(positions.data), keypoint_count * 2 * sizeof(float));
+            tensor.set_dims({static_cast<uint32_t>(keypoint_count), POSITION_SIZE});
+            tensor.set_data(reinterpret_cast<const void *>(positions.data),
+                            keypoint_count * POSITION_SIZE * sizeof(float));
             tensor.set_precision(GVA::Tensor::Precision::FP32);
 
             // set additional tensor properties as vectors: confidence, point names and point connections
             tensor.set_vector<float>("confidence", confidences);
-
-            std::vector<std::string> names(coco17_descriptor->point_names,
-                                           coco17_descriptor->point_names + coco17_descriptor->point_count);
-            std::vector<uint32_t> connections(coco17_descriptor->skeleton_connections,
-                                              coco17_descriptor->skeleton_connections +
-                                                  coco17_descriptor->skeleton_connection_count * 2);
             tensor.set_vector<std::string>("point_names", names);
             tensor.set_vector<uint32_t>("point_connections", connections);
 
-            detected_object.tensors.push_back(tensor.gst_structure());
-            objects.push_back(detected_object);
+            objects.push_back(std::move(detected_object));
         }
-        output_data += object_size;
-
-        // Future optimization: generate masks after running NMS algorithm on detected objects
     }
 }
 
@@ -239,45 +299,46 @@ void YOLOv8SegConverter::parseOutputBlob(const float *boxes_data, const std::vec
     size_t input_width = getModelInputImageInfo().width;
     size_t input_height = getModelInputImageInfo().height;
 
-    if (boxes_dims_size < BlobToROIConverter::min_dims_size)
-        throw std::invalid_argument("Output blob dimensions size " + std::to_string(boxes_dims_size) +
-                                    " is not supported (less than " +
-                                    std::to_string(BlobToROIConverter::min_dims_size) + ").");
+    if (boxes_dims_size != BOXES_DIMS_SIZE || masks_dims_size != MASKS_DIMS_SIZE)
+        throw std::invalid_argument("Output blob dimensions size is not supported (boxes " +
+                                    std::to_string(boxes_dims_size) + ", masks " + std::to_string(masks_dims_size) +
+                                    ").");
 
-    size_t object_size = boxes_dims[boxes_dims_size - 2];
-    size_t max_proposal_count = boxes_dims[boxes_dims_size - 1];
-    size_t mask_count = masks_dims[masks_dims_size - 3];
+    size_t object_size = boxes_dims[BOXES_DIM_OBJECT];
+    size_t max_proposal_count = boxes_dims[BOXES_DIM_COUNT];
+    size_t mask_count = masks_dims[MASKS_DIM_COUNT];
+    size_t mask_height = masks_dims[MASKS_DIM_HEIGHT];
+    size_t mask_width = masks_dims[MASKS_DIM_WIDTH];
+
+    if (object_size < YOLOV8_OFFSET_CS + mask_count)
+        throw std::invalid_argument("Output blob object size " + std::to_string(object_size) +
+                                    " is not supported (less than " + std::to_string(YOLOV8_OFFSET_CS + mask_count) +
+                                    ").");
     size_t class_count = object_size - mask_count - YOLOV8_OFFSET_CS;
-    size_t mask_height = masks_dims[masks_dims_size - 2];
-    size_t mask_width = masks_dims[masks_dims_size - 1];
 
-    // Transpose objects
-    cv::Mat outputs(object_size, max_proposal_count, CV_32F, (float *)boxes_data);
-    cv::transpose(outputs, outputs);
-    float *output_data = (float *)outputs.data;
+    // blob layout is [object_size, max_proposal_count]: field f of proposal i is at data[f * max_proposal_count + i]
+    auto field = [&](size_t f, size_t i) { return boxes_data[f * max_proposal_count + i]; };
 
     // Map masks
     cv::Mat masks(mask_count, mask_width * mask_height, CV_32F, (float *)masks_data);
+    cv::Mat mask_scores(1, mask_count, CV_32F);
 
-    for (size_t i = 0; i < max_proposal_count; ++i) {
-        cv::Mat class_scores(1, class_count, CV_32F, output_data + YOLOV8_OFFSET_CS);
-        cv::Mat mask_scores(1, mask_count, CV_32F, output_data + YOLOV8_OFFSET_CS + class_count);
-        cv::Point class_id;
-        double max_class_score;
-        cv::minMaxLoc(class_scores, 0, &max_class_score, 0, &class_id);
-        if (max_class_score > confidence_threshold) {
-
+    forEachProposalAboveThreshold(
+        boxes_data, max_proposal_count, YOLOV8_OFFSET_CS, class_count, confidence_threshold,
+        [&](size_t i, float max_class_score, size_t class_id) {
             // coordinates are relative to bounding box center
-            float w = output_data[YOLOV8_OFFSET_W];
-            float h = output_data[YOLOV8_OFFSET_H];
-            float x = output_data[YOLOV8_OFFSET_X] - w / 2;
-            float y = output_data[YOLOV8_OFFSET_Y] - h / 2;
+            float w = field(YOLOV8_OFFSET_W, i);
+            float h = field(YOLOV8_OFFSET_H, i);
+            float x = field(YOLOV8_OFFSET_X, i) - w / 2;
+            float y = field(YOLOV8_OFFSET_Y, i) - h / 2;
 
-            auto detected_object = DetectedObject(x, y, w, h, 0, max_class_score, class_id.x,
-                                                  BlobToMetaConverter::getLabelByLabelId(class_id.x),
-                                                  1.0f / input_width, 1.0f / input_height, false);
+            auto detected_object = DetectedObject(x, y, w, h, 0, max_class_score, class_id,
+                                                  BlobToMetaConverter::getLabelByLabelId(class_id), 1.0f / input_width,
+                                                  1.0f / input_height, false);
 
             // compose mask for detected bounding box
+            for (size_t m = 0; m < mask_count; ++m)
+                mask_scores.at<float>(0, static_cast<int>(m)) = field(YOLOV8_OFFSET_CS + class_count + m, i);
             cv::Mat composed_mask = mask_scores * masks;
             composed_mask = composed_mask.reshape(1, mask_height);
 
@@ -296,8 +357,7 @@ void YOLOv8SegConverter::parseOutputBlob(const float *boxes_data, const std::vec
             });
 
             // create segmentation mask tensor
-            GstStructure *gst_structure = gst_structure_copy(getModelProcOutputInfo().get());
-            GVA::Tensor tensor(gst_structure);
+            GVA::Tensor tensor(detected_object.tensors.add(gst_structure_copy(getModelProcOutputInfo().get())));
             tensor.set_name("mask_yolov8");
             tensor.set_format(GVA::TENSOR_FORMAT_INSTANCE_SEGMENTATION);
             tensor.set_type(GVA::GST_ANALYTICS_SEGMENTATION_2_TENSOR);
@@ -308,14 +368,10 @@ void YOLOv8SegConverter::parseOutputBlob(const float *boxes_data, const std::vec
             tensor.set_data(reinterpret_cast<const void *>(cropped_mask.data),
                             cropped_mask.rows * cropped_mask.cols * sizeof(float));
 
-            // add tensor to the list of detected objects
-            detected_object.tensors.push_back(tensor.gst_structure());
-            objects.push_back(detected_object);
-        }
-        output_data += object_size;
+            objects.push_back(std::move(detected_object));
 
-        // Future optimization: generate masks after running NMS algorithm on detected objects
-    }
+            // Future optimization: generate masks after running NMS algorithm on detected objects
+        });
 }
 
 TensorsTable YOLOv8SegConverter::convert(const OutputBlobs &output_blobs) {
@@ -331,18 +387,19 @@ TensorsTable YOLOv8SegConverter::convert(const OutputBlobs &output_blobs) {
             const InferenceBackend::OutputBlob::Ptr blob = blob_iter.second;
             std::vector<size_t> dims = blob->GetDims();
             // mask blob has shape: [batch, mask_count, height/4, width/4]
-            if ((dims.size() == 4) && (dims[0] == batch_size) && (dims[2] == getModelInputImageInfo().height / 4) &&
-                (dims[3] == getModelInputImageInfo().width / 4)) {
+            if ((dims.size() == MASKS_DIMS_SIZE) && (dims[MASKS_DIM_BATCH] == batch_size) &&
+                (dims[MASKS_DIM_HEIGHT] == getModelInputImageInfo().height / YOLOV8_MASK_DOWNSCALE) &&
+                (dims[MASKS_DIM_WIDTH] == getModelInputImageInfo().width / YOLOV8_MASK_DOWNSCALE)) {
                 masks_blob = InferenceBackend::OutputBlob::Ptr(blob);
             }
-            // boxes blob has shape: [batch, 5 + class_count + mask_count, num_boxes]
-            if ((dims.size() == 3) && (dims[0] == batch_size)) {
+            // boxes blob has shape: [batch, 4 + class_count + mask_count, num_boxes]
+            if ((dims.size() == BOXES_DIMS_SIZE) && (dims[BOXES_DIM_BATCH] == batch_size)) {
                 boxes_blob = InferenceBackend::OutputBlob::Ptr(blob);
             }
         }
 
         if (boxes_blob == nullptr || masks_blob == nullptr) {
-            std::throw_with_nested(std::runtime_error("Failed to intentify output blobs for yolo8-seg converter."));
+            std::throw_with_nested(std::runtime_error("Failed to identify output blobs for yolo8-seg converter."));
         }
 
         DetectedObjectsTable objects_table(batch_size);

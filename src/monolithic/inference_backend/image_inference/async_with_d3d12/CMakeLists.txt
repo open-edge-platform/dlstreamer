@@ -37,6 +37,7 @@ if(WIN32)
         logger
         utils
         d3d12
+        d3dcompiler
         dxgi
         openvino::runtime
         OpenCL::OpenCL

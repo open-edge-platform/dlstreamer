@@ -366,7 +366,7 @@ DLStreamerWatermarkMeta.text_meta_add(buffer, x=10, y=30, text="...",
 
 Attach a probe to inspect metadata per frame: count objects, log events, or selectively drop frames.
 Pad probes are **read-only** — they cannot modify pixel data or add new GstMeta.
-See [Reading Analytics Metadata](#reading-analytics-metadata) for the iteration API.
+See [Reading Analytics Metadata](#pattern-4-reading-analytics-metadata) for the iteration API.
 For logic that must write metadata, use Pattern 7 (BaseTransform) instead.
 
 **Return values:**
@@ -397,7 +397,7 @@ pipeline.get_by_name("my_element").get_static_pad("sink").add_probe(
 
 Pull frames into Python via `appsink` for processing outside the pipeline.
 Unlike a pad probe, the appsink callback holds a sample reference and can modify the buffer.
-See [Reading Analytics Metadata](#reading-analytics-metadata) for the metadata iteration API.
+See [Reading Analytics Metadata](#pattern-4-reading-analytics-metadata) for the metadata iteration API.
 
 ```python
 def on_new_sample(sink, user_data):
@@ -426,7 +426,7 @@ appsink.connect("new-sample", on_new_sample, None)
 
 Subclass `GstBase.BaseTransform` for per-frame analytics that reads metadata, modifies pixel data,
 or adds new GstMeta to the buffer. Use when a pad probe (Pattern 5) is insufficient — e.g. when
-writing watermark text. See [Reading Analytics Metadata](#reading-analytics-metadata) for the
+writing watermark text. See [Reading Analytics Metadata](#pattern-4-reading-analytics-metadata) for the
 metadata iteration API.
 
 #### Conventions

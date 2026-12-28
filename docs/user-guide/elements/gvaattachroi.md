@@ -1,7 +1,15 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Describes the gvaattachroi element, which attaches one or more regions of interest to video frames so that inference runs on them instead of the full frame.
+   :keywords: DL Streamer, gvaattachroi, region of interest, ROI, attach ROI, inference
+```
+hide_directive-->
+
 # gvaattachroi
 
-Provides the ability to define one or more regions of interest to
-perform inference on (instead of the full frame).
+Attaches ROIs from the `roi` property or a JSON file to video frames, to
+perform inference on them (instead of the full frame).
 
 On Windows, the element also accepts `video/x-raw(memory:D3D11Memory)` and
 `video/x-raw(memory:D3D12Memory)` in `NV12` and `BGRA`.

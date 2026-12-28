@@ -48,6 +48,7 @@ class ImageToTensorConverter {
     std::vector<ov::Tensor> ImageNv12ToTensor(const Image &image);
     std::vector<ov::Tensor> ImageNv12SurfaceToTensor(const Image &image);
     std::vector<ov::Tensor> ImageD3dBgrxSurfaceToTensor(const Image &image);
+    ov::Tensor ImageD3d12RgbpToNpuTensor(const Image &image);
     std::vector<ov::Tensor> ImageI420ToTensor(const Image &image) const;
 
     std::shared_ptr<dlstreamer::OpenVINOContext> gpu_context_;
@@ -58,6 +59,9 @@ class ImageToTensorConverter {
     std::unique_ptr<ov::intel_npu::level_zero::ZeroContext> npu_context_;
     std::unordered_map<int, ov::Tensor> npu_dmabuf_tensor_cache_;
     std::mutex npu_dmabuf_cache_mutex_;
+    // Same for the D3D12 surface sharing path on NPU: remote tensors per D3D12 cross-adapter heap
+    // NT handle. The producer owns the handles and keeps them open as long as it feeds this converter.
+    std::unordered_map<void *, ov::Tensor> npu_d3d12_tensor_cache_;
 
     // Fix for https://github.com/open-edge-platform/dlstreamer/issues/1240: GPU remote tensors of the VA surfaces
     // shared with the GPU (VAAPI_SURFACE_SHARING path), cached per surface for the lifetime of this converter.

@@ -15,11 +15,73 @@
 #include <atomic>
 #include <map>
 #include <memory>
+#include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace post_processing {
 
 const double DEFAULT_IOU_THRESHOLD = 0.4;
+
+// Owns the extra tensors of a detection (masks, keypoints), so they are freed on every path, including exceptions
+class DetectionTensors {
+  public:
+    DetectionTensors() = default;
+
+    DetectionTensors(const DetectionTensors &other) {
+        items.reserve(other.items.size());
+        for (GstStructure *structure : other.items)
+            items.push_back(gst_structure_copy(structure));
+    }
+
+    DetectionTensors(DetectionTensors &&other) noexcept : items(std::exchange(other.items, {})) {
+    }
+
+    DetectionTensors &operator=(DetectionTensors other) noexcept {
+        items.swap(other.items);
+        return *this;
+    }
+
+    ~DetectionTensors() {
+        for (GstStructure *structure : items)
+            if (structure)
+                gst_structure_free(structure);
+    }
+
+    // Takes ownership of the structure and returns it for further initialization
+    GstStructure *add(GstStructure *structure) {
+        if (!structure)
+            throw std::invalid_argument("Detection tensor structure is null.");
+        try {
+            items.push_back(structure);
+        } catch (...) {
+            gst_structure_free(structure);
+            throw;
+        }
+        return structure;
+    }
+
+    size_t size() const {
+        return items.size();
+    }
+
+    std::vector<GstStructure *>::const_iterator begin() const {
+        return items.begin();
+    }
+
+    std::vector<GstStructure *>::const_iterator end() const {
+        return items.end();
+    }
+
+    // The caller becomes responsible for freeing the returned structures
+    std::vector<GstStructure *> release() {
+        return std::exchange(items, {});
+    }
+
+  private:
+    std::vector<GstStructure *> items;
+};
 
 class BlobToROIConverter : public BlobToMetaConverter {
   protected:
@@ -35,7 +97,7 @@ class BlobToROIConverter : public BlobToMetaConverter {
         size_t label_id;
         std::string label;
 
-        std::vector<GstStructure *> tensors;
+        DetectionTensors tensors;
 
         // Optional monocular-3D cuboid (mono3d/MonoDETR). When has_3d is set, the meta attacher
         // also emits a GstAnalyticsCamera3DODMtd. Location is bottom-centre in the rectified
@@ -71,7 +133,11 @@ class BlobToROIConverter : public BlobToMetaConverter {
             return this->confidence > other.confidence;
         }
 
-        std::vector<GstStructure *> toTensor(const GstStructureUniquePtr &detection_result) const {
+        // Hands the tensors of the detection over to the result
+        std::vector<GstStructure *> toTensor(const GstStructureUniquePtr &detection_result) {
+            std::vector<GstStructure *> results;
+            results.reserve(1 + tensors.size());
+
             GstStructure *detection_tensor = gst_structure_copy(detection_result.get());
 
             gst_structure_set_name(detection_tensor, "detection"); // make sure name="detection"
@@ -89,9 +155,9 @@ class BlobToROIConverter : public BlobToMetaConverter {
                                   dim_l, "det3d_ry", G_TYPE_DOUBLE, rotation_y, "det3d_alpha", G_TYPE_DOUBLE, alpha,
                                   NULL);
 
-            std::vector<GstStructure *> results{detection_tensor};
-            for (size_t i = 0; i < tensors.size(); i++)
-                results.push_back(tensors[i]);
+            results.push_back(detection_tensor);
+            for (GstStructure *tensor : tensors.release())
+                results.push_back(tensor);
 
             return results;
         }
@@ -153,7 +219,7 @@ class BlobToROIConverter : public BlobToMetaConverter {
 
     TensorsTable storeObjects(DetectedObjectsTable &objects) const;
     void runNms(std::vector<DetectedObject> &candidates) const;
-    TensorsTable toTensorsTable(const DetectedObjectsTable &bboxes_table) const;
+    TensorsTable toTensorsTable(DetectedObjectsTable &bboxes_table) const;
 
     // Can be changed while running, see setConfidenceThreshold(). Reads in the converters are plain comparisons: the
     // atomic converts to double implicitly.

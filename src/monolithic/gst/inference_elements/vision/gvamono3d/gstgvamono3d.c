@@ -38,6 +38,14 @@ G_DEFINE_TYPE_WITH_CODE(GstGvaMono3d, gst_gva_mono3d, GST_TYPE_GVA_BASE_INFERENC
 static gboolean gst_gva_mono3d_start(GstBaseTransform *trans) {
     GstGvaMono3d *gvamono3d = GST_GVA_MONO3D(trans);
 
+    if (gvamono3d->calibration_file && *gvamono3d->calibration_file &&
+        !g_file_test(gvamono3d->calibration_file, G_FILE_TEST_IS_REGULAR)) {
+        GST_ELEMENT_ERROR(
+            gvamono3d, RESOURCE, NOT_FOUND,
+            ("calibration-file '%s' does not exist or is not a regular file", gvamono3d->calibration_file), (NULL));
+        return FALSE;
+    }
+
     GST_INFO_OBJECT(gvamono3d, "%s parameters:\n -- Threshold: %f\n -- Calibration file: %s\n",
                     GST_ELEMENT_NAME(GST_ELEMENT_CAST(gvamono3d)), gvamono3d->threshold,
                     gvamono3d->calibration_file ? gvamono3d->calibration_file : "(none)");
