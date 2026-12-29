@@ -10,7 +10,7 @@ if(WIN32)
     pkg_check_modules(GSTD3D11 gstreamer-d3d11-1.0>=1.16 REQUIRED)
 endif()
 
-add_library(${TARGET_NAME} SHARED allocator.cpp transform_element.cpp)
+add_library(${TARGET_NAME} SHARED allocator.cpp)
 set_compile_flags(${TARGET_NAME})
 if(WIN32)
     add_vs_version_resource(${TARGET_NAME})
@@ -29,15 +29,15 @@ if(WIN32)
     target_include_directories(${TARGET_NAME}
     PRIVATE
         ${GSTD3D11_INCLUDE_DIRS}
+        ${GSTD3D12_INCLUDE_DIRS}
     )
+    target_compile_definitions(${TARGET_NAME} PRIVATE GST_USE_UNSTABLE_API)
 endif()
 
 target_link_libraries(${TARGET_NAME}
 PUBLIC
         dlstreamer_api
-        dlstreamer_gst_utils
         dlstreamer_gst_meta
-        gst_logger_sink
         ${GSTREAMER_LIBRARIES}
         ${GSTVIDEO_LIBRARIES}
         ${GLIB2_LIBRARIES}
@@ -49,14 +49,8 @@ if(WIN32)
     target_link_libraries(${TARGET_NAME}
     PRIVATE
         ${GSTD3D11_LIBRARIES}
+        ${GSTD3D12_LIBRARIES}
     )
 endif()
 
 install(TARGETS ${TARGET_NAME} DESTINATION ${DLSTREAMER_PLUGINS_INSTALL_PATH})
-
-execute_process(COMMAND which icpx RESULT_VARIABLE status OUTPUT_VARIABLE out OUTPUT_QUIET )
-if(status EQUAL 0)
-    add_subdirectory(sycl)
-else()
-    message("Intel® oneAPI DPC++ Compiler not found, skipping dlstreamer_gst_sycl library")
-endif()

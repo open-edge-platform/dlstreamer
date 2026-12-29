@@ -15,11 +15,9 @@
 #ifndef _WIN32
 #include <dlstreamer/gst/context.h>
 #include <dlstreamer/vaapi/context.h>
-#include <opencv2/core/va_intel.hpp>
 #endif
 
 #include <opencv2/core.hpp>
-#include <opencv2/core/ocl.hpp>
 #include <opencv2/imgproc.hpp>
 
 G_BEGIN_DECLS
@@ -51,10 +49,6 @@ struct _GstGvaWatermarkImpl {
     std::shared_ptr<dlstreamer::VAAPIContext> vaapi_ctx;
     std::shared_ptr<dlstreamer::MemoryMapperGSTToVAAPI> gst_to_vaapi;
 #endif
-
-    bool overlay_ready = false;
-    cv::Mat overlay_cpu;
-    cv::UMat overlay_gpu;
 };
 
 struct _GstGvaWatermarkImplClass {
@@ -76,12 +70,15 @@ enum { PROP_0, PROP_DEVICE, PROP_OBB, PROP_DISPL_AVGFPS, PROP_DISPL_CFG };
     "\t\t\tshow-labels=<bool> enable or disable displaying text labels, default true\n"                                \
     "\t\t\tfont-scale=<double 0.1 to 2.0> scale factor for text labels, default 0.5\n"                                 \
     "\t\t\tthickness=<uint 1 to 10> bounding box thickness, default 2\n"                                               \
-    "\t\t\tcolor-idx=<int> color index for bounding box, keypoints, and text, default -1 (use default colors: 0 red, " \
-    "1 green, 2 blue)\n"                                                                                               \
+    "\t\t\tcolor-idx=<int> built-in color table entry for bounding box, keypoints, and text, default -1 (per-object "  \
+    "colors). Built-in table: 0 red, 1 green, 2 blue, 3 yellow, 4 cyan, 5 magenta, 6-17 intermediate hues, 18 "        \
+    "black, 19 white\n"                                                                                                \
+    "\t\t\tcolor-table=<path> file with object colors per label, one 'label: R,G,B' entry (0 to 255) per line, '#' "   \
+    "starts a comment, default empty (built-in colors derived from the label)\n"                                       \
     "\t\t\tfont-type=<string> font type for text labels (simplex, plain, duplex, complex, triplex, complex_small, "    \
     "script_simplex, script_complex), default triplex\n"                                                               \
     "\t\t\tdraw-txt-bg=<bool> enable or disable displaying text labels background, by enabling it the text color "     \
-    "is set to white, default true\n"                                                                                  \
+    "is set to black or white, whichever contrasts better with the background, default true\n"                         \
     "\t\t\tshow-roi=<string> colon-separated list of labels to include (only these objects will be shown), "           \
     "default empty\n"                                                                                                  \
     "\t\t\thide-roi=<string> colon-separated list of labels to exclude (these objects will be hidden), default "       \
@@ -92,7 +89,6 @@ enum { PROP_0, PROP_DEVICE, PROP_OBB, PROP_DISPL_AVGFPS, PROP_DISPL_CFG };
     "\t\t\tshow-blur-roi=<string> colon-separated list of object labels to blur (e.g. 'face:person')\n"                \
     "\t\t\thide-blur-roi=<string> colon-separated list of object labels to exclude from blurring\n"                    \
     "\t\t\tNOTE: show-blur-roi takes precedence over hide-blur-roi when both are specified\n"                          \
-    "\t\t\tNOTE: currently this option is only supported for CPU\n"                                                    \
     "\t\t\ttext-x=<float> x position (pixels) for full-frame text (e.g. from gvagenai), default 0\n"                   \
     "\t\t\ttext-y=<float> y position (pixels) for full-frame text (e.g. from gvagenai), default 25\n"                  \
     "\t\t\tff-custom-txt=<string> extra custom text for full-frame display (limit 20 characters), "                    \
@@ -100,6 +96,7 @@ enum { PROP_0, PROP_DEVICE, PROP_OBB, PROP_DISPL_AVGFPS, PROP_DISPL_CFG };
     "\t\t\tNOTE: text-x and text-y apply to ff-custom-txt position\n"                                                  \
     "\t\t\te.g.: displ-cfg=show-labels=false\n"                                                                        \
     "\t\t\te.g.: displ-cfg=font-scale=0.5,thickness=3,color-idx=2,font-type=plain\n"                                   \
+    "\t\t\te.g.: displ-cfg=color-table=/path/to/colors.txt\n"                                                          \
     "\t\t\te.g.: displ-cfg=show-labels=true,show-roi=person:car:truck\n"                                               \
     "\t\t\te.g.: displ-cfg=show-labels=true,hide-roi=bottle:cup\n"                                                     \
     "\t\t\te.g.: displ-cfg=enable-blur=true,show-blur-roi=face:person\n"                                               \

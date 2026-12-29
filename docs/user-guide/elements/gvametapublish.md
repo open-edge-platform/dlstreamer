@@ -1,3 +1,11 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Describes the gvametapublish element, which publishes JSON metadata to MQTT or Kafka message brokers or files.
+   :keywords: DL Streamer, gvametapublish, JSON, metadata, MQTT, Kafka, TLS, file publishing
+```
+hide_directive-->
+
 # gvametapublish
 
 Publishes the JSON metadata to MQTT or Kafka message brokers or files.
@@ -7,7 +15,7 @@ metadata that passes through the element will not be cached or
 published. It will simply pass through to the next element in the
 pipeline.
 
-```bash
+```text
 Pad Templates:
   SRC template: 'src'
     Availability: Always
@@ -72,10 +80,25 @@ Element Properties:
                         String. Default: null
 ```
 
+> [!IMPORTANT]
+> **Upgrade note (behavior change):** when `method=file`, `file-path` is now rejected if it
+> resolves to a symlink (mitigates symlink-planting attacks that could redirect the write to an
+> unintended file). If you intentionally point `file-path` at a symlink, replace it with a bind
+> mount or write directly to the real path instead.
+
 The MQTT configuration file used with the `mqtt-config` property should
 conform to the following JSON schema. Values specified in the
 configuration file override values assigned to the individual properties
 listed above.
+
+> [!IMPORTANT]
+> **Upgrade note (behavior change):** `ssl_verify` and `ssl_enable_server_cert_auth` now
+> default to `1` (enabled) instead of `0` whenever `TLS` is `true`. If you already use
+> `"TLS": true` with a self-signed or otherwise unverifiable broker certificate and did **not**
+> explicitly set these fields, the connection previously succeeded without verification and may
+> now fail. To restore the previous behavior, set `ssl_verify` and/or
+> `ssl_enable_server_cert_auth` to `0` explicitly in your `mqtt-config` file, or (recommended)
+> configure `ssl_CA_certificate` so the broker's certificate verifies correctly.
 
 ```json
 {
@@ -110,11 +133,11 @@ listed above.
     },
     "ssl_verify": {
       "type": "integer",
-      "description": "An integer indicating whether to carry out post-connect checks, including that a certificate matches the given host name. A value of 0 means verification is disabled. Default: 0."
+      "description": "An integer indicating whether to carry out post-connect checks, including that a certificate matches the given host name. A value of 0 means verification is disabled. Default: 1 (enabled) when TLS is used."
     },
     "ssl_enable_server_cert_auth": {
       "type": "integer",
-      "description": "An integer indicating whether to enable server certificate authentication. A value of 0 means it is disabled. Default: 0."
+      "description": "An integer indicating whether to enable server certificate authentication. A value of 0 means it is disabled. Default: 1 (enabled) when TLS is used."
     },
     "ssl_CA_certificate": {
       "type": ["string", "null"],
@@ -128,7 +151,7 @@ listed above.
       "type": ["string", "null"],
       "description": "The path to the client's private key file. Default: null."
     },
-    
+
   },
   "required": ["address"]
 }
@@ -158,18 +181,18 @@ certificates and keys are beyond the scope of this component.
 
 **Key Points:**
 
-- **Certificate and Key Handling:** The plugin passes the
-paths to the certificates and keys to the Paho library, but does not
-handle their storage or protection.
+- **Certificate and Key Handling:** The element passes the
+  paths to the certificates and keys to the Paho library, but does not
+  handle their storage or protection.
 - **Responsibility:** The
-responsibility for securely storing and protecting the certificates and
-keys (ensuring confidentiality and integrity for private keys and
-integrity for public keys) lies with the external application or system
-that uses this element. Additionally, the external application is
-responsible for generation, provisioning, and removal of keys,
-ensuring that these processes are conducted securely and in accordance
-with best practices.
+  responsibility for securely storing and protecting the certificates and
+  keys (ensuring confidentiality and integrity for private keys and
+  integrity for public keys) lies with the external application or system
+  that uses this element. Additionally, the external application is
+  responsible for generation, provisioning, and removal of keys,
+  ensuring that these processes are conducted securely and in accordance
+  with best practices.
 - **Security Measures:** It is recommended that
-the external application implements appropriate security measures to
-ensure confidentiality, integrity, and availability of
-cryptographic credentials.
+  the external application implements appropriate security measures to
+  ensure confidentiality, integrity, and availability of
+  cryptographic credentials.

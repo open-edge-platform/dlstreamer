@@ -27,40 +27,25 @@ The pipeline created by the example script is displayed for inspection before th
 
 ## Models
 
-The sample uses the following pre-trained models from OpenVINO™ Toolkit [Open Model Zoo](https://github.com/openvinotoolkit/open_model_zoo)
-*   [__mask_rcnn_inception_resnet_v2_atrous_coco__](https://github.com/openvinotoolkit/open_model_zoo/tree/master/models/public/mask_rcnn_inception_resnet_v2_atrous_coco) (default)
-*   [__mask_rcnn_resnet50_atrous_coco__](https://github.com/openvinotoolkit/open_model_zoo/tree/master/models/public/mask_rcnn_resnet50_atrous_coco)
-
-
-> **NOTE**: Before running samples (including this one), run the script `download_omz_models.sh` once (the script is located in `samples` top folder) to download all models required for this and other samples.
-
-
+The `--model` option only accepts a model from the script's supported list: `yolo26s-seg` (default) or `yolo11s-seg`. The model is loaded from `$MODELS_PATH/public/<model>/FP16/<model>.xml`; prepare it with the `download_ultralytics_models.py` helper from [`scripts/download_models`](../../../../scripts/download_models/README.md#2-ultralytics-conversion). The models used to validate this sample are listed in [Validation](#validation).
 
 ## Running
 
 If Python requirements are not installed yet:
 
 ```sh
-python3 -m pip install --upgrade pip
-python3 -m pip install -r ../../../../requirements.txt
-cd -
+uv pip install -r ../../../../requirements.txt
 ```
-The sample script __instance_segmentation.sh__ accepts the following command line optional arguments:
-* --input - a web camera device (ex. `/dev/video0`), an url or a path to an MP4 video file (*a sample video from videos.pexels.com is used by default*)
-* --model - mask_rcnn_inception_resnet_v2_atrous_coco (*default*) or  mask_rcnn_resnet50_atrous_coco
-* --output - file (*default*), display, fps, json, display-and-json, jpeg
-* --device - CPU (*default*), GPU, NPU
 
-The --output option is described below in __Sample Output__ section.
-
-For example:
+`instance_segmentation.sh` requires an explicit input video, URI, or camera device:
 
 ```sh
-./instance_segmentation.sh --input my_video.mp4 --output json --device GPU
+./instance_segmentation.sh --input /path/to/video.mp4 --output json --device GPU
 ```
 
-will run the default model (mask_rcnn_inception_resnet_v2_atrous_coco) on a GPU to detect object boundaries in my_video.mp4. The detection results will be stored in a file named DLS_my_video_GPU.json.
+Use any video supported by GStreamer with objects from the model's label set. This example uses `yolo26s-seg`; the video path and model are illustrative, not fixed requirements.
 
+The `--output` option is described below in the **Sample Output** section.
 
 ## Sample Output
 
@@ -76,5 +61,12 @@ The script's output is determined by the --output parameter value:
 * display-and-json - the results are both displayed on the screen and saved in a JSON file
 * fps - the script measures and displays the frames per second without saving any visual output
 
+## Validation
+
+This sample was validated with:
+
+- Models: `yolo26s-seg`, `yolo11s-seg`
+- Video: [`1192116-sd_640_360_30fps.mp4`](https://videos.pexels.com/video-files/1192116/1192116-sd_640_360_30fps.mp4)
+
 ## See also
-* [Samples overview](../../README.md)
+* [Samples overview](../../../README.md)

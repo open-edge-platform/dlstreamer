@@ -1,0 +1,689 @@
+{
+  "artifacts/DIFF_REPORTS_DLS_functional_tests/classification_resnet_GPU/ARL_on_host_ubuntu24/summary.json": [
+    {
+      "timestamp": 0,
+      "severity": 4.2,
+      "unmatched_gt": 2,
+      "unmatched_pred": 0,
+      "pairs": [
+        {
+          "label": "person",
+          "gt_prob": 0.8,
+          "pred_prob": 0.4,
+          "iou": 0.55
+        }
+      ]
+    },
+    {
+      "timestamp": 33333333,
+      "severity": 3.1,
+      "unmatched_gt": 2,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 66666666,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": [
+        {
+          "label": "person",
+          "gt_prob": 0.9,
+          "pred_prob": 0.9,
+          "iou": 1.0
+        }
+      ]
+    }
+  ],
+  "artifacts/DIFF_REPORTS_DLS_functional_tests/detection_yolo11s_CPU/ARL_on_host_ubuntu24/summary.json": [
+    {
+      "timestamp": 0,
+      "severity": 0.06,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": [
+        {
+          "label": "car",
+          "gt_prob": 0.91,
+          "pred_prob": 0.89,
+          "iou": 0.97
+        }
+      ]
+    },
+    {
+      "timestamp": 33333333,
+      "severity": 0.04,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": [
+        {
+          "label": "car",
+          "gt_prob": 0.88,
+          "pred_prob": 0.87,
+          "iou": 0.98
+        }
+      ]
+    },
+    {
+      "timestamp": 66666666,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": [
+        {
+          "label": "car",
+          "gt_prob": 0.9,
+          "pred_prob": 0.9,
+          "iou": 1.0
+        }
+      ]
+    }
+  ],
+  "artifacts/DIFF_REPORTS_DLS_functional_tests/detection_yolo11s_CPU/PTL_on_host_ubuntu24/summary.json": [
+    {
+      "timestamp": 0,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": [
+        {
+          "label": "car",
+          "gt_prob": 0.9,
+          "pred_prob": 0.9,
+          "iou": 1.0
+        }
+      ]
+    },
+    {
+      "timestamp": 1,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 2,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 3,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 4,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 5,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 6,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 7,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 8,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 9,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 10,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 11,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 12,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 13,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 14,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 15,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 16,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 17,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 18,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 19,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 20,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 21,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 22,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 23,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 24,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 25,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 26,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 27,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 28,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 29,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 30,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 31,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 32,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 33,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 34,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 35,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 36,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 37,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 38,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 39,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 40,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 41,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 42,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 43,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 44,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 45,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 46,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 47,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 48,
+      "severity": 0.0,
+      "unmatched_gt": 0,
+      "unmatched_pred": 0,
+      "pairs": []
+    },
+    {
+      "timestamp": 49,
+      "severity": 1.7,
+      "unmatched_gt": 0,
+      "unmatched_pred": 1,
+      "pairs": []
+    }
+  ],
+  "artifacts/DLS_functional_tests_ARL_on_host_ubuntu24_results/DLS_functional_tests_ARL_on_host_ubuntu24_results_initial.txt": [
+    "Passed: 10",
+    "Failed: 2",
+    "[pass] detection_yolov8_CPU (4s)",
+    "[! FAIL !] detection_yolo11s_CPU (12s)",
+    "[! FAIL !] classification_resnet_GPU (8s)",
+    "[flaky] python_smart_nvr_CPU",
+    ""
+  ],
+  "artifacts/DLS_functional_tests_PTL_on_host_ubuntu24_results/DLS_functional_tests_PTL_on_host_ubuntu24_results_initial.txt": [
+    "Passed: 10",
+    "Failed: 2",
+    "[! FAIL !] detection_yolo11s_CPU (12s)",
+    "[! FAIL !] python_prompted_detection_NPU (3s)",
+    ""
+  ],
+  "jobs.json": [
+    {
+      "id": 1,
+      "name": "DLS SCAN: pylint",
+      "conclusion": "failure",
+      "html_url": "https://github.com/o/r/actions/runs/9/job/1",
+      "steps": [
+        {
+          "name": "Run pylint",
+          "number": 4,
+          "conclusion": "failure"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "DLS SCAN: shellcheck",
+      "conclusion": "failure",
+      "html_url": "https://github.com/o/r/actions/runs/9/job/2",
+      "steps": [
+        {
+          "name": "Run shellcheck",
+          "number": 3,
+          "conclusion": "failure"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "DLS SCAN: yamllint",
+      "conclusion": "failure",
+      "html_url": "https://github.com/o/r/actions/runs/9/job/3",
+      "steps": [
+        {
+          "name": "Run yamlint",
+          "number": 3,
+          "conclusion": "failure"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "name": "DLS SCAN: check license headers",
+      "conclusion": "failure",
+      "html_url": "https://github.com/o/r/actions/runs/9/job/4",
+      "steps": [
+        {
+          "name": "Check license headers",
+          "number": 3,
+          "conclusion": "failure"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "name": "DLS BUILD: make build",
+      "conclusion": "failure",
+      "html_url": "https://github.com/o/r/actions/runs/9/job/5",
+      "steps": [
+        {
+          "name": "Build",
+          "number": 5,
+          "conclusion": "failure"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "name": "DLS BUILD & TEST: .deb pkgs & img / [ARL] Build and test ubuntu24 .debs & deb imgs",
+      "conclusion": "failure",
+      "html_url": "https://github.com/o/r/actions/runs/9/job/6",
+      "steps": [
+        {
+          "name": "Check and display host test results",
+          "number": 31,
+          "conclusion": "failure"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "name": "DLS BUILD & TEST: .deb pkgs & img / [PTL] Build and test ubuntu24 .debs & deb imgs",
+      "conclusion": "failure",
+      "html_url": "https://github.com/o/r/actions/runs/9/job/7",
+      "steps": [
+        {
+          "name": "Check and display host test results",
+          "number": 31,
+          "conclusion": "failure"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "name": "DLS TEST: models download / download",
+      "conclusion": "failure",
+      "html_url": "https://github.com/o/r/actions/runs/9/job/8",
+      "steps": [
+        {
+          "name": "Download models",
+          "number": 6,
+          "conclusion": "failure"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "name": "Check Models Download Status",
+      "conclusion": "failure",
+      "html_url": "https://github.com/o/r/actions/runs/9/job/9",
+      "steps": [
+        {
+          "name": "Report models download status",
+          "number": 2,
+          "conclusion": "failure"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "name": "DLS SCAN: Bandit",
+      "conclusion": "success",
+      "html_url": "https://github.com/o/r/actions/runs/9/job/10",
+      "steps": []
+    },
+    {
+      "id": 11,
+      "name": "DLS BUILD: dev imgs & run unit tests / ubuntu24",
+      "conclusion": "failure",
+      "html_url": "https://github.com/o/r/actions/runs/9/job/11",
+      "steps": [
+        {
+          "name": "Run unit tests",
+          "number": 9,
+          "conclusion": "failure"
+        }
+      ]
+    }
+  ],
+  "logs/1.log": [
+    "2026-12-09T10:00:00.1000000Z ##[group]Run pylint --recursive=y --rcfile=dlstreamer-repo/pylintrc",
+    "2026-12-09T10:00:01.2000000Z ************* Module ci_failure_demo.demo_pylint",
+    "2026-12-09T10:00:01.2000001Z dlstreamer-repo/tests/ci_failure_demo/demo_pylint.py:9:11: E0602: Undefined variable 'missing_value' (undefined-variable)",
+    "2026-12-09T10:00:01.2000002Z dlstreamer-repo/tests/ci_failure_demo/demo_pylint.py:4:0: W0611: Unused import os (unused-import)",
+    "2026-12-09T10:00:01.2000003Z dlstreamer-repo/tests/ci_failure_demo/demo_pylint.py:13:4: E1101: Instance of 'int' has no 'append' member (no-member)",
+    "2026-12-09T10:00:01.3000000Z Your code has been rated at 9.99/10",
+    "2026-12-09T10:00:02.0000000Z ##[error]Process completed with exit code 1.",
+    ""
+  ],
+  "logs/11.log": [
+    "2026-12-09T10:00:00.1000000Z ##[group]Run unit tests",
+    "2026-12-09T10:10:00.0000000Z [ RUN      ] VideoFrameTest.AddRegion",
+    "2026-12-09T10:10:00.1000000Z /src/tests/unit_tests/video_frame_test.cpp:57: Failure",
+    "2026-12-09T10:10:00.1000001Z Expected equality of these values:",
+    "2026-12-09T10:10:00.1000002Z   regions.size()",
+    "2026-12-09T10:10:00.1000003Z     Which is: 2",
+    "2026-12-09T10:10:00.1000004Z   3",
+    "2026-12-09T10:10:00.2000000Z [  FAILED  ] VideoFrameTest.AddRegion (1 ms)",
+    "2026-12-09T10:10:01.0000000Z [  FAILED  ] 1 test, listed below:",
+    "2026-12-09T10:10:01.0000001Z [  FAILED  ] VideoFrameTest.AddRegion",
+    "2026-12-09T10:10:02.0000000Z ##[error]Process completed with exit code 1.",
+    ""
+  ],
+  "logs/2.log": [
+    "2026-12-09T10:00:00.1000000Z ##[group]Run find . -name \"*.sh\" -exec shellcheck {} \\;",
+    "2026-12-09T10:00:01.0000000Z",
+    "2026-12-09T10:00:01.0000001Z In ./tests/ci_failure_demo/demo_shellcheck.sh line 7:",
+    "2026-12-09T10:00:01.0000002Z rm -rf $WORKDIR/",
+    "2026-12-09T10:00:01.0000003Z        ^------^ SC2115 (error): Use \"${var:?}\" to ensure this never expands to /* .",
+    "2026-12-09T10:00:01.0000004Z",
+    "2026-12-09T10:00:01.0000005Z In ./tests/ci_failure_demo/demo_shellcheck.sh line 9:",
+    "2026-12-09T10:00:01.0000006Z cd $WORKDIR",
+    "2026-12-09T10:00:01.0000007Z    ^------^ SC2086 (info): Double quote to prevent globbing and word splitting.",
+    "2026-12-09T10:00:01.0000008Z",
+    "2026-12-09T10:00:01.0000009Z For more information:",
+    "2026-12-09T10:00:01.0000010Z   https://www.shellcheck.net/wiki/SC2086 -- Double quote to prevent globbing and ...",
+    "2026-12-09T10:00:02.0000000Z ##[error]Process completed with exit code 1.",
+    ""
+  ],
+  "logs/3.log": [
+    "2026-12-09T10:00:00.1000000Z ##[group]Run yamllint .",
+    "2026-12-09T10:00:01.0000000Z ./tests/ci_failure_demo/demo.yaml",
+    "2026-12-09T10:00:01.0000001Z   3:1       error    syntax error: expected <block end>, but found '<block mapping start>' (syntax)",
+    "2026-12-09T10:00:01.0000002Z   8:81      warning  line too long (95 > 80 characters)  (line-length)",
+    "2026-12-09T10:00:02.0000000Z ##[error]Process completed with exit code 1.",
+    ""
+  ],
+  "logs/4.log": [
+    "2026-12-09T10:00:00.1000000Z ##[group]Run ./dlstreamer-repo/.github/actions/common/license-namespace-checker",
+    "2026-12-09T10:00:01.0000000Z tests/ci_failure_demo/demo_pylint.py",
+    "2026-12-09T10:00:01.0000001Z \tError: There is no valid copyright header (MIT or Apache v2)",
+    "2026-12-09T10:00:01.0000002Z tests/ci_failure_demo/demo_shellcheck.sh",
+    "2026-12-09T10:00:01.0000003Z \tError: Year 2026 is missing",
+    "2026-12-09T10:00:01.5000000Z ERROR: Found problems!",
+    "2026-12-09T10:00:02.0000000Z ##[error]Process completed with exit code 1.",
+    ""
+  ],
+  "logs/5.log": [
+    "2026-12-09T10:00:00.1000000Z ##[group]Run make build",
+    "2026-12-09T10:05:00.0000000Z [ 41%] Building CXX object src/monolithic/gst/CMakeFiles/gvadetect.dir/gvadetect.cpp.o",
+    "2026-12-09T10:05:01.0000000Z /home/runner/work/dlstreamer/src/monolithic/gst/gvadetect.cpp:128:17: error: 'num_streams' was not declared in this scope",
+    "2026-12-09T10:05:01.0000001Z   128 |     int n = num_streams;",
+    "2026-12-09T10:05:01.0000002Z       |             ^~~~~~~~~~~",
+    "2026-12-09T10:05:01.0000003Z /home/runner/work/dlstreamer/src/monolithic/gst/gvadetect.cpp:131:5: error: expected ';' before '}' token",
+    "2026-12-09T10:05:02.0000000Z make[2]: *** [src/monolithic/gst/CMakeFiles/gvadetect.dir/build.make:76: gvadetect.cpp.o] Error 1",
+    "2026-12-09T10:05:02.0000001Z make: *** [Makefile:146: all] Error 2",
+    "2026-12-09T10:05:03.0000000Z ##[error]Process completed with exit code 2.",
+    ""
+  ],
+  "logs/6.log": [
+    "2026-12-09T10:20:00.1000000Z ##[group]Run Check and display host test results",
+    "2026-12-09T10:20:01.0000000Z ##[error]2 test(s) failed",
+    "2026-12-09T10:20:01.0000001Z ##[error]Process completed with exit code 1.",
+    ""
+  ],
+  "logs/7.log": [
+    "2026-12-09T10:20:00.1000000Z ##[group]Run Check and display host test results",
+    "2026-12-09T10:20:00.5000000Z ERROR: Caught a segmentation fault while loading plugin file:",
+    "2026-12-09T10:20:00.5000001Z /opt/intel/dlstreamer/gstreamer/lib/gstreamer-1.0/libgstpython.so",
+    "2026-12-09T10:20:01.0000000Z ##[error]2 test(s) failed",
+    "2026-12-09T10:20:01.0000001Z ##[error]Process completed with exit code 1.",
+    ""
+  ],
+  "logs/8.log": [
+    "2026-12-09T10:00:00.1000000Z ##[group]Run ./download_models.sh",
+    "2026-12-09T10:00:10.0000000Z Downloading yolo11s ...",
+    "2026-12-09T10:00:40.0000000Z huggingface_hub.errors.HfHubHTTPError: 503 Server Error: Service Unavailable for url: https://huggingface.co/api/models/x",
+    "2026-12-09T10:00:41.0000000Z curl: (6) Could not resolve host: storage.openvinotoolkit.org",
+    "2026-12-09T10:00:42.0000000Z ##[error]Process completed with exit code 1.",
+    ""
+  ]
+}

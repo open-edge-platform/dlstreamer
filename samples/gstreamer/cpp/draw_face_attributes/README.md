@@ -11,30 +11,34 @@ Note that this sample doesn't contain .json files with post-processing rules as 
 
 ## Models
 
-The sample uses by default the following pre-trained models from OpenVINO™ Toolkit [Open Model Zoo](https://github.com/openvinotoolkit/open_model_zoo)
-*   __face-detection-adas-0001__ is primary detection network for finding faces
-*   __age-gender-recognition-retail-0013__ age and gender estimation on detected faces
-*   __emotions-recognition-retail-0003__ emotion estimation on detected faces
-*   __facial-landmarks-35-adas-0002-0009__ generates facial landmark points
-*   __head-pose-estimation-adas-0001__ estimates head pose
+The sample requires these models; the application searches `$MODELS_PATH` recursively for the hard-coded file names (preferring a path containing `FP16`) and its callback converts their outputs by model name:
+*   `centerface.xml` - face detection with facial landmark points
+*   `dima806_facial_age_image_detection.xml`, `dima806_fairface_gender_image_detection.xml`, `dima806_face_emotions_image_detection.xml` - age, gender and emotion classification, prepared with `download_hf_models.py`
 
-> **NOTE**: Before running samples (including this one), run script `download_omz_models.sh` once (the script located in `samples` top folder) to download all models required for this and other samples.
+Both helpers are described in [`scripts/download_models`](../../../../scripts/download_models/README.md); use `$MODELS_PATH` as their output root. The models used to validate this sample are listed in [Validation](#validation).
 
 ## Running
 
 ```sh
-./build_and_run.sh [INPUT_VIDEO]
+./build_and_run.sh [INPUT_VIDEO] [OUTPUT] [DEVICE] [OUTPUT_DIRECTORY]
 ```
 
 The script `build_and_run.sh` compiles the C++ sample into subfolder under `$HOME/intel/dl_streamer`, then runs the executable file.
 
-If no input parameters specified, the sample by default streams video example from HTTPS link (utilizing `urisourcebin` element) so requires internet connection.
+The script requires `INPUT_VIDEO`; output, device, and output directory are optional:
+1. [INPUT_VIDEO] input video file.
+Use any video supported by GStreamer; a clip containing faces is useful for this example. Pass its path as `INPUT_VIDEO`.
 The command-line parameter INPUT_VIDEO allows to change input video and supports
 * local video file
 * web camera device (ex. `/dev/video0`)
 * RTSP camera (URL starting with `rtsp://`) or other streaming source (ex URL starting with `http://`)
+2. [OUTPUT] output mode (default: `json`). Valid values: `display`, `display-and-json`, `json`, `file`.
+3. [DEVICE] inference device (default: `CPU`).
+4. [OUTPUT_DIRECTORY] directory `output.json` is copied to after the run (default: `/home/dlstreamer/`,
+   matching the DL Streamer Docker image's default user home). On a bare-metal install this
+   directory likely doesn't exist, so pass an existing writable directory (e.g. `.`) explicitly.
 
-> **NOTE**: You may need the following dependencies to build the sample:
+> **NOTE:** You may need the following dependencies to build the sample:
 ```sh
 sudo apt install cmake make build-essential
 ## On ubuntu24 you may also need libopencv-dev to build the sample
@@ -47,5 +51,12 @@ The sample
 * prints GStreamer pipeline string as passed to function `gst_parse_launch`
 * starts the pipeline and visualizes video with bounding boxes around detected faces, facial landmarks points, head pose, and text with classification results (age/gender, emotion) for each detected face
 
+## Validation
+
+This sample was validated with:
+
+- Models: `centerface` (FP16), `dima806_facial_age_image_detection`, `dima806_fairface_gender_image_detection`, `dima806_face_emotions_image_detection` (FP16)
+- Video: [`head-pose-face-detection-female-and-male.mp4`](https://github.com/intel-iot-devkit/sample-videos/raw/master/head-pose-face-detection-female-and-male.mp4)
+
 ## See also
-* [Samples overview](../../README.md)
+* [Samples overview](../../../README.md)

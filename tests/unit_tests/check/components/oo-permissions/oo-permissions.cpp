@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (C) 2024-2025 Intel Corporation
+ * Copyright (C) 2024-2026 Intel Corporation
  *
  * SPDX-License-Identifier: MIT
  ******************************************************************************/
@@ -13,7 +13,7 @@
 #include "common/post_processor.h"
 #include "glib.h"
 #include "gvaclassify/classification_history.h"
-#include "openvino/safe_queue.h"
+#include "openvino/infer_slot_pool.h"
 #include "post_processor/frame_wrapper.h"
 #include "tracker_factory.h"
 #include "vas/common.h"
@@ -57,7 +57,8 @@ GENERATE(startTimeSet);
 GENERATE(audio_base_inference);
 GENERATE(sliding_samples);
 
-GENERATE(queue_);
+GENERATE(free_);
+GENERATE(closed_);
 GENERATE(mutex_);
 GENERATE(condition_);
 
@@ -98,14 +99,20 @@ TEST(oo_permissions_test, self_test) {
 TEST(oo_permissions_test, tracker_test) {
     using vas::ot::ZeroTermChistTracker;
     using InitParameters = vas::ot::Tracker::InitParameters;
-    InitParameters init_parameters;
+    InitParameters init_parameters{};
     ZeroTermChistTracker tracker(init_parameters);
     ASSERT_EQ(is_visible_label(&tracker), false);
     ASSERT_EQ(is_visible_impl(&tracker), false);
     ASSERT_EQ(is_visiblelabels(&tracker), false);
     ASSERT_EQ(is_visibleTracker(&tracker), false);
     ASSERT_EQ(is_visibleZeroTermChistTracker(&tracker), false);
+    // Naming a member function without calling it is ill-formed, so GCC/Clang drop the decltype overload;
+    // MSVC accepts the expression and reports the public TrackObjects() as visible
+#ifdef _MSC_VER
+    ASSERT_EQ(is_visibleTrackObjects(&tracker), true);
+#else
     ASSERT_EQ(is_visibleTrackObjects(&tracker), false);
+#endif
 }
 
 TEST(oo_permissions_test, version_test) {
@@ -133,11 +140,12 @@ TEST(oo_permissions_test, audio_infer_impl_test) {
     ASSERT_EQ(is_visiblesliding_samples(&aii), false);
 }
 
-TEST(oo_permissions_test, safe_queue_test) {
-    SafeQueue<std::shared_ptr<int>> sq;
-    ASSERT_EQ(is_visiblequeue_(&sq), false);
-    ASSERT_EQ(is_visiblemutex_(&sq), false);
-    ASSERT_EQ(is_visiblecondition_(&sq), false);
+TEST(oo_permissions_test, infer_slot_pool_test) {
+    InferSlotPool<int *> pool;
+    ASSERT_EQ(is_visiblefree_(&pool), false);
+    ASSERT_EQ(is_visibleclosed_(&pool), false);
+    ASSERT_EQ(is_visiblemutex_(&pool), false);
+    ASSERT_EQ(is_visiblecondition_(&pool), false);
 }
 
 TEST(oo_permissions_test, classification_history_test) {

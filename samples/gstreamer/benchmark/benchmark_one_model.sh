@@ -1,6 +1,6 @@
 #!/bin/bash
 # ==============================================================================
-# Copyright (C) 2020-2025 Intel Corporation
+# Copyright (C) 2020-2026 Intel Corporation
 #
 # SPDX-License-Identifier: MIT
 # ==============================================================================
@@ -15,7 +15,7 @@ else
 fi
 
 VIDEO_FILE_NAME=${1}
-MODEL_PATH=${2:-"${MODELS_PATH}/intel/face-detection-adas-0001/FP16-INT8/face-detection-adas-0001.xml"}
+MODEL_PATH=${2:-"${MODELS_PATH}/public/centerface/FP16/centerface.xml"}
 DECODE_DEVICE=${3:-CPU}     # Supported values: "CPU", "GPU", "AUTO"
 INFERENCE_DEVICE=${4:-CPU}  # Supported values: "CPU", "GPU", "AUTO", "MULTI:GPU,CPU"
 NUMBER_STREAMS=${5:-1}
@@ -33,9 +33,7 @@ fi
 if [ -z "${1}" ]; then
   echo "ERROR set path to video"
   echo "Usage : ./benchmark_one_model.sh VIDEO_FILE [MODEL_PATH] [DECODE_DEVICE] [INFERENCE_DEVICE] [NUMBER_STREAMS] [NUMBER_PROCESSES] [DECODE_ELEMENT] [INFERENCE_ELEMENT] [SINK_ELEMENT]"
-  echo "You can download video with"
-  echo "\"curl https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/master/head-pose-face-detection-female-and-male.mp4 --output /path/to/your/video/head-pose-face-detection-female-and-male.mp4\""
-  echo "and run sample ./benchmark.sh /path/to/your/video/head-pose-face-detection-female-and-male.mp4"
+  echo "Use any local video file supported by GStreamer and pass its path as VIDEO_FILE."
   exit
 fi
 

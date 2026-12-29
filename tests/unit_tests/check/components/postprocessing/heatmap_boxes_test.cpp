@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (C) 2023-2025 Intel Corporation
+ * Copyright (C) 2023-2026 Intel Corporation
  *
  * SPDX-License-Identifier: MIT
  ******************************************************************************/
@@ -28,8 +28,8 @@ class TestOutputBlob : public OutputBlob {
         std::ifstream f(filename.data(), std::ios::binary);
         f.read(reinterpret_cast<char *>(_data.get()), _data_size);
         if (!f)
-            std::runtime_error(std::string("Error reading file ") + filename.data() +
-                               ". Read bytes: " + std::to_string(f.gcount()));
+            throw std::runtime_error(std::string("Error reading file ") + filename.data() +
+                                     ". Read bytes: " + std::to_string(f.gcount()));
         f.close();
     }
 
@@ -103,6 +103,31 @@ TEST_F(HeatMapBoxesConverterTest, InvalidParameterInModelProc) {
     EXPECT_THROW(HeatMapBoxesConverter(CreateInitializer(), _confidence_threshold), std::invalid_argument);
     _model_proc_params.set("binarize_threshold", 256.0);
     EXPECT_THROW(HeatMapBoxesConverter(CreateInitializer(), _confidence_threshold), std::invalid_argument);
+}
+
+TEST_F(HeatMapBoxesConverterTest, ConfidenceThresholdCanBeChangedWhileRunning) {
+    HeatMapBoxesConverter post_proc(CreateInitializer(), _confidence_threshold);
+    auto blob = GetTestBlob();
+    blob->SetDims(_output_dims);
+    OutputBlobs blobs_map{{"output_layer_name", blob}};
+
+    auto count_boxes = [](const TensorsTable &table) {
+        size_t count = 0;
+        for (const auto &batch : table)
+            for (const auto &tensors : batch)
+                count += tensors.size();
+        return count;
+    };
+
+    // The box in the test data has a confidence of about 0.88
+    EXPECT_GT(count_boxes(post_proc.convert(blobs_map)), 0u);
+
+    BlobToMetaConverter &converter = post_proc; // what the post-processor holds
+    converter.setConfidenceThreshold(0.95);
+    EXPECT_EQ(count_boxes(post_proc.convert(blobs_map)), 0u);
+
+    converter.setConfidenceThreshold(0.5);
+    EXPECT_GT(count_boxes(post_proc.convert(blobs_map)), 0u);
 }
 
 TEST_F(HeatMapBoxesConverterTest, CanCovert) {

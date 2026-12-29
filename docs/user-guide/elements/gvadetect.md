@@ -1,8 +1,33 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Describes the gvadetect element, which performs object detection using SSD-like, YOLO, YOLOX, and FasterRCNN-like models, and how to change its properties at runtime.
+   :keywords: DL Streamer, gvadetect, object detection, SSD, YOLO, YOLOX, FasterRCNN, Windows, D3D11, D3D12, set-runtime-property, threshold, inference-interval
+```
+hide_directive-->
+
 # gvadetect
 
 Performs object detection using SSD-like (including MobileNet-V1/V2 and
-ResNet), YOLOv5 - YOLO11, YOLOX and FasterRCNN-like object detection
-models.
+ResNet), YOLOv5 - YOLO26, YOLOX, RT-DETR, RF-DETR, Mask R-CNN and
+FasterRCNN-like object detection models.
+
+On Windows, the element also accepts `video/x-raw(memory:D3D11Memory)` and
+`video/x-raw(memory:D3D12Memory)` in `NV12` and `BGRA`, and the properties differ
+from the Linux listing below:
+
+- `pre-process-backend` accepts `ie`, `opencv`, `d3d11`, `d3d11-surface-sharing`,
+  `d3d12`, and `d3d12-surface-sharing`. If it is not set, both D3D memory types are
+  accepted and the backend is selected from the negotiated memory:
+  `d3d12-surface-sharing` or `d3d11-surface-sharing` on GPU, `d3d12-surface-sharing`
+  (`d3d12` with `batch-size` above 1) or `d3d11` on Neural Processing Unit (NPU), and
+  `ie` for system memory. A `d3d11` backend accepts only D3D11Memory, a `d3d12`
+  backend only D3D12Memory. See
+  [Windows pre-processing backends](../dev_guide/model_preparation.md#windows-pre-processing-backends).
+- `share-d3d-ctx` (Boolean, default `true`) replaces `share-va-display-ctx`. It
+  controls whether the upstream D3D11/D3D12 device is reused for inference
+  (`true`) or a new device is created (`false`).
+- `scale-method` is not available.
 
 ```text
 Pad Templates:
@@ -146,10 +171,10 @@ Element Properties:
                         Boolean. Default: false
   reshape-height      : Height to which the network will be reshaped.
                         flags: readable, writable
-                        Unsigned Integer. Range: 0 - 4294967295 Default: 0
+                        Unsigned Integer. Range: 0 - 16384 Default: 0
   reshape-width       : Width to which the network will be reshaped.
                         flags: readable, writable
-                        Unsigned Integer. Range: 0 - 4294967295 Default: 0
+                        Unsigned Integer. Range: 0 - 16384 Default: 0
   scale-method        : Scale method to use in pre-preprocessing before inference. Only default and scale-method=fast (VAAPI based) supported in this element
                         flags: readable, writable
                         String. Default: null
@@ -163,3 +188,38 @@ Element Properties:
                         flags: readable, writable
                         Float. Range: 0 - 1 Default: 0.5
 ```
+
+## Changing Properties at Runtime
+
+`threshold` and `inference-interval` can be changed while the pipeline is running, with `g_object_set()` or
+`Gst.Element.set_property()` from any thread, and take effect without a restart. They are the only properties that
+`gst-inspect-1.0` marks as "changeable in NULL, READY, PAUSED or PLAYING state". Any other property is refused once the
+element has started: the value is not changed and a warning is logged.
+
+To know whether a change was accepted, use the `set-runtime-property` action signal. It takes the name of the property
+and its value as text, and returns a `Gst.Structure` with the fields `status`, `code`, `message`, `property`,
+`previous`, and `current`:
+
+| `status` | `code` | Meaning |
+| --- | --- | --- |
+| 0 | `APPLIED` | The property was set and reads back with the new value |
+| 1 | `NOT_FOUND` | There is no such property |
+| 2 | `NOT_MUTABLE` | The property cannot be changed in the current state of the element |
+| 3 | `INVALID_VALUE` | The value is not of the type of the property, or is out of its range |
+| 4 | `NOT_APPLIED` | The property did not take the value |
+
+```python
+result = detect.emit("set-runtime-property", "threshold", "0.8")
+if result.get_value("status") != 0:
+    print(result.get_value("code"), result.get_value("message"))
+```
+
+A request that is refused changes nothing, and the pipeline keeps running.
+
+- `inference-interval` applies from the next frame. When elements share a model (same `model-instance-id`), an
+  element that has no `inference-interval` of its own takes the one of the element that defines the model. An interval
+  that was set explicitly, before the start or while running, is kept.
+- `threshold` applies from the next inference result that is converted. A result that is being converted at the very
+  moment of the change may be filtered partly with the old and partly with the new value. Setting `threshold` while
+  running overrides the confidence threshold of the model for all of its output layers, in the same way as setting it
+  before the start does. When elements share a model, each one filters its own frames with its own threshold.

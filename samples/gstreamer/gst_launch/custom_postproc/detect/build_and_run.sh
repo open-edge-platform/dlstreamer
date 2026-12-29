@@ -1,6 +1,6 @@
 #!/bin/bash
 # ==============================================================================
-# Copyright (C) 2020-2025 Intel Corporation
+# Copyright (C) 2020-2026 Intel Corporation
 #
 # SPDX-License-Identifier: MIT
 # ==============================================================================
@@ -9,7 +9,24 @@ set -euo pipefail
 
 DEVICE=${1:-"GPU"}  # Supported values: CPU, GPU, NPU
 OUTPUT=${2:-"file"} # Supported values: file, display, fps, json, display-and-json
-INPUT=${3:-"https://videos.pexels.com/video-files/1192116/1192116-sd_640_360_30fps.mp4"}
+INPUT=${3:-}
+
+# Print help message
+if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
+	echo "Usage: $0 [DEVICE] [OUTPUT] [INPUT]"
+	echo ""
+	echo "Arguments:"
+	echo "  DEVICE       - Device (default: GPU). Supported: CPU, GPU, NPU"
+	echo "  OUTPUT       - Output type (default: file). Supported: file, display, fps, json, display-and-json"
+	echo "  INPUT        - Required input video path or URL"
+	echo ""
+	exit 0
+fi
+
+if [[ -z "$INPUT" ]]; then
+	echo "Error: provide an input video path or URL as the third argument." >&2
+	exit 2
+fi
 
 if [ -z "${MODELS_PATH:-}" ]; then
 	echo "Error: MODELS_PATH is not set." >&2
@@ -18,20 +35,8 @@ else
 	echo "MODELS_PATH: $MODELS_PATH"
 fi
 
-# Print help message
-if [ "$1" = "--help" ] || [ "$1" = "-h" ]; then
-	echo "Usage: $0 [DEVICE] [OUTPUT] [INPUT]"
-	echo ""
-	echo "Arguments:"
-	echo "  DEVICE       - Device (default: GPU). Supported: CPU, GPU, NPU"
-	echo "  OUTPUT       - Output type (default: file). Supported: file, display, fps, json, display-and-json"
-	echo "  INPUT        - Input source (default: Pexels video URL)"
-	echo ""
-	exit 0
-fi
-
 MODEL="yolo11s"
-MODEL_PATH="$MODELS_PATH/public/$MODEL/FP32/$MODEL.xml"
+MODEL_PATH="$MODELS_PATH/public/$MODEL/FP16/$MODEL.xml"
 
 if [ ! -f "$MODEL_PATH" ]; then
 	echo "Model not found: $MODEL_PATH" >&2

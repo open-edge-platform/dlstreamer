@@ -47,13 +47,12 @@ graph LR
 
 ## Models
 
-The sample uses by default the following pre-trained models from OpenVINO™ Toolkit [Open Model Zoo](https://github.com/openvinotoolkit/open_model_zoo)
-*   __face-detection-adas-0001__ is primary detection network for finding faces
-*   __age-gender-recognition-retail-0013__ age and gender estimation on detected faces
-*   __emotions-recognition-retail-0003__ emotion estimation on detected faces
-*   __landmarks-regression-retail-0009__ generates facial landmark points
+`face_detection_and_classification.ps1` requires the following models, each loaded from `%MODELS_PATH%\public\<model>\FP32\<model>.xml`:
 
-> **NOTE**: Before running samples (including this one), run script `download_omz_models.bat` once (the script located in `samples\windows` folder) to download all models required for this and other samples.
+* `centerface` (face detection)
+* `dima806_facial_age_image_detection`, `dima806_fairface_gender_image_detection` and `dima806_face_emotions_image_detection` (classification), prepared with `download_hf_models.py` from the corresponding `dima806/...` Hugging Face model IDs
+
+See [Model Conversion Scripts](../../../../../scripts/download_models/README.md) for the helpers. The models used to validate this sample are listed in [Validation](#validation).
 
 ## Environment Variables
 
@@ -65,8 +64,6 @@ Example:
 set MODELS_PATH=C:\models
 ```
 
-The sample contains `model_proc` subfolder with .json files for each model with description of model input/output formats and post-processing rules for classification models.
-
 ## Running
 
 ```PowerShell
@@ -77,7 +74,7 @@ The sample contains `model_proc` subfolder with .json files for each model with 
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| -InputSource | GitHub video URL | Local video file, URL, or USB camera path |
+| -InputSource | (required) | Local video file, URL, or USB camera path |
 | -Device | CPU | Inference device: CPU, GPU, NPU |
 | -OutputType | display | Output type: display, fps, json |
 | -JsonFile | output.json | JSON output file name (for json output type) |
@@ -88,15 +85,17 @@ The input could be:
 * web camera device path (Windows USB camera path format like `\\?\usb#...`)
 * RTSP camera (URL starting with `rtsp://`) or other streaming source (ex URL starting with `http://`)
 
-If parameter is not specified, the sample by default streams video example from HTTPS link (utilizing `urisourcebin` element) so requires internet connection.
+Use any video or camera stream supported by the installed GStreamer plugins. Examples use `C:\videos\test.mp4`; a face-containing clip is useful for checking the output.
+
+Pass `-InputSource` explicitly. For a remote URL, `urisourcebin` streams the video and requires an internet connection.
 
 Please refer to OpenVINO™ toolkit documentation for supported devices:
 https://docs.openvinotoolkit.org/latest/openvino_docs_IE_DG_supported_plugins_Supported_Devices.html
 
 ### Examples
 ```PowerShell
-# Run with default settings (download video from internet, CPU inference, display output)
-.\face_detection_and_classification.ps1
+# Run with local video (CPU inference, display output)
+.\face_detection_and_classification.ps1 -InputSource C:\videos\test.mp4
 
 # Run with local video file
 .\face_detection_and_classification.ps1 -InputSource C:\videos\test.mp4
@@ -120,6 +119,13 @@ The sample
 * prints gst-launch-1.0 full command line into console
 * starts the command and either visualizes video with bounding boxes around detected faces, facial landmarks points and text with classification results (age/gender, emotion) for each detected face or prints out fps if you set SINK_ELEMENT = fps
 
+## Validation
+
+This sample was validated with:
+
+- Models: `centerface`, `dima806_facial_age_image_detection`, `dima806_fairface_gender_image_detection`, `dima806_face_emotions_image_detection` (FP32)
+- Video: [`head-pose-face-detection-female-and-male.mp4`](https://github.com/intel-iot-devkit/sample-videos/raw/master/head-pose-face-detection-female-and-male.mp4)
+
 ## See also
-* [Windows Samples overview](../../../README.md)
+* [Windows Samples overview](../../../../README.md)
 * [Linux Face Detection and Classification Sample](../../../../gstreamer/gst_launch/face_detection_and_classification/README.md)

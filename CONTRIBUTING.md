@@ -94,29 +94,9 @@ Clear and informative commit messages make it easier to understand the history o
 - Capitalize the first letter
 - Keep the message concise, ideally under 50 characters
 
-Use the following format in your Pull Request messages:
+Use the [`pull request template`](.github/PULL_REQUEST_TEMPLATE.md) in your Pull Request messages. It is filled in automatically when you open a pull request.
 
-```
-### Description
-
-Please include a summary of the changes and the related issue. List any dependencies that are required for this change.
-
-Fixes # (issue)
-
-### Any Newly Introduced Dependencies
-
-Please describe any newly introduced 3rd party dependencies in this change. List their name, license information and how they are used in the project.
-
-### How Has This Been Tested?
-
-Please describe the tests that you ran to verify your changes. Provide instructions so we can reproduce. Please also list any relevant details for your test configuration
-
-### Checklist:
-
-- [ ] I agree to use the MIT license for my code changes
-- [ ] I have not introduced any 3rd party dependency changes
-- [ ] I have performed a self-review of my code
-```
+A summary of the changes is also generated from the diff and added at the top of the pull request description. Edit only the text outside of that block.
 
 ### Testing
 

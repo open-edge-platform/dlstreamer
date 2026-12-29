@@ -31,11 +31,12 @@ endif()
 
 # Define version
 set(VERSION_MAJOR 2026)
-set(VERSION_MINOR 1)
+set(VERSION_MINOR 3)
 set(VERSION_PATCH 0)
 
 include(cmake/version.cmake)
 include(cmake/vs_version.cmake)
+include(cmake/windows_plugin_stub.cmake)
 
 if (NOT DEFINED GIT_INFO OR "${GIT_INFO}" STREQUAL "")
     set(GIT_INFO "0")
@@ -116,11 +117,16 @@ include(CMakeDependentOption)
 option(ENABLE_SAMPLES "Parameter to enable samples building" ON)
 cmake_dependent_option(TREAT_WARNING_AS_ERROR "Treat build warnings as errors" ON "UNIX" OFF)
 cmake_dependent_option(ENABLE_ITT "Enable ITT for tracing" ON "UNIX AND NOT ${CMAKE_SYSTEM_PROCESSOR} STREQUAL aarch64" OFF)
-cmake_dependent_option(ENABLE_VAAPI "Parameter to enable VAAPI for image pre-processing" ON "UNIX" ON)
-cmake_dependent_option(ENABLE_PAHO_INSTALLATION "Enables paho-mqtt3c installation" OFF "UNIX" ON "WIN32" OFF)
-cmake_dependent_option(ENABLE_TESTS "Parameter to enable tests building" ON "UNIX" OFF)
+cmake_dependent_option(ENABLE_VAAPI "Parameter to enable VAAPI for image pre-processing" ON "UNIX" OFF)
+cmake_dependent_option(ENABLE_PAHO_INSTALLATION "Enables paho-mqtt3c installation" OFF "UNIX" ON)
+# Tests are opt-in on Windows.
+if(WIN32)
+    option(ENABLE_TESTS "Parameter to enable tests building" OFF)
+else()
+    option(ENABLE_TESTS "Parameter to enable tests building" ON)
+endif()
 cmake_dependent_option(ENABLE_FUZZING "Parameter to enable fuzzy tests building" OFF "UNIX" OFF)
-cmake_dependent_option(ENABLE_RDKAFKA_INSTALLATION "Enables rdkafka installation" OFF "UNIX" ON "WIN32" OFF)
+cmake_dependent_option(ENABLE_RDKAFKA_INSTALLATION "Enables rdkafka installation" OFF "UNIX" ON)
 option(ENABLE_AUDIO_INFERENCE_ELEMENTS "Enables audio inference elements" ON)
 option(ENABLE_REALSENSE "Parameter to enable RelaseSense plugin compilation" OFF)
 option(ENABLE_GENAI "Enables GenAI elements" OFF)
@@ -203,6 +209,18 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(GSTREAMER gstreamer-1.0>=1.16 REQUIRED)
 link_directories(${GSTREAMER_LIBRARY_DIRS})
 
+if(WIN32)
+    # gstreamer-d3d12-1.0.pc lists DirectX-Headers in Requires.private, which the binary
+    # GStreamer distribution does not ship, so pkg-config refuses to resolve the module.
+    # The public headers only need the Windows SDK; locate the import library directly.
+    find_library(GSTD3D12_LIBRARY NAMES gstd3d12-1.0 HINTS ${GSTREAMER_LIBRARY_DIRS})
+    if(NOT GSTD3D12_LIBRARY)
+        message(FATAL_ERROR "gstd3d12-1.0 not found; GStreamer >= 1.26 built with the d3d12 library is required")
+    endif()
+    set(GSTD3D12_INCLUDE_DIRS ${GSTREAMER_INCLUDE_DIRS})
+    set(GSTD3D12_LIBRARIES ${GSTD3D12_LIBRARY} d3d12 dxgi)
+endif()
+
 # Add subdirectories
 
 add_subdirectory(include/dlstreamer)
@@ -216,7 +234,7 @@ if(${ENABLE_SAMPLES})
     add_subdirectory(samples/gstreamer)
 endif()
 
-if(${ENABLE_TESTS} AND NOT(WIN32))
+if(${ENABLE_TESTS})
     enable_testing()
     add_subdirectory(tests)
 endif()

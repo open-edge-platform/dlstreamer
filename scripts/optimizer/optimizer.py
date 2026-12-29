@@ -5,6 +5,7 @@
 # SPDX-License-Identifier: MIT
 # ==============================================================================
 import time
+import heapq
 import logging
 import itertools
 import os
@@ -19,7 +20,7 @@ from preprocess import preprocess_pipeline
 from processors.device import DeviceGenerator
 from processors.batch import BatchGenerator
 from processors.nireq import NireqGenerator
-from processors.utils import add_instance_ids
+from processors.utils import add_instance_ids, print_inference_parameters, print_pipeline_metrics
 from optimization_targets import FpsTarget, PowerTarget
 
 import gi
@@ -54,12 +55,14 @@ class DLSOptimizer:
         # configuration
         self._start_time = time.time()
         self._sample_duration = 10
+        self._maximize_streams = False
         self._fps_limit = None
         self._power_limit = None
         self._enable_cross_stream_batching = False
         self._detections_error_threshold = 0.95
         self._paused = False
         self._metrics_url = None
+        self._candidate_limit = 5
 
         # internal fields
         self._initial_pipeline = []
@@ -84,6 +87,9 @@ class DLSOptimizer:
     def set_sample_duration(self, duration): # pylint: disable=missing-function-docstring
         self._sample_duration = duration
 
+    def set_maximize_streams(self, maximize): # pylint: disable=missing-function-docstring
+        self._maximize_streams = maximize
+
     def set_fps_limit(self, limit): # pylint: disable=missing-function-docstring
         self._fps_limit = limit
 
@@ -102,17 +108,25 @@ class DLSOptimizer:
     def set_detections_error_threshold(self, threshold): # pylint: disable=missing-function-docstring
         self._detections_error_threshold = threshold
 
+    def set_streams_candidate_limit(self, limit): # pylint: disable=missing-function-docstring
+        self._candidate_limit = limit
+
     def set_metrics_url(self, url): # pylint: disable=missing-function-docstring
         metrics_url = urljoin(url, "metrics")
         try:
             resp = requests.get(metrics_url, timeout=1)
             resp.raise_for_status()
-            text_string_to_metric_families(resp.text)
-            self._metrics_url = metrics_url
+            family_names = {family.name for family in text_string_to_metric_families(resp.text)}
         except RequestException as e:
             raise RuntimeError("Couldn't establish connection with power metrics endpoint!") from e
         except ValueError as e:
             raise RuntimeError("Endpoint returned invalid Prometheus metrics!") from e
+
+        # Without any power metric every sample would silently measure 0 W.
+        if not family_names & {"npu_power_w", "gpu_power_power_w"}:
+            raise RuntimeError(f"Endpoint {metrics_url} doesn't expose npu_power_w or gpu_power_power_w metrics!")
+
+        self._metrics_url = metrics_url
 
 
     # deprecated
@@ -151,44 +165,24 @@ class DLSOptimizer:
         return self._iter_optimize(initial_pipeline, PowerTarget())
 
     def optimize_for_streams(self, pipeline, search_duration = DEFAULT_SEARCH_DURATION): # pylint: disable=missing-function-docstring
-        start_time = time.time()
-        for (_, _) in self.iter_optimize_for_streams(pipeline):
-            cur_time = time.time()
-            if cur_time - start_time > search_duration:
-                break
-
-        pipeline, result = self.get_optimal_pipeline()
-        return pipeline, result
+        warnings.warn(
+            "Function optimize_for_streams has been deprecated. "
+            "Please use set_maximize_streams and optimize_for_fps instead.",
+            DeprecationWarning,
+            stacklevel=2
+        )
+        self.set_maximize_streams(True)
+        return self.optimize_for_fps(pipeline, search_duration)
 
     def iter_optimize_for_streams(self, initial_pipeline): # pylint: disable=missing-function-docstring
-        # Test for tee element presence
-        if re.search("[^a-zA-Z]tee[^a-zA-Z]", initial_pipeline):
-            raise RuntimeError("Pipelines containing the tee element are currently not supported!")
-
-        if self._power_limit is None and self._fps_limit is None:
-            raise RuntimeError("When optimizing for streams, configure at least one limit to prevent infinite looping.")
-
-        initial_pipeline = initial_pipeline.split("!")
-
-        # Run pre-optimization steps
-        self._establish_baseline(initial_pipeline)
-        initial_pipeline = self._run_preprocessing(initial_pipeline)
-
-        initial_pipeline = add_instance_ids(initial_pipeline)
-        self._initial_result["streams"] = 1
-        self._optimal_result["streams"] = 1
-
-        # Perform optimization
-        for streams in range(1, 128):
-            for (pipeline, result) in self._evaluate_candidates(initial_pipeline, FpsTarget(), streams):
-                if result:
-                    fps = result["fps"]
-                    result["streams"] = streams
-                    if fps > self._fps_limit and (fps > self._optimal_result["fps"] or streams > self._optimal_result["streams"]):
-                        self._optimal_result = result.copy()
-                        self._optimal_pipeline = pipeline
-
-                yield "!".join(pipeline), result
+        warnings.warn(
+            "Function iter_optimize_for_streams has been deprecated. "
+            "Please use set_maximize_streams and iter_optimize_for_fps instead.",
+            DeprecationWarning,
+            stacklevel=2
+        )
+        self.set_maximize_streams(True)
+        return self.iter_optimize_for_fps(initial_pipeline)
 
     def _optimize(self, pipeline, target, search_duration = DEFAULT_SEARCH_DURATION):
         start_time = time.time()
@@ -205,6 +199,9 @@ class DLSOptimizer:
         if re.search("[^a-zA-Z]tee[^a-zA-Z]", initial_pipeline):
             raise RuntimeError("Pipelines containing the tee element are currently not supported!")
 
+        if self._maximize_streams and self._power_limit is None and self._fps_limit is None:
+            raise RuntimeError("When optimizing for streams, configure at least one limit to prevent infinite looping.")
+
         initial_pipeline = initial_pipeline.split("!")
 
         # Run pre-optimization steps
@@ -214,25 +211,48 @@ class DLSOptimizer:
         if self._enable_cross_stream_batching:
             initial_pipeline = add_instance_ids(initial_pipeline)
 
-        # iterate over candidates and find the best one
-        for (pipeline, result) in self._evaluate_candidates(initial_pipeline, target, 1):
-            if result:
-                if self._passes_limits(result) and target.is_better(result, self._optimal_result):
-                    self._optimal_result = result.copy()
-                    self._optimal_pipeline = pipeline.copy()
+        max_streams = 1
+        if self._maximize_streams:
+            max_streams = 128
+            initial_pipeline = add_instance_ids(initial_pipeline)
+            self._initial_result["streams"] = 1
+            self._optimal_result["streams"] = 1
 
-            yield "!".join(pipeline), result
+        # iterate over candidates and find the best one
+        for streams in range(1, max_streams + 1): # high end in range function is non-inclusive
+            has_not_changed = True
+            evaluated = 0
+            for (pipeline, result) in self._evaluate_candidates(initial_pipeline, target, streams):
+                if result:
+                    if self._maximize_streams:
+                            result["streams"] = streams
+
+                    within_limits = self._passes_limits(result)
+                    scores_better = target.is_better(result, self._optimal_result) 
+                    allows_for_more_streams = (self._maximize_streams and streams > self._optimal_result["streams"])
+                    if within_limits and (scores_better or allows_for_more_streams):
+                        has_not_changed = False
+                        self._optimal_result = result.copy()
+                        self._optimal_pipeline = pipeline.copy()
+
+                yield "!".join(pipeline), result
+
+                evaluated += 1
+                if self._maximize_streams and evaluated >= self._candidate_limit:
+                    break
+            if has_not_changed:
+                break
 
     def _passes_limits(self, result):
         fps_pass = self._fps_limit is None or result["fps"] > self._fps_limit
-        power_pass = self._power_limit is None or result["power"] > self._power_limit
+        power_pass = self._power_limit is None or result["power"] < self._power_limit
 
         return fps_pass and power_pass
 
     def _establish_baseline(self, pipeline):
         # Measure the performance of the original pipeline
         try:
-            logger.debug("Measuring performance of the original pipeline...")
+            logger.info("Measuring performance of the original pipeline...")
             self._initial_pipeline = pipeline.copy()
             self._initial_result = self._sample_pipeline([pipeline], self._sample_duration)
             self._optimal_pipeline = self._initial_pipeline.copy()
@@ -267,36 +287,43 @@ class DLSOptimizer:
     def _evaluate_candidates(self, initial_pipeline, target, streams):
         best_pipeline = initial_pipeline
         best_result = self._initial_result
+        candidates = [initial_pipeline]
 
         for generator in self._generators.values():
-            generator.init_pipeline(best_pipeline)
-            for pipeline in generator:
-                try:
-                    pipelines = []
-                    for _ in range(0, streams):
-                        pipelines.append(pipeline)
+            generator.generate_candidates(candidates)
 
-                    result = self._sample_pipeline(pipelines, self._sample_duration)
+        # most promising candidates according to the target are evaluated first
+        scored_candidates = target.sort_candidates(candidates)
 
-                    if self._initial_result["detections"] != 0 and result["detections"] / self._initial_result["detections"] < self._detections_error_threshold:
-                        raise FaultyPipeline("Pipeline reporting detections under error margin")
+        while scored_candidates:
+            (_, _, pipeline) = heapq.heappop(scored_candidates)
+            print_inference_parameters(pipeline, logger.info)
 
-                    if target.is_better(result, best_result):
-                        best_result = result.copy()
-                        best_pipeline = pipeline
+            try:
+                pipelines = []
+                for _ in range(0, streams):
+                    pipelines.append(pipeline)
 
-                    logger.info(str(result))
+                result = self._sample_pipeline(pipelines, self._sample_duration)
+                print_pipeline_metrics(result, logger.info)
 
-                    yield pipeline, result
+                if self._initial_result["detections"] != 0 and result["detections"] / self._initial_result["detections"] < self._detections_error_threshold:
+                    raise FaultyPipeline("Pipeline reporting detections under error margin")
 
-                except TestHalt:
-                    logger.info("Testing process paused.")
-                    while self._paused:
-                        time.sleep(0.5)
-                    logger.info("Testing process restarted.")
-                except Exception as e:
-                    logger.debug("Pipeline failed sampling: %s", e)
-                    yield pipeline, None
+                if target.is_better(result, best_result):
+                    best_result = result.copy()
+                    best_pipeline = pipeline
+
+                yield pipeline, result
+
+            except TestHalt:
+                logger.info("Testing process paused.")
+                while self._paused:
+                    time.sleep(0.5)
+                logger.info("Testing process restarted.")
+            except Exception as e:
+                logger.debug("Pipeline failed sampling: %s", e)
+                yield pipeline, None
 
 ##################################### Pipeline Running ############################################
 
@@ -337,6 +364,8 @@ class DLSOptimizer:
             start_time = time.time()
             power_total = 0.0
             power_samples = 0
+            power_sampling_delay = 0.5
+            last_power_sample = time.time()
             while not terminate:
                 if self._paused:
                     raise TestHalt("Interrupt signal received, halting test run")
@@ -369,7 +398,8 @@ class DLSOptimizer:
                 if cur_time - start_time > sample_duration:
                     terminate = True
 
-                if self._metrics_url is not None:
+                if self._metrics_url is not None and cur_time - last_power_sample > power_sampling_delay:
+                    last_power_sample = cur_time
                     try:
                         resp = requests.get(self._metrics_url, timeout=1)
                         resp.raise_for_status()
@@ -404,10 +434,10 @@ class DLSOptimizer:
 def _collect_power_info(resp):
     power_total = 0.0
     for family in text_string_to_metric_families(resp.text):
-        if family.name == "npu_power":
+        if family.name == "npu_power_w":
             power_total += family.samples[0].value
 
-        if family.name == "gpu_power":
+        if family.name == "gpu_power_power_w":
             for sample in family.samples:
                 if sample.labels["type"] == "pkg_cur_power":
                     power_total += sample.value

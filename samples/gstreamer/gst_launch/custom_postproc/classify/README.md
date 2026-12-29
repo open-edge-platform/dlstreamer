@@ -36,27 +36,14 @@ The pipeline uses the `gvaclassify` element with the `custom-postproc-lib` param
 
 ## Models
 
-The sample uses the following pre-trained models:
+The sample script requires these models (names and paths are hard-coded):
 
-* **centerface** - primary detection network for finding faces
-* **hsemotion** - emotion classification on detected faces with custom post-processing
+* **centerface** - face detection, loaded from `$MODELS_PATH/public/centerface/FP16/centerface.xml`
+* **hsemotion** - emotion classification, loaded from `$MODELS_PATH/public/hsemotion/FP16/hsemotion.xml`; the custom post-processing library parses its output
 
-Use the `download_public_models.sh` script found in the top-level `samples` directory to download the required models. You can download both models by executing:
+Both models must be available under the same `MODELS_PATH` root. The models used to validate this sample are listed in [Validation](#validation).
 
-```sh
-./download_public_models.sh centerface
-./download_public_models.sh hsemotion
-```
-
-Or download all available models:
-
-```sh
-./download_public_models.sh all
-```
-
-> **NOTE**: Remember to set the `MODELS_PATH` environment variable, which is needed by both the script that downloads the models and the script that runs the sample.
-
-These instructions assume that the DLStreamer framework is installed on your local system, along with the OpenVINO™ model downloader and converter tools, as described in this [tutorial](../../../../../docs/user-guide/get_started/tutorial.md#setup).
+These instructions assume that the DLStreamer framework is installed on your local system, along with the OpenVINO™ model downloader and converter tools, as described in this [tutorial](../../../../../docs/user-guide/tutorial.md#setup).
 
 ## Running
 
@@ -64,7 +51,7 @@ These instructions assume that the DLStreamer framework is installed on your loc
 ./build_and_run.sh [DEVICE] [OUTPUT] [INPUT_VIDEO]
 ```
 
-The sample takes three command-line *optional* parameters:
+The sample takes three positional parameters; `INPUT_VIDEO` is required, so `DEVICE` and `OUTPUT` must be given before it:
 
 1. **[DEVICE]** to specify device for inference (default: `GPU`)
    * Supported values: `CPU`, `GPU`, `NPU`
@@ -76,7 +63,7 @@ The sample takes three command-line *optional* parameters:
    * `json` - writes metadata to JSON file
    * `display-and-json` - renders to screen and writes to JSON file
 
-3. **[INPUT_VIDEO]** to specify input video source (default: sample video from web)
+3. **[INPUT_VIDEO]** is required. Use any local video, supported stream URL, or camera device; a clip containing faces is useful for this example.
    * Local video file path
    * Web camera device (e.g., `/dev/video0`)
    * RTSP camera URL (starting with `rtsp://`)
@@ -85,11 +72,11 @@ The sample takes three command-line *optional* parameters:
 Examples:
 
 ```sh
-# Run with default parameters (GPU device, file output)
-./build_and_run.sh
+# Run on GPU with file output and a local video
+./build_and_run.sh GPU file /path/to/video.mp4
 
 # Run on CPU with display output
-./build_and_run.sh CPU display
+./build_and_run.sh CPU display /path/to/video.mp4
 
 # Run with webcam input
 ./build_and_run.sh GPU display /dev/video0
@@ -194,9 +181,16 @@ The library:
 * The library supports **classification** tasks with `GstAnalyticsClsMtd` metadata for emotion recognition
 * Classification results are attached to detected face regions from the detection stage
 
+## Validation
+
+This sample was validated with:
+
+- Models: `centerface`, `hsemotion` (FP16)
+- Video: [`head-pose-face-detection-female-and-male.mp4`](https://github.com/intel-iot-devkit/sample-videos/raw/master/head-pose-face-detection-female-and-male.mp4)
+
 ## See also
 
-* [Samples overview](../../../README.md)
+* [Samples overview](../../../../README.md)
 * [DLStreamer documentation](../../../../../docs/user-guide/index.md)
 * [Custom post-processing guide](../../../../../docs/user-guide/dev_guide/custom_processing.md#6-create-custom-post-processing-library)
 * [GStreamer Analytics Documentation](https://gstreamer.freedesktop.org/documentation/analytics/index.html?gi-language=c)

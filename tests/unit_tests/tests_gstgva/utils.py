@@ -12,7 +12,7 @@ model_procs_path = os.environ["MODELS_PROC_PATH"]
 
 def env_var_value(env_var):
     try:
-        env_var_values = os.environ[env_var].split(':')
+        env_var_values = os.environ[env_var].split(os.pathsep)
     except KeyError:
         env_var_values = None
     return env_var_values
@@ -78,7 +78,7 @@ def get_video_path(video_name):
     if not video_examples_dir:
         raise ValueError("VIDEO_EXAMPLES_DIR environment variable is not set")
 
-    video_examples_path_list = video_examples_dir.split(':')
+    video_examples_path_list = video_examples_dir.split(os.pathsep)
 
     # Search in all paths from VIDEO_EXAMPLES_DIR
     for video_path in video_examples_path_list:
@@ -90,6 +90,18 @@ def get_video_path(video_name):
 
     raise ValueError("Video file '{}' was not found. Check your VIDEO_EXAMPLES_DIR={} environment variable or video file name".format(
         video_name, video_examples_path_list))
+
+
+def to_gst_path(path):
+    """Return a filesystem path safe to embed in a GStreamer pipeline string.
+
+    GStreamer's pipeline parser treats backslash as an escape character, so a
+    Windows path such as ``C:\\Program Files\\Intel`` loses its separators and
+    becomes ``C:Program FilesIntel``. Windows also accepts forward slashes in
+    file paths, so normalizing to forward slashes fixes parsing on Windows and
+    is a no-op on Linux (whose paths contain no backslashes).
+    """
+    return path.replace("\\", "/")
 
 class BBox:
     def __init__(self, x_min, y_min, x_max, y_max, additional_info=None, class_id=0, tracker_id=None):
@@ -171,7 +183,8 @@ class BBox:
         return True
 
     @ staticmethod
-    def bboxes_is_equal(pr_bboxes: list, gt_bboxes: list, only_number=False, check_additional_info=True):
+    def bboxes_is_equal(pr_bboxes: list, gt_bboxes: list, only_number=False, check_additional_info=True,
+                        check_class_id=True):
         correspondence_matrix = dict()
         if len(pr_bboxes) == len(gt_bboxes):
             if only_number:
@@ -190,7 +203,8 @@ class BBox:
                 iou = BBox.IoU(pr_bbox, gt_bbox)
                 # Different components (OpenVINO™ Toolkit and its plugins, VAS OT, etc.) can change between releases. To track exact accuracy we have Regression Tests.
                 # This IoU check is just sanity check to find out if things really got bad
-                if (iou > 0.7 and iou <= 1 and iou > max_iou and gt_bbox.class_id == pr_bbox.class_id and gt_bbox.tracker_id == pr_bbox.tracker_id):
+                class_id_matches = (gt_bbox.class_id == pr_bbox.class_id) if check_class_id else True
+                if (iou > 0.7 and iou <= 1 and iou > max_iou and class_id_matches and gt_bbox.tracker_id == pr_bbox.tracker_id):
                     max_corresponde_gt_bbox = gt_bbox
                     max_iou = iou
                     max_iou_index = i

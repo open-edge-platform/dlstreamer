@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <fstream>
 #include <regex>
+#include <set>
 
 namespace ModelApiConverters {
 
@@ -100,10 +101,17 @@ bool yaml2Json(const std::string yaml_file, nlohmann::json &yaml_json) {
                     if (value.empty()) {
                         nlohmann::json array = nlohmann::json::array();
                         // Read array items
-                        while (std::getline(yaml_stream, line)) {
-                            size_t item_first = line.find_first_not_of(" \t");
-                            if (item_first == std::string::npos || line[item_first] != '-')
+                        while (yaml_stream.good()) {
+                            // Peek at next line without consuming it
+                            std::streampos pos = yaml_stream.tellg(); // Save position
+                            if (!std::getline(yaml_stream, line))
                                 break;
+
+                            size_t item_first = line.find_first_not_of(" \t");
+                            if (item_first == std::string::npos || line[item_first] != '-') {
+                                yaml_stream.seekg(pos); // Rewind - put the line back
+                                break;
+                            }
 
                             size_t item_start = line.find_first_not_of(" \t", item_first + 1);
                             if (item_start != std::string::npos) {
@@ -141,8 +149,15 @@ bool convertYoloMeta2ModelApi(const std::string model_file, ov::AnyMap &modelCon
     metadata_file.replace_filename("metadata.yaml");
     nlohmann::json yaml_json;
 
-    if (!std::filesystem::exists(metadata_file))
-        return false;
+    if (!std::filesystem::exists(metadata_file)) {
+        // Names mapped to a converter in resolveConverterName() (blob_to_meta_converter.cpp); keep in sync.
+        static const std::set<std::string> resolvable_without_metadata = {"YOLOv8", "YOLOv8-OBB", "YOLOv8-SEG"};
+        const std::string declared_type = modelConfig["model_type"].as<std::string>();
+        if (resolvable_without_metadata.count(declared_type))
+            return false;
+        throw std::runtime_error("****\nYOLO model (model_type \"" + declared_type + "\") requires " +
+                                 metadata_file.string() + " to determine the model version and task.\n****\n");
+    }
 
     if (!yaml2Json(metadata_file.string(), yaml_json))
         return false;
@@ -310,8 +325,40 @@ std::string getHuggingFaceArchitecture(const nlohmann::json &config_json) {
 
 static bool parseHFlabels(const nlohmann::json &config_json, ov::AnyMap &modelConfig) {
 
-    // Parse label2id mapping to extract labels ordered by their IDs
-    if (config_json.contains("label2id") && config_json["label2id"].is_object()) {
+    // Prefer id2label which preserves correct index positions (including background/gap entries)
+    if (config_json.contains("id2label") && config_json["id2label"].is_object()) {
+        std::vector<std::pair<int, std::string>> id_labels;
+        for (auto it = config_json["id2label"].begin(); it != config_json["id2label"].end(); ++it) {
+            if (!it.value().is_string())
+                continue;
+            int id = 0;
+            try {
+                id = std::stoi(it.key());
+            } catch (...) {
+                continue;
+            }
+            std::string label = it.value().get<std::string>();
+            std::replace(label.begin(), label.end(), ' ', '_');
+            id_labels.emplace_back(id, label);
+        }
+        std::sort(id_labels.begin(), id_labels.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+
+        if (!id_labels.empty()) {
+            const int max_id = id_labels.back().first;
+            std::vector<std::string> labels(max_id + 1, "N/A");
+            for (const auto &pair : id_labels)
+                labels[pair.first] = pair.second;
+
+            std::ostringstream labels_stream;
+            for (size_t i = 0; i < labels.size(); ++i) {
+                if (i)
+                    labels_stream << ' ';
+                labels_stream << labels[i];
+            }
+            modelConfig["labels"] = ov::Any(labels_stream.str());
+        }
+    } else if (config_json.contains("label2id") && config_json["label2id"].is_object()) {
+        // Fallback to label2id
         std::vector<std::pair<int, std::string>> id_labels;
         for (auto it = config_json["label2id"].begin(); it != config_json["label2id"].end(); ++it) {
             if (!it.value().is_number_integer())
@@ -323,11 +370,16 @@ static bool parseHFlabels(const nlohmann::json &config_json, ov::AnyMap &modelCo
         std::sort(id_labels.begin(), id_labels.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
 
         if (!id_labels.empty()) {
+            const int max_id = id_labels.back().first;
+            std::vector<std::string> labels(max_id + 1, "N/A");
+            for (const auto &pair : id_labels)
+                labels[pair.first] = pair.second;
+
             std::ostringstream labels_stream;
-            for (size_t i = 0; i < id_labels.size(); ++i) {
+            for (size_t i = 0; i < labels.size(); ++i) {
                 if (i)
                     labels_stream << ' ';
-                labels_stream << id_labels[i].second;
+                labels_stream << labels[i];
             }
             modelConfig["labels"] = ov::Any(labels_stream.str());
         }
@@ -436,9 +488,19 @@ static bool parseHFpreprocessing(const nlohmann::json &config_json, const nlohma
         rescale_factor = preproc_json["rescale_factor"].get<double>();
     }
 
+    const bool do_normalize = !(preproc_json.contains("do_normalize") && preproc_json["do_normalize"].is_boolean() &&
+                                !preproc_json["do_normalize"].get<bool>());
+    const bool do_rescale = !(preproc_json.contains("do_rescale") && preproc_json["do_rescale"].is_boolean() &&
+                              !preproc_json["do_rescale"].get<bool>());
+    if (!do_normalize && do_rescale) {
+        const std::string scale = std::to_string(1.0 / rescale_factor);
+        modelConfig["mean_values"] = ov::Any(std::string("0 0 0"));
+        modelConfig["scale_values"] = ov::Any(scale + " " + scale + " " + scale);
+    }
+
     const bool has_image_mean = preproc_json.contains("image_mean") && preproc_json["image_mean"].is_array();
     const bool has_mean = preproc_json.contains("mean") && preproc_json["mean"].is_array();
-    if (has_image_mean || has_mean) {
+    if (do_normalize && (has_image_mean || has_mean)) {
         std::vector<std::string> mean_values;
         const auto &mean_json = has_image_mean ? preproc_json["image_mean"] : preproc_json["mean"];
         for (const auto &val : mean_json) {
@@ -459,7 +521,7 @@ static bool parseHFpreprocessing(const nlohmann::json &config_json, const nlohma
 
     const bool has_image_std = preproc_json.contains("image_std") && preproc_json["image_std"].is_array();
     const bool has_std = preproc_json.contains("std") && preproc_json["std"].is_array();
-    if (has_image_std || has_std) {
+    if (do_normalize && (has_image_std || has_std)) {
         std::vector<std::string> std_values;
         const auto &std_json = has_image_std ? preproc_json["image_std"] : preproc_json["std"];
         for (const auto &val : std_json) {
@@ -514,8 +576,18 @@ bool convertHuggingFaceMeta2ModelApi(const std::string &model_file, ov::AnyMap &
         modelConfig["model_type"] = ov::Any(std::string("label"));
         modelConfig["output_raw_scores"] = ov::Any(std::string(
             "True")); // meaning the model outputs raw classification scores (logits) that need softmax post-processing
-    } else if ((architecture == "RTDetrForObjectDetection") || (architecture == "RtDetrV2ForObjectDetection")) {
+    } else if ((architecture == "RTDetrForObjectDetection") || (architecture == "RtDetrV2ForObjectDetection") ||
+               (architecture == "DFineForObjectDetection")) {
+        // D-FINE in transformers shares RT-DETR's outputs: logits [B,Q,C] and pred_boxes [B,Q,4] (cx,cy,w,h).
         modelConfig["model_type"] = ov::Any(std::string("rtdetr"));
+        modelConfig["output_raw_scores"] =
+            ov::Any(std::string("False")); // meaning the model outputs processed detection results (no softmax needed)
+    } else if (architecture == "RfDetrForObjectDetection") {
+        modelConfig["model_type"] = ov::Any(std::string("rfdetr"));
+        modelConfig["output_raw_scores"] =
+            ov::Any(std::string("False")); // meaning the model outputs processed detection results (no softmax needed)
+    } else if (architecture == "RfDetrForInstanceSegmentation") {
+        modelConfig["model_type"] = ov::Any(std::string("rfdetr_seg"));
         modelConfig["output_raw_scores"] =
             ov::Any(std::string("False")); // meaning the model outputs processed detection results (no softmax needed)
     } else if (architecture == "DepthAnythingForDepthEstimation") {
@@ -607,6 +679,7 @@ bool convertPaddleOCRMeta2ModelApi(const std::string &model_file, ov::AnyMap &mo
     // Set default PaddleOCR standard normalization
     modelConfig["mean_values"] = ov::Any(std::string("127.5, 127.5, 127.5"));
     modelConfig["scale_values"] = ov::Any(std::string("127.5, 127.5, 127.5"));
+    modelConfig["pad_value"] = ov::Any(127.5);
 
     // PaddleOCR preserves aspect ratio and pads to target width
     modelConfig["resize_type"] = ov::Any(std::string("fit_to_window"));
@@ -661,7 +734,7 @@ bool convertThirdPartyModelConfig(const std::string model_file, ov::AnyMap &mode
     bool updated = false;
 
     if (!modelConfig.empty()) {
-        if (modelConfig["model_type"] == "YOLO") {
+        if (modelConfig["model_type"].as<std::string>().starts_with("YOLO")) {
             updated = convertYoloMeta2ModelApi(model_file, modelConfig);
         }
     }
@@ -742,6 +815,19 @@ std::map<std::string, GstStructure *> get_model_info_preproc(const std::shared_p
     std::setlocale(LC_ALL, "C");
 
     for (auto &element : modelConfig) {
+        if (element.first == "intensity_mode" && element.second.as<std::string>() == "scale_to_unit") {
+            GValue range = G_VALUE_INIT;
+            g_value_init(&range, GST_TYPE_ARRAY);
+            for (double bound : {0.0, 1.0}) {
+                GValue value = G_VALUE_INIT;
+                g_value_init(&value, G_TYPE_DOUBLE);
+                g_value_set_double(&value, bound);
+                gst_value_array_append_value(&range, &value);
+                g_value_unset(&value);
+            }
+            gst_structure_set_value(s, "range", &range);
+            g_value_unset(&range);
+        }
         if (element.first == "scale_values") {
             std::vector<std::string> values = extractNumbers(element.second.as<std::string>());
             if (values.size() == 1) {
@@ -903,15 +989,14 @@ std::map<std::string, GstStructure *> get_model_info_preproc(const std::shared_p
             }
         }
         if (element.first == "pad_value") {
-            int pad_value = element.second.as<int>();
-            if (pad_value < 0 || pad_value > 255) {
-                GST_WARNING("[get_model_info_preproc] Invalid pad value: %d. Expected an integer between 0 and 255.",
+            double pad_value = element.second.as<double>();
+            if (pad_value < 0.0 || pad_value > 255.0) {
+                GST_WARNING("[get_model_info_preproc] Invalid pad value: %f. Expected a value between 0 and 255.",
                             pad_value);
-                pad_value = std::clamp(pad_value, 0, 255);
-                GST_INFO("[get_model_info_preproc] ) Pad value after clamping: %d", pad_value);
+                pad_value = std::clamp(pad_value, 0.0, 255.0);
+                GST_INFO("[get_model_info_preproc] Pad value after clamping: %f", pad_value);
             }
-            double d_pad_value = (double)pad_value;
-            std::vector<double> fill_values = {d_pad_value, d_pad_value, d_pad_value};
+            std::vector<double> fill_values = {pad_value, pad_value, pad_value};
             GValue array_value = G_VALUE_INIT;
             g_value_init(&array_value, GST_TYPE_ARRAY);
 
@@ -934,8 +1019,15 @@ std::map<std::string, GstStructure *> get_model_info_preproc(const std::shared_p
 
             gst_structure_free(inner);
             g_value_unset(&gvalue);
-            GST_INFO("[get_model_info_preproc] pad_value: %d", pad_value);
+            GST_INFO("[get_model_info_preproc] pad_value: %f", pad_value);
         }
+    }
+
+    // Model API defaults resize_type to "standard"; without a resize, frames not matching the input size fail.
+    if (s != nullptr && gst_structure_n_fields(s) > 0 && !gst_structure_has_field(s, "resize") &&
+        !gst_structure_has_field(s, "crop")) {
+        gst_structure_set(s, "resize", G_TYPE_STRING, "no-aspect-ratio", NULL);
+        GST_INFO("[get_model_info_preproc] resize_type not set, defaulting to standard (no-aspect-ratio)");
     }
 
     // restore system locale
@@ -998,8 +1090,7 @@ std::map<std::string, GstStructure *> get_model_info_postproc(const std::shared_
             GST_INFO("[get_model_info_postproc] method: %s", g_value_get_string(&gvalue));
             g_value_unset(&gvalue);
         }
-        // Model API uses the standardized output_raw_scores key for classification logits.
-        // In dlstreamer this means the label converter should apply softmax-based postprocessing.
+        // In Model API this flag only adds raw_scores to results; kept as a softmax request for compatibility.
         if ((element.first.find("output_raw_scores") != std::string::npos) &&
             (element.second.as<std::string>().find("True") != std::string::npos)) {
             GValue gvalue = G_VALUE_INIT;
@@ -1029,6 +1120,12 @@ std::map<std::string, GstStructure *> get_model_info_postproc(const std::shared_
             gst_structure_set_value(s, "iou_threshold", &gvalue);
             GST_INFO("[get_model_info_postproc] iou_threshold: %f", element.second.as<double>());
             g_value_unset(&gvalue);
+        }
+        // Model API semantics: True means NMS must run in post-processing (not that the model already did it).
+        if (element.first == "nms_execute") {
+            const gboolean nms_execute = element.second.as<std::string>().find("True") != std::string::npos;
+            gst_structure_set(s, "nms_execute", G_TYPE_BOOLEAN, nms_execute, NULL);
+            GST_INFO("[get_model_info_postproc] nms_execute: %d", nms_execute);
         }
         if (element.first.find("image_threshold") != std::string::npos) {
             GValue gvalue = G_VALUE_INIT;
@@ -1100,6 +1197,15 @@ std::map<std::string, GstStructure *> get_model_info_postproc(const std::shared_
             gst_structure_set_value(s, "character_dict", &gvalue);
             GST_INFO("[get_model_info_postproc] character_dict: %zu characters", char_dict.size());
             g_value_unset(&gvalue);
+        }
+    }
+
+    // Model API softmaxes single-label classification output unless it is already softmaxed.
+    if (s != nullptr && !gst_structure_has_field(s, "method")) {
+        const gchar *converter = gst_structure_get_string(s, "converter");
+        if (converter != nullptr && strcmp(converter, "Classification") == 0) {
+            gst_structure_set(s, "method", G_TYPE_STRING, "softmax", NULL);
+            GST_INFO("[get_model_info_postproc] method: softmax (Classification default)");
         }
     }
 

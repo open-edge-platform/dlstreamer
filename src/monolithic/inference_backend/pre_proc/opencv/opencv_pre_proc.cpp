@@ -17,6 +17,45 @@ namespace GlobUtils = Utils;
 using namespace InferenceBackend;
 using namespace InferenceBackend::Utils;
 
+namespace {
+
+// NV12 chroma is subsampled 2x2, so a ROI with an odd origin or size cannot be expressed as plane offsets.
+bool IsChromaUnalignedNV12Roi(const Image &src) {
+    if (src.format != FOURCC_NV12 || (!src.rect.width && !src.rect.height))
+        return false;
+    return (src.rect.x | src.rect.y | src.rect.width | src.rect.height) & 1;
+}
+
+// Converts the chroma-aligned region enclosing the ROI to BGR, then crops the ROI out of the result.
+// Gives the same pixels as converting the whole frame first.
+int UnalignedNV12RoiToMat(const Image &src, cv::Mat &dst) {
+    if (src.width <= src.rect.x || src.height <= src.rect.y)
+        throw std::logic_error("Requested rectangle is out of image boundaries.");
+
+    // ImageToMat drops the last odd row/column of the frame, so the region cannot extend into it
+    const uint32_t x0 = src.rect.x & ~1u;
+    const uint32_t y0 = src.rect.y & ~1u;
+    const uint64_t x_end = (uint64_t{src.rect.x} + src.rect.width + 1) & ~uint64_t{1};
+    const uint64_t y_end = (uint64_t{src.rect.y} + src.rect.height + 1) & ~uint64_t{1};
+    const uint32_t x1 = static_cast<uint32_t>(std::min<uint64_t>(x_end, src.width & ~1u));
+    const uint32_t y1 = static_cast<uint32_t>(std::min<uint64_t>(y_end, src.height & ~1u));
+    if (x1 <= src.rect.x || y1 <= src.rect.y)
+        throw std::logic_error("Requested rectangle is out of image boundaries.");
+
+    Image region = src;
+    region.rect = InferenceBackend::Rectangle<uint32_t>(x0, y0, x1 - x0, y1 - y0);
+    region = ApplyCrop(region);
+
+    cv::Mat bgr;
+    const int format = ImageToMat(region, bgr);
+    const int width = safe_convert<int>(std::min(src.rect.width, x1 - src.rect.x));
+    const int height = safe_convert<int>(std::min(src.rect.height, y1 - src.rect.y));
+    dst = bgr(cv::Rect(safe_convert<int>(src.rect.x - x0), safe_convert<int>(src.rect.y - y0), width, height));
+    return format;
+}
+
+} // namespace
+
 ImagePreprocessor *InferenceBackend::CreatePreProcOpenCV(const std::string custom_preproc_lib) {
     return new OpenCV_VPP(custom_preproc_lib);
 }
@@ -39,15 +78,6 @@ OpenCV_VPP::~OpenCV_VPP() {
 
 void OpenCV_VPP::setUserCallback(const ImageProcessingCallback &callback) {
     user_callback = callback;
-}
-
-cv::Rect OpenCV_VPP::centralCropROI(const cv::Mat &image) {
-    int height = image.rows;
-    int width = image.cols;
-    int cropSize = std::min(height, width);
-    int startX = (width - cropSize) / 2;
-    int startY = (height - cropSize) / 2;
-    return cv::Rect(startX, startY, cropSize, cropSize);
 }
 
 void OpenCV_VPP::CopyImage(const Image &src, Image &dst) {
@@ -107,9 +137,13 @@ cv::Mat OpenCV_VPP::CustomImageConvert(const cv::Mat &orig_image, const int src_
 
         cv::Size input_size_except_padding(input_size.width - (padding_x * 2), input_size.height - (padding_y * 2));
 
+        // Central-resize crops the source directly, so the regular resize step must not run before it
+        const bool central_resize =
+            pre_proc_info->doNeedCrop() && pre_proc_info->getCropType() == InputImageLayerDesc::Crop::CENTRAL_RESIZE;
+
         // Resize
         cv::Mat image_to_insert = processed_image;
-        if (pre_proc_info->doNeedResize() && processed_image.size() != input_size_except_padding) {
+        if (!central_resize && pre_proc_info->doNeedResize() && processed_image.size() != input_size_except_padding) {
             double additional_crop_scale_param = 1;
             if (pre_proc_info->doNeedCrop() && pre_proc_info->doNeedResize()) {
                 additional_crop_scale_param = 1.125;
@@ -147,8 +181,10 @@ cv::Mat OpenCV_VPP::CustomImageConvert(const cv::Mat &orig_image, const int src_
                 resize_scale_param_x *= additional_crop_scale_param;
                 resize_scale_param_y *= additional_crop_scale_param;
 
-                cv::Size after_resize(processed_image.size().width * resize_scale_param_x,
-                                      processed_image.size().height * resize_scale_param_y);
+                // Round, as the other backends do: truncating w * (target / w) = 111.99... gives a size one pixel
+                // short of the target and leaves a row and a column of the input unfilled.
+                cv::Size after_resize(safe_convert<int>(processed_image.size().width * resize_scale_param_x + 0.5),
+                                      safe_convert<int>(processed_image.size().height * resize_scale_param_y + 0.5));
 
                 ITT_TASK("cv::resize");
                 cv::resize(processed_image, image_to_insert, after_resize);
@@ -175,11 +211,22 @@ cv::Mat OpenCV_VPP::CustomImageConvert(const cv::Mat &orig_image, const int src_
                                     image_to_insert.size().height - safe_convert<int>(cropped_border_y));
             cv::Point2f top_left_rect_point;
 
-            if (pre_proc_info->getCropType() == InputImageLayerDesc::Crop::CENTRAL_RESIZE) {
-                cv::Rect crop_rect = centralCropROI(processed_image);
-                image_to_insert = processed_image;
-                Crop(image_to_insert, crop_rect, image_transform_info);
-                cv::resize(image_to_insert, image_to_insert, crop_rect_size, cv::INTER_CUBIC);
+            if (central_resize) {
+                const auto crop = InputImageLayerDesc::CalculateCentralResizeCrop(
+                    safe_convert<size_t>(processed_image.cols), safe_convert<size_t>(processed_image.rows),
+                    safe_convert<size_t>(input_size_except_padding.width),
+                    safe_convert<size_t>(input_size_except_padding.height));
+                cv::Rect crop_rect(safe_convert<int>(crop.x), safe_convert<int>(crop.y), safe_convert<int>(crop.width),
+                                   safe_convert<int>(crop.height));
+
+                ITT_TASK("cv::resize");
+                cv::resize(processed_image(crop_rect), image_to_insert, input_size_except_padding, 0, 0,
+                           cv::INTER_CUBIC);
+
+                if (image_transform_info)
+                    image_transform_info->CropThenResizeHasDone(
+                        crop.x, crop.y, safe_convert<double>(input_size_except_padding.width) / crop_rect.width,
+                        safe_convert<double>(input_size_except_padding.height) / crop_rect.height);
             } else {
                 switch (pre_proc_info->getCropType()) {
                 case InputImageLayerDesc::Crop::CENTRAL:
@@ -277,7 +324,6 @@ void OpenCV_VPP::Convert(const Image &raw_src, Image &dst, const InputImageLayer
             throw std::invalid_argument("allocate_destination set to true is not supported");
         }
 
-        Image src = ApplyCrop(raw_src);
         if (!needPreProcessing(raw_src, dst)) {
             CopyImage(raw_src, dst);
         }
@@ -285,7 +331,12 @@ void OpenCV_VPP::Convert(const Image &raw_src, Image &dst, const InputImageLayer
         cv::Mat src_mat_image;
         cv::Mat dst_mat_image;
 
-        auto converted_format = ImageToMat(src, src_mat_image);
+        int converted_format;
+        if (IsChromaUnalignedNV12Roi(raw_src)) {
+            converted_format = UnalignedNV12RoiToMat(raw_src, src_mat_image);
+        } else {
+            converted_format = ImageToMat(ApplyCrop(raw_src), src_mat_image);
+        }
 
         if (needCustomImageConvert(pre_proc_info)) {
             if (dst.height > safe_convert<uint32_t>(std::numeric_limits<int>::max()) and

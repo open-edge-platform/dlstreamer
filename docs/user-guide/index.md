@@ -11,7 +11,7 @@
 </div>
 hide_directive-->
 
-[System Requirements](./get_started/system_requirements.md) | [Install Guide](./get_started/install/install_guide_index.md) | [Tutorial](./get_started/tutorial.md) | [Elements](./elements/elements.md) | [Samples](https://github.com/open-edge-platform/dlstreamer/tree/main/samples/gstreamer) | [API Reference](./api_ref/api_reference.md) | [Release Notes](./release-notes.md)
+[System Requirements](./system_requirements.md) | [Install Guide](./install/install_guide_index.md) | [Tutorial](./tutorial.md) | [Using Sample Apps](./dev_guide/using_sample_apps.md) | [Supported Models](./supported_models.md) | [Elements](./elements/elements.md) | [Developer Guide](./dev_guide/dev_guide_index.md) | [API Reference](./api_ref/api_reference.md) | [Release Notes](./release-notes.md)
 
 **Deep Learning Streamer (DL Streamer)** is an open-source media analytics framework built on [GStreamer\*](https://gstreamer.freedesktop.org). It lets you build video and audio intelligence pipelines — from a simple object detection command line to a multi-stream production deployment — with minimal code, running on Intel® CPU, GPU, and NPU. DL Streamer consists of:
 
@@ -32,7 +32,7 @@ Media analytics — the analysis of video and audio streams to detect, classify,
 ## Why DL Streamer?
 
 | Benefit | Details |
-|---|---|
+| --- | --- |
 | **One-line pipelines** | Build a working detection pipeline in a single `gst-launch-1.0` command |
 | **Hardware acceleration** | Targets CPU, GPU, and NPU on Intel platforms from a single codebase |
 | **Cross-platform** | Runs on Ubuntu 22.04/24.04 and Windows 11 |
@@ -85,13 +85,19 @@ leading solutions, including [Open Visual
 Cloud](https://github.com/OpenVisualCloud) Media Analytics services,
 [NTT Software Innovation
 Center](https://www.global.ntt/innovation/innovating-today/),
-[Videonetics Technology Pvt. Limited](https://www.videonetics.com/),
+[Videonetics Technology Pvt. Limited](https://www.videonetics.ai/),
 AIVID TECHVISION and others.
+
+<div align="center">
+
+[![Watch DL Streamer videos on YouTube](_images/watch-on-youtube.jpg)](https://www.youtube.com/watch?v=1x7LTZhEadI&list=PLg-UKERBljNySiBeQaLtzF0yZGOmKrBRF)
+
+</div>
 
 ## Testimonials
 
 | ![NTT_Logo](./_images/NTT_Logo.png) | “Deep Learning Streamer (OpenVINO™) is an easy-to-use and extensible application framework, which provides a well-organized set of classes and methods. In particular, Deep Learning Streamer allows us to add user-defined post processing with gvapython elements. This feature will help us develop AI-based video analytics applications for NTT's businesses, addressing various customer demands responsively.”<br>— Takeharu Eda, Senior Research Engineer, NTT Software Innovation Center<br> |
-|---|---|
+| --- | --- |
 | <br> | "Deep Learning Streamer Pipeline Server has helped TIBCO Software to develop and optimize Project AIR solution with less effort and shorter TTM, and to deliver better user experience that includes no-code data pipelines. Project AIR was able to easier deploy and expose optimized video analytics pipelines as microservices accessible for consumption via REST APIs."<br>— Miguel Torres, Director of the Americas - Office of the CTO at TIBCO Software<br> |
 
 ------------------------------------------------------------------------
@@ -99,20 +105,65 @@ AIVID TECHVISION and others.
 > **\*** *Other names and brands may be claimed as the property of
 > others.*
 
+## Initial steps
+ 
+New to Deep Learning Streamer? Start here:
+
+- [Install Guide](./install/install_guide_index.md) — install DL Streamer on your system.
+- [Tutorial](./tutorial.md) — learn the basics by building your first pipelines.
+- [Using Sample Apps](./dev_guide/using_sample_apps.md) — explore ready-to-run sample applications.
+
 <!--hide_directive
 :::{toctree}
-:maxdepth: 2
 :hidden:
 
-System Requirements <get_started/system_requirements>
-Install Guide <get_started/install/install_guide_index>
-Tutorial <get_started/tutorial>
-Samples <https://github.com/open-edge-platform/dlstreamer/blob/main/samples/gstreamer/README.md>
-supported_models
+Go back to Libraries <https://docs.openedgeplatform.intel.com/dev/ai-libraries.html>
+
+:::
+
+:::{toctree}
+:hidden:
+:caption: Get Started
+
+DL Streamer Overview <https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/dlstreamer/index.html>
+Installation Guide <install/install_guide_index>
+system_requirements
+tutorial
+
+:::
+
+:::{toctree}
+:hidden:
+:caption: Samples
+
+Using Sample Apps <dev_guide/using_sample_apps>
+Available Sample Apps <dev_guide/sample_apps_index>
+
+:::
+
+:::{toctree}
+:hidden:
+:caption: Developer Resources
+
+Developer Guide <dev_guide/dev_guide_index>
+
+:::
+
+:::{toctree}
+:hidden:
+:caption: Reference
+
 elements/elements
-dev_guide/dev_guide_index
+supported_models
 api_ref/api_reference
-architecture_2.0/architecture_2.0
+
+:::
+
+:::{toctree}
+:hidden:
+:caption: ----------------------
+
 Release Notes <release-notes>
+
 :::
 hide_directive-->

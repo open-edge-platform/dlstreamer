@@ -9,7 +9,13 @@ set -eo pipefail
 
 # shellcheck source=/dev/null
 . /etc/os-release
-if [[ "$ID" == "ubuntu" && "$VERSION_ID" == "24.04" ]]; then
+if [[ "$ID" == "ubuntu" && "$VERSION_ID" == "26.04" ]]; then
+    echo "Ubuntu 26.04 detected"
+    OS="ubuntu26"
+    update_cmd=(apt-get update)
+    install_cmd=(apt-get install -y)
+    DEBIAN_FRONTEND=noninteractive
+elif [[ "$ID" == "ubuntu" && "$VERSION_ID" == "24.04" ]]; then
     echo "Ubuntu 24.04 detected"
     OS="ubuntu24"
     update_cmd=(apt-get update)
@@ -39,7 +45,12 @@ fi
 
 RUN_PREFIX=
 
-OV_REMOTE_ARCHIVE_PATH="https://storage.openvinotoolkit.org/repositories/openvino/packages/2026.2/linux/openvino_toolkit_${OS}_2026.2.0.21903.52ddc073857_x86_64.tgz"
+# Release build. The Docker images and tests/scripts/installation-on-host-entrypoint.sh
+# now install OpenVINO GenAI instead of this plain archive (see
+# OPENVINO_GENAI_VERSION in docker/ubuntu/ubuntuNN.Dockerfile), so this pin is
+# independent; keep it in sync with the EMT tab in
+# docs/user-guide/dev_guide/advanced_install/advanced_install_guide_compilation.md.
+OV_REMOTE_ARCHIVE_PATH="https://storage.openvinotoolkit.org/repositories/openvino/packages/2026.5/linux/openvino_toolkit_${OS}_2026.5.0.23836.73088206582_x86_64.tgz"
 OV_ARCHIVE_EXT=".tgz"
 OV_CHECKSUM_EXT=".tgz.sha256"
 OV_LOCAL_ARCHIVE_PATH=/tmp/openvino_installation
@@ -124,6 +135,16 @@ error() {
     exit 1
 }
 
+ensure_uv_installed() {
+    if command -v uv >/dev/null 2>&1; then
+        return 0
+    fi
+    echo "uv not found, installing..."
+    curl -LsSf https://astral.sh/uv/install.sh | sh || error "ERROR: failed to install uv"
+    export PATH="$HOME/.local/bin:$PATH"
+    command -v uv >/dev/null 2>&1 || error "ERROR: uv installation failed"
+}
+
 get_options "$@"
 
 # ==============================================================================
@@ -205,7 +226,7 @@ OV_INSTALL_PATH="/opt/intel/openvino_${OV_SHORT_VERSION}"
 
 echo "Installing to ${OV_INSTALL_PATH}..."
 $RUN_PREFIX mkdir -p "${OV_INSTALL_PATH}"
-$RUN_PREFIX tar -xvf ./*${OV_ARCHIVE_EXT} -C "${OV_INSTALL_PATH}" --strip-components=1
+$RUN_PREFIX tar -xvf ./*${OV_ARCHIVE_EXT} --no-same-owner --no-same-permissions -C "${OV_INSTALL_PATH}" --strip-components=1
 
 $RUN_PREFIX popd
 $RUN_PREFIX rm -r "$OV_LOCAL_ARCHIVE_PATH"
@@ -232,15 +253,25 @@ fi
 if [ "$INSTALL_DEV_TOOLS" == "true" ]; then
     export DEBIAN_FRONTEND=noninteractive
     $RUN_PREFIX "${update_cmd[@]}"
-    $RUN_PREFIX "${install_cmd[@]}" python3-pip python3-sympy && pip3 install --upgrade pip setuptools
+    $RUN_PREFIX "${install_cmd[@]}" python3-sympy
+    ensure_uv_installed
+
+    # Preserve original pip-based behavior: only force the system interpreter
+    # when no venv is currently active (e.g. this script run via `sudo -E`
+    # with a venv already activated in the calling shell).
+    UV_SYSTEM_FLAGS=()
+    if [ -z "${VIRTUAL_ENV:-}" ]; then
+        UV_SYSTEM_FLAGS=(--system --break-system-packages)
+    fi
+
     if [ -n "$EXTRA_PYPI_INDEX_URL" ]; then
-        $RUN_PREFIX python3 -m pip config set global.extra-index-url "${EXTRA_PYPI_INDEX_URL}"
+        export UV_EXTRA_INDEX_URL="${EXTRA_PYPI_INDEX_URL}"
     fi
     if [ -n "$OV_SHORT_VERSION" ]; then
         echo "Installing explicitly requested developer tools version ${OV_SHORT_VERSION}..."
-        $RUN_PREFIX python3 -m pip install 'openvino-dev[onnx,tensorflow,tensorflow2,pytorch,mxnet,kaldi,caffe]'=="${OV_SHORT_VERSION}"
+        $RUN_PREFIX uv pip install "${UV_SYSTEM_FLAGS[@]}" --no-cache-dir 'openvino-dev[onnx,tensorflow,tensorflow2,pytorch,mxnet,kaldi,caffe]'=="${OV_SHORT_VERSION}"
     else
-        $RUN_PREFIX python3 -m pip install 'openvino-dev[onnx,tensorflow,tensorflow2,pytorch,mxnet,kaldi,caffe]'
+        $RUN_PREFIX uv pip install "${UV_SYSTEM_FLAGS[@]}" --no-cache-dir 'openvino-dev[onnx,tensorflow,tensorflow2,pytorch,mxnet,kaldi,caffe]'
     fi
 fi
 

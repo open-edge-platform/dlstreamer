@@ -9,6 +9,9 @@
 #include <gst/gst.h>
 
 #include "gstgvaaudiodetect.h"
+#include "gstgvaeventrecorder.h"
+#include "gstgvaframeselect.h"
+#include "gstgvaroiscale.h"
 #include "gstgvastreamdemux.h"
 #include "gstgvastreammux.h"
 #ifdef ENABLE_GENAI
@@ -18,7 +21,9 @@
 #include "gstgvaclassify.h"
 #include "gstgvadetect.h"
 #include "gstgvainference.h"
+#include "gstgvamono3d.h"
 
+#include "gstgvafpscounter.h"
 #include "gstgvametaaggregate.h"
 #include "gstgvametaconvert.h"
 #include "gstgvatrack.h"
@@ -27,6 +32,7 @@
 #include "gvaupscale.h"
 #include "gvafpsthrottle.hpp"
 #include "gvamotiondetect.h"
+#include "gvatagger.h"
 #include "gvawatermark.h"
 #include "gvawatermark3d.h"
 #include "inference_backend/logger.h"
@@ -46,6 +52,8 @@ static gboolean plugin_init(GstPlugin *plugin) {
     if (!gst_element_register(plugin, "gvadetect", GST_RANK_NONE, gst_gva_detect_get_type()))
         return FALSE;
     if (!gst_element_register(plugin, "gvaclassify", GST_RANK_NONE, gst_gva_classify_get_type()))
+        return FALSE;
+    if (!gst_element_register(plugin, "gvamono3d", GST_RANK_NONE, gst_gva_mono3d_get_type()))
         return FALSE;
     if (!gst_element_register(plugin, "gvaaudiodetect", GST_RANK_NONE, gst_gva_audio_detect_get_type()))
         return FALSE;
@@ -80,6 +88,16 @@ static gboolean plugin_init(GstPlugin *plugin) {
     if (!gst_element_register(plugin, "gvastreammux", GST_RANK_NONE, GST_TYPE_GVA_STREAMMUX))
         return FALSE;
     if (!gst_element_register(plugin, "gvastreamdemux", GST_RANK_NONE, GST_TYPE_GVA_STREAMDEMUX))
+        return FALSE;
+    if (!gst_element_register(plugin, "gvafpscounter", GST_RANK_NONE, GST_TYPE_GVA_FPSCOUNTER))
+        return FALSE;
+    if (!gst_element_register(plugin, "gvaeventrecorder", GST_RANK_NONE, GST_TYPE_GVAEVENTRECORDER))
+        return FALSE;
+    if (!gst_element_register(plugin, "gvaframeselect", GST_RANK_NONE, GST_TYPE_GVA_FRAME_SELECT))
+        return FALSE;
+    if (!gst_element_register(plugin, "gvaroiscale", GST_RANK_NONE, GST_TYPE_GVA_ROI_SCALE))
+        return FALSE;
+    if (!gst_element_register(plugin, "gvatagger", GST_RANK_NONE, gst_gva_tagger_get_type()))
         return FALSE;
 
     // register metadata

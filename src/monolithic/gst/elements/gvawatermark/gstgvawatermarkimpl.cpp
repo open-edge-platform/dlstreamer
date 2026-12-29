@@ -32,18 +32,33 @@
 #include <dlstreamer/vaapi/mappers/vaapi_to_dma.h>
 #endif
 #else
+#include <dlstreamer/d3d11/target_pool.h>
+#include <dlstreamer/d3d12/target_pool.h>
 #include <dlstreamer/gst/mappers/gst_to_d3d11.h>
 #endif
 
+#include "label_colors.h"
 #include "meta_extractor/meta_extractor.h"
 #include "renderer/color_converter.h"
 #include "renderer/cpu/create_renderer.h"
 
+// Renders primitives straight into the NV12 planes of VA surfaces (Linux) or
+// D3D11 and D3D12 textures (Windows) with OpenCL, with no NV12<->BGR round trip.
+#ifdef ENABLE_GVAWATERMARK_GPU
+#include "renderer/gpu/renderer_gpu.h"
+#endif
+
+#include <algorithm>
 #include <array>
 #include <exception>
+#include <fstream>
+#include <map>
+#include <mutex>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <typeinfo>
+#include <unordered_map>
 #if !defined(ENABLE_VAAPI) || defined(_WIN32)
 // VAAPI disabled: provide minimal stub types/constants to satisfy signatures without libva.
 #ifndef VA_INVALID_SURFACE
@@ -70,25 +85,75 @@ GST_DEBUG_CATEGORY_STATIC(gst_gva_watermark_impl_debug_category);
 #define MIN_THICKNESS (1)
 #define MAX_THICKNESS (10)
 
-// Color index constants
-#define COLOR_IDX_RED (0)
-#define COLOR_IDX_GREEN (1)
-#define COLOR_IDX_BLUE (2)
-#define COLOR_IDX_BLACK (18)
-#define COLOR_IDX_WHITE (19)
+// Color table file (displ-cfg color-table) size limit
+#define MAX_COLOR_TABLE_FILE_SIZE (1024 * 1024)
 
 typedef enum { DEVICE_CPU, DEVICE_GPU, DEVICE_GPU_AUTOSELECTED } DEVICE_SELECTOR;
 
 namespace {
 
-const std::vector<Color> color_table = {
-    Color(255, 0, 0),   Color(0, 255, 0),   Color(0, 0, 255),   Color(255, 255, 0), Color(0, 255, 255),
-    Color(255, 0, 255), Color(255, 170, 0), Color(255, 0, 170), Color(0, 255, 170), Color(170, 255, 0),
-    Color(170, 0, 255), Color(0, 170, 255), Color(255, 85, 0),  Color(85, 255, 0),  Color(0, 255, 85),
-    Color(0, 85, 255),  Color(85, 0, 255),  Color(255, 0, 85),  Color{0, 0, 0},     Color{255, 255, 255}};
+const std::vector<Color> color_table = [] {
+    std::vector<Color> table;
+    table.reserve(label_colors::kPalette.size());
+    for (const auto &c : label_colors::kPalette)
+        table.emplace_back(c.r, c.g, c.b);
+    return table;
+}();
 
 Color indexToColor(size_t index) {
     return color_table[index % color_table.size()];
+}
+
+// Reads a color table file: one "label: R,G,B" entry per line, with color components in 0-255 separated by commas
+// and/or spaces. Labels are keyed by label_colors::normalize_label(), so they match the same way as the built-in label
+// colors. Text after '#' is a comment, empty lines are skipped.
+std::unordered_map<std::string, Color> load_color_table(const std::string &path) {
+    if (!Utils::fileExists(path))
+        throw std::invalid_argument("Color table file '" + path + "' does not exist");
+    if (Utils::symLink(path))
+        throw std::invalid_argument("Color table file '" + path + "' is a symbolic link");
+    if (!Utils::CheckFileSize(path, MAX_COLOR_TABLE_FILE_SIZE))
+        throw std::invalid_argument("Color table file '" + path + "' size exceeds the allowable size (1 MB)");
+
+    std::ifstream file(path);
+    std::unordered_map<std::string, Color> colors;
+    std::string line;
+    for (int line_number = 1; std::getline(file, line); line_number++) {
+        const std::string entry = line.substr(0, line.find('#'));
+        if ((std::istringstream(entry) >> std::ws).eof())
+            continue;
+
+        auto fail = [&](const std::string &reason) {
+            throw std::invalid_argument("Color table file '" + path + "' line " + std::to_string(line_number) + ": " +
+                                        reason + ", got '" + line + "'");
+        };
+
+        // Colors never contain ':', so the last one separates the label from the color
+        const size_t separator = entry.rfind(':');
+        if (separator == std::string::npos)
+            fail("expected 'label: R,G,B'");
+        const std::string label = label_colors::normalize_label(entry.substr(0, separator));
+        if (label.empty())
+            fail("missing label");
+
+        std::string values = entry.substr(separator + 1);
+        std::replace(values.begin(), values.end(), ',', ' ');
+        std::istringstream stream(values);
+        int r = -1, g = -1, b = -1;
+        stream >> r >> g >> b;
+        if (stream.fail() || !(stream >> std::ws).eof() || r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255)
+            fail("expected R,G,B with values from 0 to 255");
+
+        if (!colors.emplace(label, Color(r, g, b)).second)
+            fail("duplicate label");
+    }
+    if (colors.empty())
+        throw std::invalid_argument("Color table file '" + path + "' contains no colors");
+    return colors;
+}
+
+Color labelToColor(const std::string &label) {
+    return color_table[label_colors::label_to_palette_index(label)];
 }
 
 void clip_rect(double &x, double &y, double &w, double &h, GstVideoInfo *info) {
@@ -113,6 +178,9 @@ InferenceBackend::MemoryType memoryTypeFromCaps(GstCaps *caps) {
     case D3D11_MEMORY_CAPS_FEATURE:
         return InferenceBackend::MemoryType::D3D11;
 
+    case D3D12_MEMORY_CAPS_FEATURE:
+        return InferenceBackend::MemoryType::D3D12;
+
     case VA_SURFACE_CAPS_FEATURE:
     case VA_MEMORY_CAPS_FEATURE:
         return InferenceBackend::MemoryType::VAAPI;
@@ -126,15 +194,62 @@ InferenceBackend::MemoryType memoryTypeFromCaps(GstCaps *caps) {
     }
 }
 
+#if defined(ENABLE_GVAWATERMARK_GPU) && defined(_WIN32)
+/* OpenCL shares D3D11 textures but not D3D12 ones, so the GPU renderer draws
+ * D3D12 frames through the D3D11 views of their textures. This is the D3D11
+ * device the views are opened on for the adapter of `device`: one per adapter
+ * for the whole process, as GStreamer keeps its D3D12 devices, so that streams
+ * also share the renderer's OpenCL context. nullptr if it cannot be created. */
+GstD3D11Device *d3d11_device_for(GstD3D12Device *device) {
+    gint64 luid = 0;
+    g_object_get(device, "adapter-luid", &luid, nullptr);
+
+    static std::mutex mutex;
+    static std::map<gint64, GstD3D11Device *> devices;
+    std::lock_guard<std::mutex> lock(mutex);
+    auto [it, created] = devices.try_emplace(luid, nullptr);
+    if (created) {
+        it->second = gst_d3d11_device_new_for_adapter_luid(luid, D3D11_CREATE_DEVICE_BGRA_SUPPORT);
+        if (it->second) // never released, like GStreamer's D3D12 devices: not a leak for leak tracers
+            GST_OBJECT_FLAG_SET(it->second, GST_OBJECT_FLAG_MAY_BE_LEAKED);
+        else
+            GST_WARNING("Cannot create a D3D11 device for D3D12 adapter %" G_GINT64_FORMAT, luid);
+    }
+    return it->second;
+}
+#endif
+
 } // namespace
 
 struct Impl {
     Impl(GstVideoInfo *info, InferenceBackend::MemoryType mem_type, GstElement *element, bool displ_avgfps,
-         gchar *displ_cfg);
+         gchar *displ_cfg, const gchar *device);
     bool extract_primitives(GstBuffer *buffer);
     int get_num_primitives() const;
     bool render(GstBuffer *buffer);
-    [[nodiscard]] bool render_va(cv::Mat *overlay, cv::UMat *frame);
+#ifdef ENABLE_GVAWATERMARK_GPU
+    /* Renders into a frame in video memory with OpenCL. Returns false when the
+     * path is unavailable or the frame contains a primitive it cannot draw yet;
+     * the caller must then fall back to render(). */
+    [[nodiscard]] bool render_gpu(renderer_gpu::Device device, renderer_gpu::Surface surface);
+#ifdef _WIN32
+    /* The same for a D3D12 texture of dlstreamer::D3D12TargetPool, which the
+     * caller holds a GST_MAP_D3D12 write map of. */
+    [[nodiscard]] bool render_gpu(GstD3D12Memory *memory);
+#endif
+    /* The GPU renderer cannot be used for this stream at all. */
+    bool gpu_unavailable() const {
+        return _renderer_gpu_unavailable;
+    }
+#endif
+#ifdef _WIN32
+    dlstreamer::D3D11TargetPool &d3d11_targets() {
+        return _d3d11_targets;
+    }
+    dlstreamer::D3D12TargetPool &d3d12_targets() {
+        return _d3d12_targets;
+    }
+#endif
     const std::string &getBackendType() const {
         return _backend_type;
     }
@@ -142,7 +257,7 @@ struct Impl {
   private:
     void preparePrimsForRoi(GVA::RegionOfInterest &roi, std::vector<render::Prim> &prims) const;
     void preparePrimsForTensor(const GVA::Tensor &tensor, GVA::Rect<double> rect, std::vector<render::Prim> &prims,
-                               size_t color_index = 0) const;
+                               const Color &roi_color) const;
     void preparePrimsForKeypoints(const GVA::Tensor &tensor, GVA::Rect<double> rectangle,
                                   std::vector<render::Prim> &prims) const;
     void preparePrimsForKeypointConnections(GstStructure *s, const std::vector<float> &keypoints_data,
@@ -152,15 +267,9 @@ struct Impl {
     void parse_displ_config();
     inline bool is_ROI_filtered_out(const std::string &label) const;
     inline bool should_blur_roi(const std::string &label) const;
+    Color objectColor(const std::string &label, int object_id) const;
 
     std::unique_ptr<Renderer> createRenderer(std::shared_ptr<ColorConverter> converter);
-
-    std::unique_ptr<Renderer> createGPURenderer(dlstreamer::ImageFormat format,
-                                                std::shared_ptr<ColorConverter> converter,
-                                                InferenceBackend::MemoryType mem_type,
-                                                dlstreamer::ContextPtr vaapi_context);
-
-    std::unique_ptr<Renderer> createOpenCVRenderer(std::shared_ptr<ColorConverter> converter);
 
     GstVideoInfo *_vinfo;
     GstElement *_element;
@@ -168,14 +277,29 @@ struct Impl {
     std::string _backend_type;
     InferenceBackend::MemoryType _mem_type;
 
-    SharedObject::Ptr _gpurenderer_loader;
     std::unique_ptr<Renderer> _renderer;
-    std::unique_ptr<Renderer> _renderer_opencv;
+
+    /* Kept alive for the GPU renderer, which is created lazily on the first
+     * frame in video memory (its device is not known when Impl is constructed). */
+    std::shared_ptr<ColorConverter> _converter;
+#ifdef ENABLE_GVAWATERMARK_GPU
+    std::unique_ptr<RendererGPU> _renderer_gpu;
+    renderer_gpu::Device _renderer_gpu_device = nullptr; // what _renderer_gpu was created for
+    bool _renderer_gpu_unavailable = false;              // sticky: do not retry creation per frame
+    bool _renderer_gpu_active = false;                   // logging only
+    std::string _renderer_gpu_declined;                  // logging only, last reported fallback reason
+#endif
+#ifdef _WIN32
+    dlstreamer::D3D11TargetPool _d3d11_targets{GST_CAT_DEFAULT};
+    dlstreamer::D3D12TargetPool _d3d12_targets{GST_CAT_DEFAULT};
+#endif
 
     std::vector<render::Prim> prims;
 
     const double _radius_multiplier = 0.0025;
-    Color _default_color = indexToColor(1);
+    // Object colors per normalized label (displ-cfg color-table), take precedence over the built-in colors
+    std::unordered_map<std::string, Color> _label_colors;
+    Color _default_color = Color(0, 255, 0);
     // Position for full-frame text (configurable via displ-cfg text-x / text-y)
     cv::Point2f _ff_text_position = cv::Point2f(0, 25.f);
     const bool _obb = false;
@@ -330,8 +454,9 @@ static gboolean gst_gva_watermark_impl_set_caps(GstBaseTransform *trans, GstCaps
 
     if (!gvawatermark->device) {
         switch (mem_type) {
-        // For now use CPU renderer for d3d11
+        // Video memory goes to the GPU renderer where it is built, otherwise to the CPU renderer
         case MemoryType::D3D11:
+        case MemoryType::D3D12:
         case MemoryType::SYSTEM:
             break;
         case MemoryType::VAAPI:
@@ -382,8 +507,9 @@ static gboolean gst_gva_watermark_impl_set_caps(GstBaseTransform *trans, GstCaps
 #endif
 
     try {
-        gvawatermark->impl = std::make_shared<Impl>(&gvawatermark->info, mem_type, GST_ELEMENT(trans),
-                                                    gvawatermark->displ_avgfps, gvawatermark->displ_cfg);
+        gvawatermark->impl =
+            std::make_shared<Impl>(&gvawatermark->info, mem_type, GST_ELEMENT(trans), gvawatermark->displ_avgfps,
+                                   gvawatermark->displ_cfg, gvawatermark->device);
     } catch (const std::exception &e) {
         GST_ELEMENT_ERROR(gvawatermark, CORE, FAILED, ("Could not initialize"),
                           ("Cannot create watermark instance. %s", Utils::createNestedErrorMsg(e).c_str()));
@@ -465,31 +591,6 @@ static void gst_gva_watermark_impl_set_context(GstElement *elem, GstContext *con
         self->vaapi_ctx = std::make_shared<dlstreamer::VAAPIContext>(self->va_dpy);
         self->gst_to_vaapi = std::make_shared<dlstreamer::MemoryMapperGSTToVAAPI>(self->gst_ctx, self->vaapi_ctx);
         GST_INFO_OBJECT(self, "Initialized VAAPI context and GST->VAAPI mapper");
-
-        static bool ocl_ctx_inited = false;
-        if (!ocl_ctx_inited && !g_getenv("VA_GPU_DISABLE_VA_OCL_INIT")) {
-            try {
-                cv::va_intel::ocl::initializeContextFromVA(self->va_dpy, /*interop*/ true);
-                GST_INFO_OBJECT(self, "OpenCV VA/OpenCL context initialized (zero-copy requested)");
-                ocl_ctx_inited = true;
-
-                if (cv::ocl::useOpenCL()) {
-                    cv::ocl::Device dev = cv::ocl::Device::getDefault();
-#if defined(CV_VERSION_MAJOR)
-                    GST_INFO_OBJECT(self, "OpenCL device: %s (vendor=%s version=%s driver=%s)", dev.name().c_str(),
-                                    dev.vendorName().c_str(), dev.version().c_str(), dev.driverVersion().c_str());
-#else
-                    GST_INFO_OBJECT(self, "OpenCL device: %s (vendorID=%d version=%s)", dev.name().c_str(),
-                                    dev.vendorID(), dev.version().c_str());
-#endif
-                } else {
-                    GST_WARNING_OBJECT(self, "OpenCL not active after initializeContextFromVA");
-                }
-            } catch (const cv::Exception &e) {
-                GST_WARNING_OBJECT(self, "initializeContextFromVA failed: %s (will use fallback copies if any)",
-                                   e.what());
-            }
-        }
     }
 #endif // ENABLE_VAAPI && !_WIN32
 
@@ -568,6 +669,39 @@ static VASurfaceID get_surface_from_buffer(GstBuffer *) {
 }
 #endif
 
+#if defined(ENABLE_GVAWATERMARK_GPU) && defined(_WIN32)
+/* Draws in place into the buffer's texture, which dlstreamer::D3D11TargetPool::replace()
+ * has made a pooled, shared one. */
+static bool render_gpu_d3d11(GstGvaWatermarkImpl *self, GstBuffer *buf) {
+    if (GST_VIDEO_INFO_FORMAT(&self->info) != GST_VIDEO_FORMAT_NV12 || self->impl->gpu_unavailable())
+        return false;
+
+    GstMemory *mem = gst_buffer_peek_memory(buf, 0);
+    GstMapInfo info;
+    if (!gst_memory_map(mem, &info, static_cast<GstMapFlags>(GST_MAP_WRITE | GST_MAP_D3D11)))
+        return false;
+    const bool drawn =
+        self->impl->render_gpu(GST_D3D11_MEMORY_CAST(mem)->device, reinterpret_cast<ID3D11Texture2D *>(info.data));
+    gst_memory_unmap(mem, &info);
+    return drawn;
+}
+
+/* The same for the buffer's texture that dlstreamer::D3D12TargetPool::replace()
+ * has made a pooled one. */
+static bool render_gpu_d3d12(GstGvaWatermarkImpl *self, GstBuffer *buf) {
+    if (GST_VIDEO_INFO_FORMAT(&self->info) != GST_VIDEO_FORMAT_NV12 || self->impl->gpu_unavailable())
+        return false;
+
+    GstMemory *mem = gst_buffer_peek_memory(buf, 0);
+    GstMapInfo info;
+    if (!gst_memory_map(mem, &info, GST_MAP_WRITE_D3D12))
+        return false;
+    const bool drawn = self->impl->render_gpu(GST_D3D12_MEMORY_CAST(mem));
+    gst_memory_unmap(mem, &info);
+    return drawn;
+}
+#endif
+
 static GstFlowReturn gst_gva_watermark_impl_transform_ip(GstBaseTransform *trans, GstBuffer *buf) {
     GstGvaWatermarkImpl *gvawatermark = GST_GVA_WATERMARK_IMPL(trans);
 
@@ -587,9 +721,14 @@ static GstFlowReturn gst_gva_watermark_impl_transform_ip(GstBaseTransform *trans
     bool have_va_context = false;
 #endif
     bool force_cpu = (gvawatermark->device && g_strcmp0(gvawatermark->device, "CPU") == 0);
+#ifdef _WIN32
+    bool use_gpu_path =
+        (mt == InferenceBackend::MemoryType::D3D11 || mt == InferenceBackend::MemoryType::D3D12) && !force_cpu;
+#else
     bool use_gpu_path = have_va_context && buffer_is_va_like && !force_cpu;
-// Disable GPU/VA render path when VAAPI feature disabled at build time.
-#ifndef ENABLE_VAAPI
+#endif
+// Disable the GPU render path when it is not built.
+#ifndef ENABLE_GVAWATERMARK_GPU
     use_gpu_path = false;
 #endif
 
@@ -605,61 +744,39 @@ static GstFlowReturn gst_gva_watermark_impl_transform_ip(GstBaseTransform *trans
             return GST_FLOW_OK;
         }
 
-// VA/GPU render path only when VAAPI enabled
-#if defined(ENABLE_VAAPI) && !defined(_WIN32)
+#ifdef _WIN32
+        // Either renderer draws into a pooled copy of the frame, see dlstreamer::D3D11TargetPool
+        // and dlstreamer::D3D12TargetPool
+        [[maybe_unused]] const bool d3d11_target =
+            mt == InferenceBackend::MemoryType::D3D11 && gvawatermark->impl->d3d11_targets().replace(buf);
+        [[maybe_unused]] const bool d3d12_target =
+            mt == InferenceBackend::MemoryType::D3D12 &&
+            gvawatermark->impl->d3d12_targets().replace(buf, &gvawatermark->info);
+#endif
+#if defined(ENABLE_GVAWATERMARK_GPU) && defined(_WIN32)
+        if (use_gpu_path) {
+            GST_TRACE_OBJECT(gvawatermark, "Using D3D11/D3D12 GPU render path");
+            use_gpu_path = mt == InferenceBackend::MemoryType::D3D11
+                               ? d3d11_target && render_gpu_d3d11(gvawatermark, buf)
+                               : d3d12_target && render_gpu_d3d12(gvawatermark, buf);
+        }
+#elif defined(ENABLE_VAAPI) && !defined(_WIN32)
         if (use_gpu_path) {
             GST_TRACE_OBJECT(gvawatermark, "Using VA/GPU render path");
 
-            VASurfaceID sid = VA_INVALID_SURFACE;
-            sid = get_surface_from_buffer(buf);
+            VASurfaceID sid = get_surface_from_buffer(buf);
             if (sid == VA_INVALID_SURFACE) {
                 GST_WARNING_OBJECT(gvawatermark,
                                    "Mapped frame is not VAAPIFrame and GstVA fallback failed; pass-through");
                 use_gpu_path = false;
             } else {
-                GST_INFO_OBJECT(gvawatermark, "Using GstVA, VASurfaceID=%d", (int)sid);
-                // At this point you have valid VADisplay (self->va_dpy) and VASurfaceID (sid)
-                GST_LOG_OBJECT(gvawatermark, "Got VADisplay=%p, VASurfaceID=%d", gvawatermark->va_dpy, (int)sid);
-
-                const int width = GST_VIDEO_INFO_WIDTH(&gvawatermark->info);
-                const int height = GST_VIDEO_INFO_HEIGHT(&gvawatermark->info);
-
-                if (!gvawatermark->overlay_ready || gvawatermark->overlay_cpu.empty() ||
-                    gvawatermark->overlay_cpu.cols != width || gvawatermark->overlay_cpu.rows != height ||
-                    gvawatermark->overlay_cpu.type() != CV_8UC3) {
-
-                    gvawatermark->overlay_cpu.create(height, width, CV_8UC3);
-                    gvawatermark->overlay_ready = true;
-                    GST_INFO_OBJECT(gvawatermark, "Allocated CPU overlay (%dx%d CV_8UC3)", width, height);
-                }
-
-                // Clear only once per frame (fast memset on host)
-                gvawatermark->overlay_cpu.setTo(cv::Scalar(0, 0, 0, 0));
-
-                if (!cv::ocl::useOpenCL()) {
-                    GST_WARNING_OBJECT(gvawatermark, "OpenCL not available; skipping GPU render for this frame");
-                    use_gpu_path = false;
-                } else {
-                    cv::UMat u;
-                    cv::va_intel::convertFromVASurface(gvawatermark->va_dpy, sid, cv::Size(width, height), u);
-
-                    bool has_overlay = gvawatermark->impl->render_va(&(gvawatermark->overlay_cpu), &u);
-
-                    if (has_overlay) {
-                        // Upload once (host -> UMat). OpenCL runtime can keep it on device afterward.
-                        gvawatermark->overlay_cpu.copyTo(gvawatermark->overlay_gpu);
-
-                        cv::UMat gray, mask;
-                        cv::cvtColor(gvawatermark->overlay_gpu, gray, cv::COLOR_BGR2GRAY);
-                        cv::threshold(gray, mask, 0, 255, cv::THRESH_BINARY);
-                        gvawatermark->overlay_gpu.copyTo(u, mask);
-                    }
-
-                    cv::va_intel::convertToVASurface(gvawatermark->va_dpy, u, sid, cv::Size(width, height));
-                }
+                GST_TRACE_OBJECT(gvawatermark, "Got VADisplay=%p, VASurfaceID=%d", gvawatermark->va_dpy, (int)sid);
+#ifdef ENABLE_GVAWATERMARK_GPU
+                use_gpu_path = gvawatermark->impl->render_gpu(gvawatermark->va_dpy, sid);
+#endif
             }
         }
-#endif // ENABLE_VAAPI
+#endif
 
         if (!use_gpu_path) {
             GST_TRACE_OBJECT(gvawatermark, "Using CPU/System render path");
@@ -738,8 +855,12 @@ static void gst_gva_watermark_impl_class_init(GstGvaWatermarkImplClass *klass) {
 }
 
 Impl::Impl(GstVideoInfo *info, InferenceBackend::MemoryType mem_type, GstElement *element, bool displ_avgfps,
-           gchar *displ_cfg)
-    : _vinfo(info), _element(element), _mem_type(mem_type), _displ_avgfps(displ_avgfps), _displ_cfg(displ_cfg) {
+           gchar *displ_cfg, const gchar *device)
+    // The "device" property defaults to NULL on this element, which set_caps reads as
+    // "pick the renderer from the memory type". DEFAULT_DEVICE is that NULL, so it must
+    // not reach the std::string here.
+    : _vinfo(info), _element(element), _backend_type(device ? device : ""), _mem_type(mem_type),
+      _displ_avgfps(displ_avgfps), _displ_cfg(displ_cfg) {
     assert(_vinfo);
     if (GST_VIDEO_INFO_COLORIMETRY(_vinfo).matrix == GstVideoColorMatrix::GST_VIDEO_COLOR_MATRIX_UNKNOWN)
         throw std::runtime_error("GST_VIDEO_COLOR_MATRIX_UNKNOWN");
@@ -747,22 +868,25 @@ Impl::Impl(GstVideoInfo *info, InferenceBackend::MemoryType mem_type, GstElement
     double Kb = 0, Kr = 0;
     GstVideoColorimetry colorimetry = GST_VIDEO_INFO_COLORIMETRY(_vinfo);
     gst_video_color_matrix_get_Kr_Kb(colorimetry.matrix, &Kr, &Kb);
+    // Treat unknown range as full range, the same way GStreamer (e.g. videoconvert) interprets it downstream
+    bool full_range = colorimetry.range != GST_VIDEO_COLOR_RANGE_16_235;
+
+    // Parse display configuration, before the color converter is given the colors of the color table
+    if (_displ_cfg)
+        parse_displ_config();
 
     dlstreamer::ImageFormat format = dlstreamer::gst_format_to_video_format(GST_VIDEO_INFO_FORMAT(_vinfo));
-    std::shared_ptr<ColorConverter> converter = create_color_converter(format, color_table, Kr, Kb);
-    std::shared_ptr<ColorConverter> converterBGR =
-        create_color_converter(dlstreamer::ImageFormat::BGR, color_table, Kr, Kb);
+    // Colors are converted once up front; the converters also handle colors outside this list
+    std::vector<Color> known_colors = color_table;
+    for (const auto &[label, color] : _label_colors)
+        known_colors.push_back(color);
+    _converter = create_color_converter(format, known_colors, Kr, Kb, full_range);
 
-    _renderer = createRenderer(std::move(converter));
-    _renderer_opencv = createOpenCVRenderer(std::move(converterBGR));
+    _renderer = createRenderer(_converter);
 
     // Find gvafpscounter element in the pipeline to put avg-fps on output video
     if (_displ_avgfps)
         find_gvafpscounter_element();
-
-    // Parse display configuration
-    if (_displ_cfg)
-        parse_displ_config();
 }
 
 void Impl::find_gvafpscounter_element() {
@@ -837,7 +961,7 @@ bool Impl::extract_primitives(GstBuffer *buffer) {
     for (auto &tensor : video_frame.tensors()) {
         if (tensor.is_detection())
             continue;
-        preparePrimsForTensor(tensor, ff_rect, prims);
+        preparePrimsForTensor(tensor, ff_rect, prims, indexToColor(label_colors::RED));
         if (tensor.label().size() > 1) {
             appendStr(ff_text, tensor.label());
             if (tensor.confidence() > 0.0) {
@@ -859,8 +983,23 @@ bool Impl::extract_primitives(GstBuffer *buffer) {
             _ff_cst_txt_pos = cv::Point2f(_ff_text_position.x, _ff_text_position.y - 20.f);
 
         render::Text t(_displCfg.ff_custom_txt, _ff_cst_txt_pos, _displCfg.font_type, _displCfg.font_scale,
-                       indexToColor(COLOR_IDX_WHITE));
+                       Color(255, 255, 255));
         prims.emplace_back(t);
+    }
+
+    // put avg-fps from gvafpscounter element
+    if (_displ_avgfps) {
+        std::ostringstream fpstext;
+        gfloat avg_fps = 0.0f;
+        g_object_get(_gvafpscounter_element, "avg-fps", &avg_fps, NULL);
+        if (avg_fps > 0.0f) {
+            fpstext << "[avg " << std::fixed << std::setprecision(1) << avg_fps << " FPS]";
+            if (fpstext.str().size() != 0) {
+                cv::Point2f pos(_vinfo->width * 0.8, _vinfo->height * 0.95);
+                render::Text t(fpstext.str(), pos, _displCfg.font_type, _displCfg.font_scale, Color(255, 255, 255));
+                prims.emplace_back(t);
+            }
+        }
     }
 
     // Extract and merge any pre-existing watermark metadata from input buffer
@@ -886,7 +1025,8 @@ bool Impl::render(GstBuffer *buffer) {
     GstMapInfo map_info;
     bool mapped = false;
 
-    if (_mem_type == InferenceBackend::MemoryType::D3D11 || _mem_type == InferenceBackend::MemoryType::VAAPI) {
+    if (_mem_type == InferenceBackend::MemoryType::D3D11 || _mem_type == InferenceBackend::MemoryType::D3D12 ||
+        _mem_type == InferenceBackend::MemoryType::VAAPI) {
         // Map GPU buffer to system memory for CPU rendering
         if (!gst_buffer_map(buffer, &map_info, GST_MAP_READWRITE)) {
             GST_WARNING_OBJECT(_element, "Can't map GPU buffer to system memory for rendering; skipping frame");
@@ -906,41 +1046,74 @@ bool Impl::render(GstBuffer *buffer) {
     return true;
 }
 
-bool Impl::render_va(cv::Mat *overlay, cv::UMat *frame) {
+#ifdef ENABLE_GVAWATERMARK_GPU
+bool Impl::render_gpu(renderer_gpu::Device device, renderer_gpu::Surface surface) {
     ITT_TASK(__FUNCTION__);
 
-    if (prims.empty())
+    if (_renderer_gpu_unavailable)
         return false;
 
-    // Apply blur directly on the GPU-resident UMat frame (via OpenCL T-API).
-    // Blur must happen before overlay compositing — it modifies existing pixels,
-    // which the black-overlay + binary-mask approach cannot express.
-    bool has_overlay_prims = false;
-    for (auto it = prims.begin(); it != prims.end();) {
-        if (std::holds_alternative<render::Blur>(*it)) {
-            const auto &blur = std::get<render::Blur>(*it);
-            cv::Rect r = blur.rect;
-            if (r.width <= 0 || r.height <= 0) {
-                it = prims.erase(it);
-                continue;
-            }
-            cv::Size ksize = render::computeBlurKernelSize(r.width, r.height);
-            cv::UMat roi(*frame, r);
-            cv::GaussianBlur(roi, roi, ksize, 0, 0);
-            it = prims.erase(it);
-        } else {
-            has_overlay_prims = true;
-            ++it;
+    // Frames moved to another device, e.g. after a D3D11 device change upstream
+    if (_renderer_gpu && device != _renderer_gpu_device)
+        _renderer_gpu.reset();
+
+    if (!_renderer_gpu) {
+        // NV12 only; anything else keeps using the CPU renderer.
+        if (GST_VIDEO_INFO_FORMAT(_vinfo) != GST_VIDEO_FORMAT_NV12) {
+            GST_INFO_OBJECT(_element, "OpenCL watermark renderer has no path for %s; using the CPU renderer",
+                            gst_video_format_to_string(GST_VIDEO_INFO_FORMAT(_vinfo)));
+            _renderer_gpu_unavailable = true;
+            return false;
         }
+        _renderer_gpu =
+            RendererGPU::create(device, GST_VIDEO_INFO_WIDTH(_vinfo), GST_VIDEO_INFO_HEIGHT(_vinfo), _converter);
+        if (!_renderer_gpu) {
+            GST_WARNING_OBJECT(_element, "Could not create the OpenCL watermark renderer; using the CPU renderer");
+            _renderer_gpu_unavailable = true;
+            return false;
+        }
+        _renderer_gpu_device = device;
     }
 
-    // Render remaining (non-blur) primitives onto the CPU overlay
-    if (has_overlay_prims) {
-        _renderer_opencv->draw_va(*overlay, prims);
+    if (_renderer_gpu->draw_surface(surface, prims)) {
+        if (!_renderer_gpu_active) {
+            _renderer_gpu_active = true;
+            GST_INFO_OBJECT(_element, "OpenCL watermark renderer active");
+        }
+        return true;
     }
 
-    return has_overlay_prims;
+    // Only report each distinct reason once: the fallback is per frame, and the
+    // primitive mix is usually the same on every frame.
+    if (_renderer_gpu_declined != _renderer_gpu->last_unsupported()) {
+        _renderer_gpu_declined = _renderer_gpu->last_unsupported();
+        GST_INFO_OBJECT(_element, "OpenCL watermark renderer declined the frame (%s); using the CPU renderer",
+                        _renderer_gpu_declined.c_str());
+    }
+    return false;
 }
+
+#ifdef _WIN32
+bool Impl::render_gpu(GstD3D12Memory *memory) {
+    if (_renderer_gpu_unavailable)
+        return false;
+
+    GstD3D11Device *device11 = d3d11_device_for(memory->device);
+    ID3D11Texture2D *texture =
+        device11 ? gst_d3d12_memory_get_d3d11_texture(memory, gst_d3d11_device_get_device_handle(device11)) : nullptr;
+    if (!texture) {
+        GST_WARNING_OBJECT(_element, "D3D12 textures cannot be opened in D3D11, which OpenCL needs to draw into "
+                                     "them; using the CPU renderer");
+        _renderer_gpu_unavailable = true;
+        return false;
+    }
+
+    // OpenCL sees no D3D12 fences, so the copy that filled the texture is waited for here
+    gst_d3d12_memory_sync(memory);
+    return render_gpu(device11, texture);
+}
+#endif
+#endif
 
 inline bool Impl::is_ROI_filtered_out(const std::string &label) const {
     return _displCfg.include_labels_filter.has_value()
@@ -954,9 +1127,20 @@ inline bool Impl::should_blur_roi(const std::string &label) const {
                                                              : true;
 }
 
+Color Impl::objectColor(const std::string &label, int object_id) const {
+    if (!_label_colors.empty()) {
+        if (auto it = _label_colors.find(label_colors::normalize_label(label)); it != _label_colors.end())
+            return it->second;
+    }
+    if (object_id > 0)
+        return indexToColor(object_id);
+    return labelToColor(label);
+}
+
 void Impl::preparePrimsForRoi(GVA::RegionOfInterest &roi, std::vector<render::Prim> &prims) const {
     if (!is_ROI_filtered_out(roi.label())) {
-        size_t color_index = roi.label_id();
+        const int object_id = roi.object_id();
+        const Color object_color = objectColor(roi.label(), object_id);
 
         auto rect_u32 = roi.rect();
         GVA::Rect<double> rect = {safe_convert<double>(rect_u32.x), safe_convert<double>(rect_u32.y),
@@ -965,11 +1149,8 @@ void Impl::preparePrimsForRoi(GVA::RegionOfInterest &roi, std::vector<render::Pr
         clip_rect(rect.x, rect.y, rect.w, rect.h, _vinfo);
 
         std::ostringstream text;
-        const int object_id = roi.object_id();
-        if (object_id > 0) {
+        if (object_id > 0)
             text << object_id << ": ";
-            color_index = object_id;
-        }
 
         if (roi.label().size() > 1) {
             // Append label regardless of confidence , might be useful for the custom text labels.
@@ -982,14 +1163,14 @@ void Impl::preparePrimsForRoi(GVA::RegionOfInterest &roi, std::vector<render::Pr
 
         // Prepare primitives for tensors
         for (auto &tensor : roi.tensors()) {
-            preparePrimsForTensor(tensor, rect, prims, color_index);
+            preparePrimsForTensor(tensor, rect, prims, object_color);
             if (!tensor.is_detection()) {
                 appendStr(text, tensor.label());
             }
         }
 
         // set color
-        Color color = indexToColor(color_index);
+        Color color = object_color;
         if (_displCfg.color_idx != DEFAULT_COLOR_IDX)
             color = _default_color;
 
@@ -1012,26 +1193,10 @@ void Impl::preparePrimsForRoi(GVA::RegionOfInterest &roi, std::vector<render::Pr
                 prims.emplace_back(t);
             }
     }
-
-    // put avg-fps from gvafpscounter element
-    if (_displ_avgfps) {
-        std::ostringstream fpstext;
-        gfloat avg_fps = 0.0f;
-        g_object_get(_gvafpscounter_element, "avg-fps", &avg_fps, NULL);
-        if (avg_fps > 0.0f) {
-            fpstext << "[avg " << std::fixed << std::setprecision(1) << avg_fps << " FPS]";
-            if (fpstext.str().size() != 0) {
-                cv::Point2f pos(_vinfo->width * 0.8, _vinfo->height * 0.95);
-                render::Text t(fpstext.str(), pos, _displCfg.font_type, _displCfg.font_scale,
-                               indexToColor(COLOR_IDX_WHITE));
-                prims.emplace_back(t);
-            }
-        }
-    }
 }
 
 void Impl::preparePrimsForTensor(const GVA::Tensor &tensor, GVA::Rect<double> rect, std::vector<render::Prim> &prims,
-                                 size_t color_index) const {
+                                 const Color &roi_color) const {
     // landmarks rendering
     if (tensor.model_name().find("landmarks") != std::string::npos || tensor.format() == "landmark_points") {
         std::vector<float> data = tensor.data<float>();
@@ -1068,7 +1233,7 @@ void Impl::preparePrimsForTensor(const GVA::Tensor &tensor, GVA::Rect<double> re
         assert(dims.size() == 2);
         const cv::Size &mask_size{int(dims[0]), int(dims[1])};
         cv::Rect2f box(rect.x, rect.y, rect.w, rect.h);
-        Color color = indexToColor(color_index);
+        const Color &color = roi_color;
 
         if (!_obb) {
             // overlay mask on top of image pixels
@@ -1096,7 +1261,7 @@ void Impl::preparePrimsForTensor(const GVA::Tensor &tensor, GVA::Rect<double> re
         assert(tensor.precision() == GVA::Tensor::Precision::I64);
         std::vector<int64_t> mask = tensor.data<int64_t>();
         std::vector<guint> dims = tensor.dims();
-        const cv::Size &mask_size{int(dims[1]), int(dims[2])};
+        const cv::Size &mask_size{int(dims[2]), int(dims[1])};
         cv::Rect2f box(rect.x, rect.y, rect.w, rect.h);
         prims.emplace_back(render::SemanticSegmantationMask(mask, mask_size, box));
     }
@@ -1242,21 +1407,21 @@ void Impl::parse_displ_config() {
                 _displCfg.draw_text_background = (iter->second != "false");
                 cfg.erase(iter);
             }
-            if (iter = cfg.find("show-roi"); iter != cfg.end()) {
-                _displCfg.include_labels_filter = std::unordered_set<std::string>();
-                Utils::parseFilterConfig(iter->second, *_displCfg.include_labels_filter);
-                cfg.erase(iter);
+        }
+        if (iter = cfg.find("show-roi"); iter != cfg.end()) {
+            _displCfg.include_labels_filter = std::unordered_set<std::string>();
+            Utils::parseFilterConfig(iter->second, *_displCfg.include_labels_filter);
+            cfg.erase(iter);
+        }
+        if (iter = cfg.find("hide-roi"); iter != cfg.end()) {
+            if (_displCfg.include_labels_filter.has_value() && !(_displCfg.include_labels_filter->empty())) {
+                GST_WARNING("[gvawatermarkimpl] Both 'show-roi' and 'hide-roi' parameters are set, "
+                            "'hide-roi' will be ignored.");
+            } else {
+                _displCfg.exclude_labels_filter = std::unordered_set<std::string>();
+                Utils::parseFilterConfig(iter->second, *_displCfg.exclude_labels_filter);
             }
-            if (iter = cfg.find("hide-roi"); iter != cfg.end()) {
-                if (_displCfg.include_labels_filter.has_value() && !(_displCfg.include_labels_filter->empty())) {
-                    GST_WARNING("[gvawatermarkimpl] Both 'show-roi' and 'hide-roi' parameters are set, "
-                                "'hide-roi' will be ignored.");
-                } else {
-                    _displCfg.exclude_labels_filter = std::unordered_set<std::string>();
-                    Utils::parseFilterConfig(iter->second, *_displCfg.exclude_labels_filter);
-                }
-                cfg.erase(iter);
-            }
+            cfg.erase(iter);
         }
         if (iter = cfg.find("thickness"); iter != cfg.end()) {
             _displCfg.thickness = std::stoi(iter->second);
@@ -1266,21 +1431,20 @@ void Impl::parse_displ_config() {
             }
             cfg.erase(iter);
         }
+        if (iter = cfg.find("color-table"); iter != cfg.end()) {
+            _label_colors = load_color_table(iter->second);
+            cfg.erase(iter);
+        }
         if (iter = cfg.find("color-idx"); iter != cfg.end()) {
             int _color_idx = std::stoi(iter->second);
-            if (_color_idx >= COLOR_IDX_RED && _color_idx <= COLOR_IDX_BLUE) {
-                if (_color_idx == COLOR_IDX_RED)
-                    _default_color = Color(255, 0, 0); // Red
-                else if (_color_idx == COLOR_IDX_GREEN)
-                    _default_color = Color(0, 255, 0); // Green
-                else if (_color_idx == COLOR_IDX_BLUE)
-                    _default_color = Color(0, 0, 255); // Blue
-
+            const int max_color_idx = static_cast<int>(color_table.size()) - 1;
+            if (_color_idx >= 0 && _color_idx <= max_color_idx) {
+                _default_color = indexToColor(_color_idx);
                 _displCfg.color_idx = _color_idx;
             } else {
-                GST_WARNING("[gvawatermarkimpl] 'color-idx' parameter value is out of range [%d, %d], using default "
+                GST_WARNING("[gvawatermarkimpl] 'color-idx' parameter value is out of range [0, %d], using default "
                             "colors %d",
-                            COLOR_IDX_RED, COLOR_IDX_BLUE, DEFAULT_COLOR_IDX);
+                            max_color_idx, DEFAULT_COLOR_IDX);
             }
             cfg.erase(iter);
         }
@@ -1326,13 +1490,6 @@ std::unique_ptr<Renderer> Impl::createRenderer(std::shared_ptr<ColorConverter> c
 
     dlstreamer::ImageFormat format = dlstreamer::gst_format_to_video_format(GST_VIDEO_INFO_FORMAT(_vinfo));
     auto buf_mapper = BufferMapperFactory::createMapper(InferenceBackend::MemoryType::SYSTEM);
-    return create_cpu_renderer(format, converter, std::move(buf_mapper));
-}
-
-std::unique_ptr<Renderer> Impl::createOpenCVRenderer(std::shared_ptr<ColorConverter> converter) {
-
-    auto buf_mapper = BufferMapperFactory::createMapper(InferenceBackend::MemoryType::SYSTEM);
-    auto format = dlstreamer::ImageFormat::BGR;
     return create_cpu_renderer(format, converter, std::move(buf_mapper));
 }
 

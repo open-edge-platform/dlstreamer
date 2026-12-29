@@ -1,6 +1,6 @@
 #!/bin/bash
 # ==============================================================================
-# Copyright (C) 2018-2025 Intel Corporation
+# Copyright (C) 2018-2026 Intel Corporation
 #
 # SPDX-License-Identifier: MIT
 # ==============================================================================
@@ -19,7 +19,7 @@ if [ "$1" = "--help" ] || [ "$1" = "-h" ]; then
   echo "Usage: $0 [INPUT] [METHOD] [OUTPUT] [FORMAT] [TOPIC]"
   echo ""
   echo "Arguments:"
-  echo "  INPUT     - Input source (default: Pexels video URL)"
+  echo "  INPUT     - Required input video path, stream URL, or camera device"
   echo "  METHOD    - Metapublish method (default: file). Supported: file, kafka, mqtt"
   echo "  OUTPUT    - Output destination (default: stdout for file, localhost:9092 for kafka, localhost:1883 for mqtt)"
   echo "  FORMAT    - Output format (default: json for file, json-lines for kafka and mqtt). Supported: json, json-lines"
@@ -28,15 +28,21 @@ if [ "$1" = "--help" ] || [ "$1" = "-h" ]; then
   exit 0
 fi
 
-INPUT=${1:-https://github.com/intel-iot-devkit/sample-videos/raw/master/head-pose-face-detection-female-and-male.mp4}
+INPUT=${1:-}
+if [[ -z "$INPUT" ]]; then
+  echo "Error: provide an input video path, stream URL, or camera device as the first argument." >&2
+  exit 2
+fi
 METHOD=${2:-file} # Accepts: file, kafka, mqtt
 OUTPUT=${3} # Path to file if method==file, host and port of message broker if method==kafka/mqtt. Default: "stdout" for file, "localhost:9092" for kafka, and "localhost:1883" for mqtt
 FORMAT=${4} # json or json-lines
 TOPIC=${5:-dlstreamer} # Required for kafka and mqtt
 
-MODEL1=face-detection-adas-0001
-MODEL2=age-gender-recognition-retail-0013
-PRECISION=FP32
+MODEL1=centerface
+MODEL2=dima806_fairface_gender_image_detection
+MODEL3=dima806_facial_age_image_detection
+
+PRECISION=FP16
 DEVICE=CPU
 
 OUTPUT_PROPERTY=""
@@ -76,14 +82,15 @@ else
   SOURCE_ELEMENT="filesrc location=${INPUT}"
 fi
 
-MODEL1_PATH="${MODELS_PATH:=.}"/intel/$MODEL1/$PRECISION/$MODEL1.xml
-MODEL2_PATH="${MODELS_PATH:=.}"/intel/$MODEL2/$PRECISION/$MODEL2.xml
-MODEL2_PROC="$(dirname "$0")"/model_proc/$MODEL2.json
+MODEL1_PATH="${MODELS_PATH:=.}"/public/$MODEL1/$PRECISION/$MODEL1.xml
+MODEL2_PATH="${MODELS_PATH:=.}"/public/$MODEL2/$PRECISION/$MODEL2.xml
+MODEL3_PATH="${MODELS_PATH:=.}"/public/$MODEL3/$PRECISION/$MODEL3.xml
 
 PIPELINE="gst-launch-1.0 $SOURCE_ELEMENT ! \
 decodebin3 ! \
 gvadetect model=$MODEL1_PATH device=$DEVICE ! queue ! \
-gvaclassify model=$MODEL2_PATH model-proc=$MODEL2_PROC device=$DEVICE ! queue ! \
+gvaclassify model=$MODEL2_PATH device=$DEVICE ! queue ! \
+gvaclassify model=$MODEL3_PATH device=$DEVICE ! queue ! \
 gvametaconvert json-indent=$JSON_INDENT ! \
 gvametapublish method=$METHOD file-format=$FORMAT $OUTPUT_PROPERTY ! \
 fakesink sync=false"

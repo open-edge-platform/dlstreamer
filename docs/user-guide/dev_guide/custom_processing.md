@@ -101,7 +101,7 @@ helper class.
 ## 5. Modify source code of post-processors for gvadetect/gvaclassify elements
 
 You can add new or modify any suitable existing
-[post-processor](https://github.com/open-edge-platform/dlstreamer/blob/main/src/monolithic/gst/inference_elements/common/post_processor/blob_to_meta_converter.cpp)
+[post-processor](https://github.com/open-edge-platform/dlstreamer/blob/main/src/monolithic/gst/inference_elements/vision/common/post_processor/blob_to_meta_converter.cpp)
 for `gvadetect`/`gvaclassify` elements.
 
 ## 6. Create custom post-processing library
@@ -340,6 +340,6 @@ g++ -shared -fPIC -o libcustom_postproc.so custom_postproc.cpp \
   `pkg-config --cflags --libs gstreamer-1.0 gstreamer-analytics-1.0` -ldl -Wl,--no-undefined
 ```
 
----
-
-**Note:** Python implementation runs within an embedded interpreter using GObject bindings, whereas C/C++ runs as a native shared library loaded directly by the element.
+> [!NOTE]
+> Python implementation runs within an embedded interpreter using GObject bindings,
+> whereas C/C++ runs as a native shared library loaded directly by the element.

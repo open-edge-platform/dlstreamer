@@ -17,13 +17,13 @@ namespace dlstreamer {
 
 namespace {
 
-/* Build the 8 corners of a 3D oriented bounding box (yaw around Z), in the
- * lidar/world frame. Returns a 3x8 cv::Mat of float32. */
+/* Build the 8 corners of a 3D oriented bounding box, in the lidar/world frame,
+ * following GstAnalytics3DODMtd: length along the box's local x, width along
+ * its local y, rotated by yaw counter-clockwise about +z. Returns a 3x8
+ * cv::Mat of float32. */
 cv::Mat make_3d_box_corners(const Box3D &b) {
-    /* Uses the convention: w == box.length, l == box.width so projected
-     * boxes line up with KITTI examples. */
-    float l = b.width;
-    float w = b.length;
+    float l = b.length;
+    float w = b.width;
     float h = b.height;
     float corners_local[8][3] = {{-l / 2, -w / 2, -h / 2}, {l / 2, -w / 2, -h / 2}, {l / 2, w / 2, -h / 2},
                                  {-l / 2, w / 2, -h / 2},  {-l / 2, -w / 2, h / 2}, {l / 2, -w / 2, h / 2},
@@ -155,7 +155,7 @@ bool ObjectFuser::project_radar_box_to_image(const Box3D &box, const CameraCalib
     /* Radar point (x, y) on the ground plane -> pixel via H. The 3D box has no
      * explicit footprint; we approximate with a box of width/length in metres. */
     auto project_point = [&](float x, float y, cv::Point2f &p) -> bool {
-        cv::Mat src = (cv::Mat_<float>(3, 1) << x, y, 1.f);
+        cv::Mat src(cv::Matx<float, 3, 1>(x, y, 1.f));
         cv::Mat dst = H * src;
         float w = dst.at<float>(2, 0);
         if (std::fabs(w) < 1e-6f)

@@ -34,6 +34,7 @@ elements for each frame. Below there is a sample log for `gvadetect` element and
 ```
 
 Key measurement for `latency_tracer_element`:
+
 - `frame_latency` - the current frame's processing latency calculated as the time difference
   between when the frame was entered the element and the current timestamp at element's output
 - `avg` - the average value of element processing latency for all frames processed so far by the element,
@@ -45,6 +46,7 @@ Key measurement for `latency_tracer_element`:
 - `frame_num` - frame number for which latencies values are calculated
 
 Key measurement for `latency_tracer_pipeline`:
+
 - `frame_latency` - the current frame's processing latency calculated as the time difference
   between when the frame was entered the pipeline and the current timestamp at pipeline's output
 - `avg` - the average value of the pipeline processing latency for all frames processed so far by the pipeline,
@@ -61,15 +63,21 @@ Key measurement for `latency_tracer_pipeline`:
 ### Configuration options
 
 The `latency_tracer` can be configured to show latencies only for elements or a pipeline:
-- show only element latencies
+
+- show only element latencies:
+
   ```bash
   GST_DEBUG="GST_TRACER:7" GST_TRACERS="latency_tracer(flags=element)" gst-launch-1.0 ...
   ```
-- show only pipeline latencies
+
+- show only pipeline latencies:
+
   ```bash
   GST_DEBUG="GST_TRACER:7" GST_TRACERS="latency_tracer(flags=pipeline)" gst-launch-1.0 ...
   ```
-- show both element and pipeline latencies (default)
+
+- show both element and pipeline latencies (default):
+
   ```bash
   GST_DEBUG="GST_TRACER:7" GST_TRACERS="latency_tracer(flags=element+pipeline)" gst-launch-1.0 ...
   ```
@@ -104,6 +112,29 @@ The interval feature generates two types of periodic reports:
 2. `latency_tracer_pipeline_interval` - Provides aggregated statistics for the entire pipeline over the specified time interval
 
 Key measurements in interval reports:
+
 - `interval` - The actual duration of the reporting interval in milliseconds
 - All other parameters (`avg`, `min`, `max`, `latency`, `fps`) have the same interpretation as for ordinary latency_tracer,
   but statistics are calculated for the last interval window only
+
+When the stream ends, EOS reaching a sink reports the window that is still open, so the
+last frames of a run are included. That window is usually shorter than the configured
+interval. A pipeline that stops without EOS, for example after an error, does not report
+its open window.
+
+## Bus messages
+
+Applications that need the interval statistics can read them as typed values instead of
+parsing the log. Add `post-metrics=true` to the tracer parameters, and every
+`latency_tracer_pipeline_interval` window is also posted on the pipeline bus as a
+`dlstreamer/latency-window` element message from the branch's sink:
+
+```bash
+GST_TRACERS="latency_tracer(flags=pipeline,interval=1000,post-metrics=true)" gst-launch-1.0 -m ...
+```
+
+`flags` must include `pipeline`. Messages are posted once per window, never per frame.
+Besides the values of the log record, a message carries a histogram and a sum of squares
+of the frame latency, from which the percentiles and the standard deviation of the
+window can be computed. The fields, the version rules and a Python example are in
+[Structured Metrics Messages](./metrics_messages.md).

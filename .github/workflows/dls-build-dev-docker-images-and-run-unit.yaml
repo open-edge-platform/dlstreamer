@@ -1,15 +1,31 @@
-name: "[DLS] [U22/24] Build dev imgs and run Unit Tests"
-run-name: "[DLS] [U22/24] Build dev imgs and run Unit Tests(by ${{ github.actor }})"
+name: "[DLS] [U24] Build dev imgs and run Unit Tests"
+run-name: "[DLS] [U24] Build dev imgs and run Unit Tests(by ${{ github.actor }})"
 on:
   workflow_call:
+    inputs:
+      run-unit-tests:
+        description: "Whether to run unit tests (skipped when PR changes only touch the samples/ folder)"
+        required: false
+        type: string
+        default: "true"
     outputs:
-      current-image-size-ubuntu22:
-        description: "Current DEV image size in MB for ubuntu22"
-        value: ${{ jobs.build.outputs.current-image-size-ubuntu22 }}
       current-image-size-ubuntu24:
         description: "Current DEV image size in MB for ubuntu24"
         value: ${{ jobs.build.outputs.current-image-size-ubuntu24 }}
+      current-image-size-ubuntu26:
+        description: "Current DEV image size in MB for ubuntu26"
+        value: ${{ jobs.build.outputs.current-image-size-ubuntu26 }}
   workflow_dispatch:
+    inputs:
+      platform:
+        description: "Platform to build and test on"
+        required: false
+        type: choice
+        options:
+          - both
+          - ARL
+          - PTL
+        default: "both"
 permissions: {}
 env:
   MODELS_PATH: "/home/runner/models"
@@ -24,7 +40,7 @@ jobs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
     steps:
       - name: Check out dlstreamer repository
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 #7.0.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -40,36 +56,46 @@ jobs:
         id: set-matrix
         env:
           SHOULD_RUN: ${{ steps.skip-check.outputs.should_run }}
+          # Only set on workflow_dispatch; falls back to "both" for workflow_call/other triggers.
+          PLATFORM: ${{ github.event.inputs.platform || 'both' }}
         shell: bash
         run: |
           if [[ "${SHOULD_RUN}" == "false" ]]; then
             MATRIX=$(jq -n '{
               "include": [
                 {
-                  "path_dockerfile": "./dlstreamer-repo/docker/ubuntu/ubuntu22.Dockerfile",
-                  "ubuntu_version": "ubuntu22",
+                  "path_dockerfile": "./dlstreamer-repo/docker/ubuntu/ubuntu24.Dockerfile",
+                  "ubuntu_version": "ubuntu24",
                   "runner_labels": ["dlstreamer"],
                   "runner_print_label": "SKIP"
                 }
               ]
             }' | jq -c .)
           else
-            MATRIX=$(jq -n '{
-              "include": [
-                {
-                  "path_dockerfile": "./dlstreamer-repo/docker/ubuntu/ubuntu22.Dockerfile",
-                  "ubuntu_version": "ubuntu22",
-                  "runner_labels": ["tgl-ubuntu22"],
-                  "runner_print_label": "TGL"
-                },
-                {
-                  "path_dockerfile": "./dlstreamer-repo/docker/ubuntu/ubuntu24.Dockerfile",
-                  "ubuntu_version": "ubuntu24",
-                  "runner_labels": ["arl-ubuntu24"],
-                  "runner_print_label": "ARL"
-                }
-              ]
-            }' | jq -c .)
+            echo "Selected platform: ${PLATFORM}"
+            MATRIX=$(jq -n --arg platform "${PLATFORM}" '
+              {
+                "include": ([
+                  {
+                    "path_dockerfile": "./dlstreamer-repo/docker/ubuntu/ubuntu24.Dockerfile",
+                    "ubuntu_version": "ubuntu24",
+                    "runner_labels": ["arl-ubuntu24"],
+                    "runner_print_label": "ARL"
+                  },
+                  {
+                    "path_dockerfile": "./dlstreamer-repo/docker/ubuntu/ubuntu26.Dockerfile",
+                    "ubuntu_version": "ubuntu26",
+                    "runner_labels": ["ptl-ubuntu26"],
+                    "runner_print_label": "PTL"
+                  }
+                ] | map(select($platform == "both" or .runner_print_label == $platform)))
+              }
+            ' | jq -c .)
+
+            if [[ "$(echo "$MATRIX" | jq '.include | length')" == "0" ]]; then
+              echo "::error::No matrix entries matched platform input '${PLATFORM}' (expected 'both', 'ARL' or 'PTL')"
+              exit 1
+            fi
           fi
           echo "Generated matrix: $MATRIX"
           echo "matrix=$MATRIX" >> $GITHUB_OUTPUT
@@ -85,8 +111,8 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJson(needs.setup.outputs.matrix) }}
     outputs:
-      current-image-size-ubuntu22: ${{ steps.check-size.outputs.current-image-size-ubuntu22 || steps.skip-size.outputs.current-image-size-ubuntu22 }}
       current-image-size-ubuntu24: ${{ steps.check-size.outputs.current-image-size-ubuntu24 || steps.skip-size.outputs.current-image-size-ubuntu24 }}
+      current-image-size-ubuntu26: ${{ steps.check-size.outputs.current-image-size-ubuntu26 || steps.skip-size.outputs.current-image-size-ubuntu26 }}
     steps:
       - name: Skip or execute based on configuration
         id: skip-size
@@ -94,8 +120,8 @@ jobs:
         run: |
           echo "## ✅ Ubuntu Build and Test Skipped" >> $GITHUB_STEP_SUMMARY
           echo "**Reason:** Changes only in excluded files" >> $GITHUB_STEP_SUMMARY
-          echo 'current-image-size-ubuntu22=' >> "$GITHUB_OUTPUT"
           echo 'current-image-size-ubuntu24=' >> "$GITHUB_OUTPUT"
+          echo 'current-image-size-ubuntu26=' >> "$GITHUB_OUTPUT"
           exit 0
 
       - name: Clean before
@@ -105,25 +131,23 @@ jobs:
 
       - name: Check out dlstreamer repository
         if: needs.setup.outputs.should_run == 'true'
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 #7.0.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #7.0.1
         with:
           persist-credentials: false
           path: dlstreamer-repo
+          submodules: true
 
-      - name: Init submodules
+      - name: Pre-pull BuildKit image
         if: needs.setup.outputs.should_run == 'true'
-        run: |
-          cd dlstreamer-repo
-          git submodule update --init thirdparty/spdlog
-          git submodule update --init thirdparty/googletest
+        uses: ./dlstreamer-repo/.github/actions/common/pull-buildkit-image
 
       - name: Set up Docker Buildx
         if: needs.setup.outputs.should_run == 'true'
-        uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 #4.1.0
+        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e #4.3.0
 
       - name: Log in to GitHub Container Registry
         if: needs.setup.outputs.should_run == 'true'
-        uses: docker/login-action@650006c6eb7dba73a995cc03b0b2d7f5ca915bee #4.2.0
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f #4.6.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -146,8 +170,14 @@ jobs:
             ./dlstreamer-repo
 
       # ====================================================== UNIT TESTS ============================================================
+      - name: Skip unit tests notice
+        if: needs.setup.outputs.should_run == 'true' && inputs.run-unit-tests != 'true'
+        run: |
+          echo "## ⏭️ Unit tests skipped" >> $GITHUB_STEP_SUMMARY
+          echo "**Reason:** PR changes only touch the samples/ folder" >> $GITHUB_STEP_SUMMARY
+
       - name: Check models
-        if: needs.setup.outputs.should_run == 'true'
+        if: needs.setup.outputs.should_run == 'true' && inputs.run-unit-tests == 'true'
         run: |
           echo "## Basic checks" >> $GITHUB_STEP_SUMMARY
           if [ -d "${{ env.MODELS_PATH }}" ] && [ "$(ls -A "${{ env.MODELS_PATH }}")" ]; then
@@ -160,7 +190,7 @@ jobs:
           fi
 
       - name: Check videos
-        if: needs.setup.outputs.should_run == 'true'
+        if: needs.setup.outputs.should_run == 'true' && inputs.run-unit-tests == 'true'
         run: |
           if [ -d "${{ env.VIDEO_INPUTS_PATH }}" ] && [ "$(ls -A "${{ env.VIDEO_INPUTS_PATH }}")" ]; then
             echo "Tests input videos: found ✅" >> $GITHUB_STEP_SUMMARY
@@ -170,7 +200,7 @@ jobs:
           fi
 
       - name: Create test results folder
-        if: needs.setup.outputs.should_run == 'true'
+        if: needs.setup.outputs.should_run == 'true' && inputs.run-unit-tests == 'true'
         env:
           RESULTS_DIR: test-results
         run: |
@@ -178,7 +208,7 @@ jobs:
           chmod -R 777 ${RESULTS_DIR}
 
       - name: Run tests
-        if: needs.setup.outputs.should_run == 'true'
+        if: needs.setup.outputs.should_run == 'true' && inputs.run-unit-tests == 'true'
         id: run-tests
         env:
           dev_debug_img: ghcr.io/${{ github.repository }}/dev-debug-img-${{ matrix.ubuntu_version }}:${{ github.sha }}
@@ -198,12 +228,13 @@ jobs:
             -w /home/dlstreamer/dlstreamer  \
             -e MODELS_PATH=${MAPPED_MODELS_PATH} \
             -e MODELS_PROC_PATH=/home/dlstreamer/dlstreamer/samples/gstreamer/model_proc \
+            -e UNIT_TEST_PIPELINE_TIMEOUT_SEC=60 \
             ${dev_debug_img} \
             tests-scripts/run_unit_tests.sh "" "" ${MAPPED_RESULTS_DIR}
 
       #this script creates output file called unit_test_summary.txt
       - name: Run python script to get Unit Test results
-        if: needs.setup.outputs.should_run == 'true'
+        if: needs.setup.outputs.should_run == 'true' && inputs.run-unit-tests == 'true'
         env:
           dev_debug_img: ghcr.io/${{ github.repository }}/dev-debug-img-${{ matrix.ubuntu_version }}:${{ github.sha }}
           MAPPED_RESULTS_DIR: /home/dlstreamer/test-results
@@ -260,14 +291,15 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check and display unit test results
-        if: always() && needs.setup.outputs.should_run == 'true'
+        if: always() && needs.setup.outputs.should_run == 'true' && inputs.run-unit-tests == 'true'
         env:
           RESULTS_DIR: test-results
+          RUNNER_PRINT_LABEL: ${{ matrix.runner_print_label }}
         run: |
           RESULTS_FILE="$PWD/${RESULTS_DIR}/unit_test_summary.txt"
 
           # Add results to summary
-          echo "## Test Summary for Unit Tests on TGL" >> $GITHUB_STEP_SUMMARY
+          echo "## Test Summary for Unit Tests on ${RUNNER_PRINT_LABEL}" >> $GITHUB_STEP_SUMMARY
           cat "$RESULTS_FILE" >> $GITHUB_STEP_SUMMARY
 
           # Check for failures and fail if any
@@ -281,13 +313,14 @@ jobs:
           fi
 
       - name: Upload test results
-        if: always() && needs.setup.outputs.should_run == 'true'
+        if: always() && needs.setup.outputs.should_run == 'true' && inputs.run-unit-tests == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #7.0.1
         env:
           RESULTS_DIR: test-results
         with:
           name: DLS_unit_tests_${{ matrix.runner_print_label }}_${{ matrix.ubuntu_version }}
-          path: ${{ env.RESULTS_DIR }}/*.xml
+          path: |
+            ${{ env.RESULTS_DIR }}/*.xml
 
       - name: Clean up
         if: always() && needs.setup.outputs.should_run == 'true'

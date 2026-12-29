@@ -13,12 +13,14 @@ param(
 	# Build the RoboSense LiDAR backend (g3dlidar_robosense.dll) for g3dlidarsrc.
 	# OFF by default so a plain local script run stays lean; CI passes this switch
 	# so the shipped installer includes the backend.
-	[switch]$enableLidarRobosense
+	[switch]$enableLidarRobosense,
+	# Build the C++ unit tests (tests/unit_tests). OFF by default; CI passes this
+	# switch to run ctest. Test binaries are excluded from the installer.
+	[switch]$enableTests
 )
 
-$GSTREAMER_VERSION = "1.28.2"
-$OPENVINO_VERSION = "2026.2.0"
-$OPENVINO_VERSION_SHORT = "2026.2"
+$GSTREAMER_VERSION = "1.28.8"
+$OPENVINO_GENAI_VERSION = "2026.5.0.0"
 $PYTHON_VERSION = "3.12.7"
 $OPENVINO_DEST_FOLDER = "$env:LOCALAPPDATA\Programs\openvino"
 $GSTREAMER_DEST_FOLDER = "$env:ProgramFiles\gstreamer\1.0\msvc_x86_64"
@@ -51,12 +53,49 @@ function Update-Path {
 
 function Install-WinGet {
 	# Install or repair the WinGet CLI via the Microsoft.WinGet.Client module.
+	# Failures are not fatal: Repair-WinGetSource reports if WinGet is still unusable.
 	$progressPreference = 'silentlyContinue'
-	Install-PackageProvider -Name NuGet -Force | Out-Null
-	Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery | Out-Null
-	Write-Host "Using Repair-WinGetPackageManager cmdlet to bootstrap WinGet..."
-	Repair-WinGetPackageManager -AllUsers
+	try {
+		Install-PackageProvider -Name NuGet -Force | Out-Null
+		Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery | Out-Null
+		Write-Host "Using Repair-WinGetPackageManager cmdlet to bootstrap WinGet..."
+		Repair-WinGetPackageManager -AllUsers
+	}
+	catch {
+		Write-Host "Warning: failed to install/repair WinGet: $($_.Exception.Message)"
+	}
 	Update-Path
+}
+
+function Stop-StaleWinGetServer {
+	# App Installer processes of one user share a Desktop AppX container. If WinGet
+	# is left running in another session of the same user (e.g. the
+	# WindowsPackageManagerServer.exe COM server of an interactive/RDP session while
+	# this script runs from a service in session 0), launching winget.exe here fails
+	# with "Access is denied" (AppModel-Runtime event 212: "Cannot add process to
+	# Desktop AppX container"). Stopping those processes releases the container.
+	$sessionId = (Get-Process -Id $PID).SessionId
+	$user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+	$stale = Get-Process -Name WindowsPackageManagerServer, winget -IncludeUserName -ErrorAction SilentlyContinue |
+		Where-Object { $_.UserName -eq $user -and $_.SessionId -ne $sessionId }
+	foreach ($p in $stale) {
+		Write-Host "Stopping $($p.Name) (PID $($p.Id)) of $user in session $($p.SessionId), started $($p.StartTime)"
+		Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+	}
+	if ($stale) {
+		Start-Sleep -Seconds 3
+	}
+	return [bool]$stale
+}
+
+function Reset-WinGetSource {
+	try {
+		winget source reset --force 2>&1 | Out-Host
+		winget source update 2>&1 | Out-Host
+	}
+	catch {
+		Write-Host "WinGet failed to run: $($_.Exception.Message)"
+	}
 }
 
 function Test-WinGetSourceHealthy {
@@ -65,7 +104,13 @@ function Test-WinGetSourceHealthy {
 	if (-Not (Get-Command winget -ErrorAction SilentlyContinue)) {
 		return $false
 	}
-	$output = winget search --id Git.Git --source winget --accept-source-agreements --disable-interactivity 2>&1
+	try {
+		$output = winget search --id Git.Git --source winget --accept-source-agreements --disable-interactivity 2>&1
+	}
+	catch {
+		Write-Host "WinGet failed to run: $($_.Exception.Message)"
+		return $false
+	}
 	return (($output | Out-String) -notmatch '0x8a15000f|Failed when opening source')
 }
 
@@ -74,10 +119,13 @@ function Repair-WinGetSource {
 		return $true
 	}
 
-	Write-Host "WinGet source error detected - reinstalling WinGet..."
+	if ((Stop-StaleWinGetServer) -and (Test-WinGetSourceHealthy)) {
+		return $true
+	}
+
+	Write-Host "WinGet unusable or source error detected - reinstalling WinGet..."
 	Install-WinGet
-	winget source reset --force 2>&1 | Out-Host
-	winget source update 2>&1 | Out-Host
+	Reset-WinGetSource
 	if (Test-WinGetSourceHealthy) {
 		return $true
 	}
@@ -155,12 +203,25 @@ function Invoke-DownloadFile {
 	}
 }
 
+# Inno uninstall key of GStreamer 1.28+.
+$GSTREAMER_INNO_UNINSTALL_KEY = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\c20a66dc-b249-4e6d-a68a-d0f836b2b3cf_is1"
+# GStreamer Inno setup type to install and to require. "debug" is the complete
+# set (runtime + devel + debug)
+$GSTREAMER_SETUP_TYPE = "debug"
+
+function Get-GStreamerSetupType {
+	$setupType = (Get-ItemProperty -Path $GSTREAMER_INNO_UNINSTALL_KEY -Name "Inno Setup: Setup Type" -ErrorAction SilentlyContinue)."Inno Setup: Setup Type"
+	if ($setupType) {
+		return $setupType.Trim().ToLowerInvariant()
+	}
+	return $null
+}
+
 function Uninstall-GStreamer {
 	$installDir = (Get-ItemProperty -Path "HKLM:\SOFTWARE\GStreamer1.0\x86_64" -Name "InstallDir" -ErrorAction SilentlyContinue).InstallDir
 
 	# Check if this is an Inno installation (GStreamer 1.28+)
-	$innoUninstallKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\c20a66dc-b249-4e6d-a68a-d0f836b2b3cf_is1"
-	$quietUninstall = (Get-ItemProperty -Path $innoUninstallKey -Name "QuietUninstallString" -ErrorAction SilentlyContinue).QuietUninstallString
+	$quietUninstall = (Get-ItemProperty -Path $GSTREAMER_INNO_UNINSTALL_KEY -Name "QuietUninstallString" -ErrorAction SilentlyContinue).QuietUninstallString
 
 	if ($quietUninstall) {
 		Write-Host "Uninstalling GStreamer (Inno)..."
@@ -304,8 +365,24 @@ try {
 				$GSTREAMER_NEEDS_INSTALL = $true
 			}
 			else {
-				Write-Host "GStreamer version $regVersion verified (matches required $GSTREAMER_VERSION)"
-				$GSTREAMER_NEEDS_INSTALL = $false
+				# The version matches, but the install may still be runtime-only.
+				$gstSetupType = Get-GStreamerSetupType
+				if ($gstSetupType -eq $GSTREAMER_SETUP_TYPE) {
+					Write-Host "GStreamer version $regVersion verified (matches required $GSTREAMER_VERSION, setup type: $gstSetupType)"
+					$GSTREAMER_NEEDS_INSTALL = $false
+				}
+				else {
+					if ($gstSetupType) {
+						Write-Host "GStreamer $regVersion was installed with setup type '$gstSetupType' - '$GSTREAMER_SETUP_TYPE' is required to build DL Streamer"
+					}
+					else {
+						Write-Host "GStreamer $regVersion setup type could not be read from $GSTREAMER_INNO_UNINSTALL_KEY - assuming it is incomplete"
+					}
+					Write-Host "Reinstalling GStreamer with /TYPE=$GSTREAMER_SETUP_TYPE"
+					Uninstall-GStreamer
+					$GSTREAMER_NEEDS_INSTALL = $true
+					$GSTREAMER_DEST_FOLDER = "$env:ProgramFiles\gstreamer\1.0\msvc_x86_64"
+				}
 			}
 		}
 	}
@@ -328,7 +405,7 @@ if ($GSTREAMER_NEEDS_INSTALL) {
 	Invoke-DownloadFile -UserAgent "curl/8.5.0" -OutFile $GSTREAMER_INSTALLER -Uri "https://gstreamer.freedesktop.org/data/pkg/windows/${GSTREAMER_VERSION}/msvc/gstreamer-1.0-msvc-x86_64-${GSTREAMER_VERSION}.exe"
 
 	Write-Host "Installing GStreamer..."
-	$process = Start-Process -Wait -PassThru -FilePath $GSTREAMER_INSTALLER -ArgumentList "/SILENT", "/LOG", "/TYPE=full", "/ALLUSERS"
+	$process = Start-Process -Wait -PassThru -FilePath $GSTREAMER_INSTALLER -ArgumentList "/SILENT", "/LOG", "/TYPE=$GSTREAMER_SETUP_TYPE", "/ALLUSERS"
 	if ($process.ExitCode -ne 0) {
 		Write-Error "GStreamer installation failed with exit code: $($process.ExitCode)"
 	}
@@ -344,9 +421,25 @@ else {
 	Write-Section "GStreamer ${GSTREAMER_VERSION} already installed"
 }
 
+# Whichever path we took, the install has to be the complete one.
+$gstSetupType = Get-GStreamerSetupType
+if ($gstSetupType -ne $GSTREAMER_SETUP_TYPE) {
+	$reportedSetupType = if ($gstSetupType) { "'$gstSetupType'" } else { "unknown" }
+	Write-Error "GStreamer at $GSTREAMER_DEST_FOLDER has setup type $reportedSetupType instead of '$GSTREAMER_SETUP_TYPE' - reinstall GStreamer ${GSTREAMER_VERSION} with /TYPE=$GSTREAMER_SETUP_TYPE"
+	exit 1
+}
+Write-Host "GStreamer setup type: $gstSetupType"
+
 # ============================================================================
 # OpenVINO
 # ============================================================================
+# NOTE: only the OpenVINO GenAI archive is installed (no separate "plain"
+# runtime archive). The archive's own runtime/version.txt uses a different
+# version scheme (e.g. "2026.5.0-23642-<hash>") than $OPENVINO_GENAI_VERSION
+# (the version used in the download URL/filename), so the two can't be
+# compared directly; instead, a marker file recording the exact GenAI
+# version we installed is used to decide whether a reinstall is needed.
+$OPENVINO_VERSION_MARKER = "$OPENVINO_DEST_FOLDER\.genai_version"
 $OPENVINO_NEEDS_INSTALL = $true
 if (-Not (Test-Path "$OPENVINO_DEST_FOLDER\setupvars.ps1")) {
 	Write-Host "OpenVINO not found - installation needed"
@@ -355,23 +448,14 @@ if (-Not (Test-Path "$OPENVINO_DEST_FOLDER\setupvars.ps1")) {
 else {
 	Write-Host "OpenVINO found in folder $OPENVINO_DEST_FOLDER"
 
-	# Try to get installed version from version file
-	$VERSION_FILE = "$OPENVINO_DEST_FOLDER\runtime\version.txt"
-	if (Test-Path $VERSION_FILE) {
-		$VERSION_CONTENT = Get-Content $VERSION_FILE -First 1
-		if ($VERSION_CONTENT) {
-			if ($VERSION_CONTENT.StartsWith($OPENVINO_VERSION)) {
-				$INSTALLED_VERSION_FULL = ($VERSION_CONTENT -split '-')[0]
-				Write-Host "OpenVINO version $INSTALLED_VERSION_FULL verified - compatible with required $OPENVINO_VERSION"
-				$OPENVINO_NEEDS_INSTALL = $false
-			}
-			else {
-				$INSTALLED_VERSION_FULL = ($VERSION_CONTENT -split '-')[0]
-				Write-Host "OpenVINO version mismatch - installed: $INSTALLED_VERSION_FULL, required: $OPENVINO_VERSION"
-				$OPENVINO_NEEDS_INSTALL = $true
-			}
+	if (Test-Path $OPENVINO_VERSION_MARKER) {
+		$INSTALLED_GENAI_VERSION = (Get-Content $OPENVINO_VERSION_MARKER -First 1).Trim()
+		if ($INSTALLED_GENAI_VERSION -eq $OPENVINO_GENAI_VERSION) {
+			Write-Host "OpenVINO GenAI $INSTALLED_GENAI_VERSION verified - matches required $OPENVINO_GENAI_VERSION"
+			$OPENVINO_NEEDS_INSTALL = $false
 		}
 		else {
+			Write-Host "OpenVINO GenAI version mismatch - installed: $INSTALLED_GENAI_VERSION, required: $OPENVINO_GENAI_VERSION"
 			$OPENVINO_NEEDS_INSTALL = $true
 		}
 	}
@@ -381,7 +465,7 @@ else {
 }
 
 if ($OPENVINO_NEEDS_INSTALL) {
-	Write-Section "Installing OpenVINO GenAI ${OPENVINO_VERSION}"
+	Write-Section "Installing OpenVINO GenAI ${OPENVINO_GENAI_VERSION}"
 
 	# Remove existing OpenVINO installation if present
 	if (Test-Path "${OPENVINO_DEST_FOLDER}") {
@@ -389,13 +473,14 @@ if ($OPENVINO_NEEDS_INSTALL) {
 		Remove-Item -LiteralPath "${OPENVINO_DEST_FOLDER}" -Recurse -Force
 	}
 
-	# Check if correct installer is already downloaded
-	$OPENVINO_INSTALLER = "${DLSTREAMER_TMP}\openvino_genai_windows_${OPENVINO_VERSION}.0_x86_64.zip"
-	Write-Host "Downloading OpenVINO GenAI ${OPENVINO_VERSION}..."
-	Invoke-DownloadFile -OutFile $OPENVINO_INSTALLER -Uri "https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/${OPENVINO_VERSION_SHORT}/windows/openvino_genai_windows_${OPENVINO_VERSION}.0_x86_64.zip"
+	$OPENVINO_INSTALLER = "${DLSTREAMER_TMP}\openvino_genai_windows_${OPENVINO_GENAI_VERSION}_x86_64.zip"
+	Write-Host "Downloading OpenVINO GenAI ${OPENVINO_GENAI_VERSION}..."
+	Invoke-DownloadFile -OutFile $OPENVINO_INSTALLER -Uri "https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/2026.5/windows/openvino_genai_windows_${OPENVINO_GENAI_VERSION}_x86_64.zip"
 
-	Write-Host "Extracting OpenVINO GenAI ${OPENVINO_VERSION}..."
-	$EXTRACTED_FOLDER = "$env:TEMP\openvino_genai_windows_${OPENVINO_VERSION}.0_x86_64"
+	Write-Host "Extracting OpenVINO GenAI ${OPENVINO_GENAI_VERSION}..."
+	# The archive's top-level folder is named after the GenAI version with
+	# no extra suffix (matches the downloaded zip's filename stem).
+	$EXTRACTED_FOLDER = "$env:TEMP\openvino_genai_windows_${OPENVINO_GENAI_VERSION}_x86_64"
 	if (Test-Path $EXTRACTED_FOLDER) {
 		Remove-Item -LiteralPath $EXTRACTED_FOLDER -Recurse -Force
 	}
@@ -406,11 +491,12 @@ if ($OPENVINO_NEEDS_INSTALL) {
 			New-Item -ItemType Directory -Path $OPENVINO_PARENT -Force | Out-Null
 		}
 		Move-Item -Path $EXTRACTED_FOLDER -Destination $OPENVINO_DEST_FOLDER -Force
+		Set-Content -Path $OPENVINO_VERSION_MARKER -Value $OPENVINO_GENAI_VERSION
 	}
 	Write-Section "Done"
 }
 else {
-	Write-Section "OpenVINO GenAI ${OPENVINO_VERSION} already installed"
+	Write-Section "OpenVINO GenAI ${OPENVINO_GENAI_VERSION} already installed"
 }
 
 # ============================================================================
@@ -450,17 +536,64 @@ if ($null -ne (Get-Command git -ErrorAction SilentlyContinue)) {
 # ============================================================================
 # CMake
 # ============================================================================
-$cmakeInstalled = $null -ne (Get-Command cmake -ErrorAction SilentlyContinue)
-if (-Not $cmakeInstalled) {
+# Prefer the winget-managed Kitware.CMake install over whatever cmake happens to
+# be first on PATH.
+function Get-WinGetCMakePath {
+	# "winget list <id> --details" prints the install location, but only as a
+	# "Installed Location: <path>" text line. Match on the value instead of the
+	# label: any "<label>: <value>" line whose value is an absolute directory
+	# holding bin\cmake.exe. Returns $null when the package is not installed.
+	$details = winget list Kitware.CMake --details 2>$null
+	if (-Not $details) {
+		return $null
+	}
+	foreach ($line in $details) {
+		if ($line -notmatch '^\s*[^:]+:\s*(\S.*?)\s*$') {
+			continue
+		}
+		try {
+			$value = $Matches[1]
+			if (-Not [System.IO.Path]::IsPathRooted($value)) {
+				continue
+			}
+			$candidate = Join-Path $value "bin\cmake.exe"
+			if (Test-Path -LiteralPath $candidate) {
+				return $candidate
+			}
+		}
+		catch {
+			# Not a usable path (illegal characters) - keep looking.
+			continue
+		}
+	}
+	return $null
+}
+
+$CMAKE_EXE = Get-WinGetCMakePath
+if (-Not $CMAKE_EXE) {
 	Write-Section "Installing CMake"
 	winget install --id Kitware.CMake --source winget --silent --accept-package-agreements --accept-source-agreements
 	Update-Path
+	$CMAKE_EXE = Get-WinGetCMakePath
 	Write-Section "Done"
 }
-else {
-	cmake --version
-	Write-Section "CMake already installed"
+
+if ($CMAKE_EXE) {
+	Write-Host "Using CMake from winget install: $CMAKE_EXE"
 }
+else {
+	# Fallback: whatever is on PATH. Everything downstream is given the resolved
+	# path explicitly so the same binary is used throughout.
+	$cmakeOnPath = Get-Command cmake -ErrorAction SilentlyContinue
+	if (-Not $cmakeOnPath) {
+		Write-Error "CMake not found - the winget install did not succeed and no cmake is on PATH"
+		exit 1
+	}
+	$CMAKE_EXE = $cmakeOnPath.Source
+	Write-Host "Warning: Kitware.CMake install not found; falling back to CMake on PATH: $CMAKE_EXE"
+}
+& $CMAKE_EXE --version
+Write-Section "CMake ready"
 
 # ============================================================================
 # NSIS
@@ -553,9 +686,12 @@ Write-Section "Building gstanalytics zip"
 & powershell -ExecutionPolicy Bypass -File $GSTANALYTICS_BUILD_SCRIPT `
 	-GStreamerVersion $GSTREAMER_VERSION `
 	-GStreamerDir     $GSTREAMER_DEST_FOLDER `
-	-OutputZip        $GSTANALYTICS_ZIP | Out-Host
+	-OutputZip        $GSTANALYTICS_ZIP `
+	-CMakeExe         $CMAKE_EXE | Out-Host
+# Stop here rather than carrying on
 if ($LASTEXITCODE -ne 0) {
 	Write-Error "gstanalytics build failed with exit code: $LASTEXITCODE"
+	exit 1
 }
 
 & powershell -ExecutionPolicy Bypass -File $GSTANALYTICS_PATCH_SCRIPT `
@@ -565,6 +701,7 @@ if ($LASTEXITCODE -ne 0) {
 		-Mode Install -GStreamerDir $GSTREAMER_DEST_FOLDER | Out-Host
 	if ($LASTEXITCODE -ne 0) {
 		Write-Error "gstanalytics patch installation failed with exit code: $LASTEXITCODE"
+		exit 1
 	}
 }
 Write-Section "Done"
@@ -575,13 +712,28 @@ Write-Section "Done"
 Write-Section "Preparing build directory"
 $DLSTREAMER_BUILD = "${DLSTREAMER_SRC_LOCATION}\build"
 if (Test-Path $DLSTREAMER_BUILD) {
-	Remove-Item -LiteralPath $DLSTREAMER_BUILD -Recurse
+	Remove-Item -LiteralPath $DLSTREAMER_BUILD -Recurse -Force -ErrorAction SilentlyContinue
+	if (Test-Path $DLSTREAMER_BUILD) {
+		# Second chance - rmdir copes with a few cases Remove-Item does not.
+		& cmd /c rmdir /s /q "$DLSTREAMER_BUILD" 2>&1 | Out-Null
+	}
+	if (Test-Path $DLSTREAMER_BUILD) {
+		Write-Error "Could not delete the build directory $DLSTREAMER_BUILD - close any Visual Studio instance holding build\.vs (or whatever else has files there open) and re-run"
+		exit 1
+	}
 }
 mkdir $DLSTREAMER_BUILD
 
 Write-Section "Running CMake"
-$VCPKG_CMAKE = Join-Path $vsPath "VC\vcpkg\scripts\buildsystems\vcpkg.cmake"
-$buildArgs = @("-DCMAKE_TOOLCHAIN_FILE=$VCPKG_CMAKE", "-S", "$DLSTREAMER_SRC_LOCATION", "-B", "$DLSTREAMER_BUILD")
+# Pass paths to CMake with forward slashes. CMake before 4.0 re-lexes the
+# expansion of an unquoted argument, so a native Windows path can surface as an
+# invalid escape sequence ("Invalid character escape '\U'" for C:\Users\...).
+$VCPKG_CMAKE = (Join-Path $vsPath "VC\vcpkg\scripts\buildsystems\vcpkg.cmake").Replace('\', '/')
+$buildArgs = @(
+	"-DCMAKE_TOOLCHAIN_FILE=$VCPKG_CMAKE",
+	"-S", $DLSTREAMER_SRC_LOCATION.Replace('\', '/'),
+	"-B", $DLSTREAMER_BUILD.Replace('\', '/')
+)
 # RoboSense LiDAR backend: OFF by default, ON when -enableLidarRobosense is passed
 # (CI does this for the installer). Passed explicitly either way so a reused build
 # directory can't carry a stale cached value.
@@ -590,8 +742,15 @@ if ($enableLidarRobosense) {
 } else {
 	$buildArgs += "-DENABLE_LIDAR_ROBOSENSE=OFF"
 }
+if ($enableTests) {
+	$buildArgs += "-DENABLE_TESTS=ON"
+} else {
+	$buildArgs += "-DENABLE_TESTS=OFF"
+}
 if ($buildInstaller -and $installerSkipCompression) {
 	$buildArgs += "-DNSIS_SKIP_COMPRESSION=ON"
+} else {
+	$buildArgs += "-DNSIS_SKIP_COMPRESSION=OFF"
 }
 if ($buildInstaller -and $installerCodeSignScript) {
 	if (-Not (Test-Path $installerCodeSignScript)) {
@@ -599,13 +758,15 @@ if ($buildInstaller -and $installerCodeSignScript) {
 		exit 1
 	}
 	$resolvedSignScript = (Resolve-Path $installerCodeSignScript).Path
-	$buildArgs += "-DCODE_SIGN_SCRIPT=$resolvedSignScript"
+	$buildArgs += "-DCODE_SIGN_SCRIPT=$($resolvedSignScript.Replace('\', '/'))"
 	Write-Host "Code sign enabled: $resolvedSignScript"
+} else {
+	$buildArgs += "-DCODE_SIGN_SCRIPT="
 }
-cmake @buildArgs
+& $CMAKE_EXE @buildArgs
 if ($LASTEXITCODE -eq 0) {
 	Write-Section "Building DL Streamer"
-	cmake --build $DLSTREAMER_BUILD --parallel $env:NUMBER_OF_PROCESSORS --target ALL_BUILD --config Release
+	& $CMAKE_EXE --build $DLSTREAMER_BUILD --parallel $env:NUMBER_OF_PROCESSORS --target ALL_BUILD --config Release
 	if ($LASTEXITCODE -ne 0) {
 		Write-Error "Build failed with exit code: $LASTEXITCODE"
 		exit $LASTEXITCODE
@@ -613,12 +774,12 @@ if ($LASTEXITCODE -eq 0) {
 
 	if ($buildInstaller) {
 		Write-Section "Packaging DL Streamer"
-		cmake --build $DLSTREAMER_BUILD --target download_installer_deps --config Release
+		& $CMAKE_EXE --build $DLSTREAMER_BUILD --target download_installer_deps --config Release
 		if ($LASTEXITCODE -ne 0) {
 			Write-Error "Downloading installer dependencies failed with exit code: $LASTEXITCODE"
 			exit $LASTEXITCODE
 		}
-		cmake --build $DLSTREAMER_BUILD --target package_all --config Release
+		& $CMAKE_EXE --build $DLSTREAMER_BUILD --target package_all --config Release
 		if ($LASTEXITCODE -ne 0) {
 			$nsisLog = "$DLSTREAMER_BUILD\_CPack_Packages\win64\NSIS\NSISOutput.log"
 			if (Test-Path $nsisLog) {
@@ -648,8 +809,10 @@ if ($LASTEXITCODE -eq 0) {
 		}
 		[Environment]::SetEnvironmentVariable('Path', $userPath, [System.EnvironmentVariableTarget]::User)
 
-		[Environment]::SetEnvironmentVariable('GST_PLUGIN_PATH', $DLS_BIN, [System.EnvironmentVariableTarget]::User)
-		Write-Host "Set GST_PLUGIN_PATH = $DLS_BIN"
+		# Plugin loader stubs only, see cmake/windows_plugin_stub.cmake
+		$DLS_PLUGINS = Join-Path $DLS_BIN "gstreamer-1.0"
+		[Environment]::SetEnvironmentVariable('GST_PLUGIN_PATH', $DLS_PLUGINS, [System.EnvironmentVariableTarget]::User)
+		Write-Host "Set GST_PLUGIN_PATH = $DLS_PLUGINS"
 
 		Write-Section "Done"
 	}

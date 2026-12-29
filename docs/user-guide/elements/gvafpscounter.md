@@ -1,8 +1,16 @@
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Describes the gvafpscounter element, which measures frames per second across multiple streams in a single process.
+   :keywords: DL Streamer, gvafpscounter, frames per second, FPS, latency, standard deviation, named pipe
+```
+hide_directive-->
+
 # gvafpscounter
 
 Measures frames per second across multiple streams in a single process.
 
-```bash
+```text
 Pad Templates:
   SINK template: 'sink'
     Availability: Always

@@ -54,7 +54,9 @@ Open PowerShell as administrator and run the `build_dlstreamer_dlls.ps1` script.
   - `PKG_CONFIG_PATH` — points to GStreamer pkg-config directory
 - When `-setEnv` is specified, the following user-level environment variables are also set:
   - `PATH` — adds DL Streamer build output, OpenVINO runtime, and TBB directories
-  - `GST_PLUGIN_PATH` — points to the DL Streamer build output directory
+  - `GST_PLUGIN_PATH` — points to the `gstreamer-1.0` subdirectory of the DL Streamer build output
+    directory, which holds the plugin loaders (the plugins themselves are `*_impl.dll` in the
+    build output directory)
 - Build output is placed in `dlstreamer\build`
 - The NSIS installer package is generated in `dlstreamer\build`
 - The script assumes that the proxy is properly configured

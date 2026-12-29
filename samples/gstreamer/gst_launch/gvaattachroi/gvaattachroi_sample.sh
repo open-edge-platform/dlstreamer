@@ -7,19 +7,12 @@
 
 set -euo pipefail
 
-if [ -z "${MODELS_PATH:-}" ]; then
-  echo "Error: MODELS_PATH is not set." >&2
-  exit 1
-else
-  echo "MODELS_PATH: $MODELS_PATH"
-fi
-
 # List help message
-if [ "$1" = "--help" ] || [ "$1" = "-h" ]; then
+if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
   echo "Usage: $0 [INPUT] [DEVICE] [OUTPUT] [ROI_COORDS]"
   echo ""
   echo "Arguments:"
-  echo "  INPUT        - Input source (default: Pexels video URL)"
+  echo "  INPUT        - Required input video path, stream URL, or camera device"
   echo "  DEVICE       - Device (default: CPU). Supported: CPU, GPU, NPU"
   echo "  OUTPUT       - Output type (default: file). Supported: file, display, fps, json, display-and-json"
   echo "  ROI_COORDS   - Specifies pixel absolute coordinates of ROI in form: x_top_left,y_top_left,x_bottom_right,y_bottom_right"
@@ -28,14 +21,25 @@ if [ "$1" = "--help" ] || [ "$1" = "-h" ]; then
   exit 0
 fi
 
-INPUT=${1:-"https://videos.pexels.com/video-files/1192116/1192116-sd_640_360_30fps.mp4"}
+if [ -z "${MODELS_PATH:-}" ]; then
+  echo "Error: MODELS_PATH is not set." >&2
+  exit 1
+else
+  echo "MODELS_PATH: $MODELS_PATH"
+fi
+
+INPUT=${1:-}
+if [[ -z "$INPUT" ]]; then
+  echo "Error: provide an input video path, stream URL, or camera device as the first argument." >&2
+  exit 2
+fi
 DEVICE=${2:-"CPU"}  # Supported values: CPU, GPU, NPU
 OUTPUT=${3:-"file"} # Supported values: file, display, fps, json, display-and-json
 ROI_COORDS=${4:-""} # Specifies pixel absolute coordinates of ROI in form: x_top_left,y_top_left,x_bottom_right,y_bottom_right
 # If not defined, the roi list file ./roi_list.json will be used
 
 MODEL="yolov8s"
-MODEL_PATH="${MODELS_PATH}/public/$MODEL/FP32/$MODEL.xml"
+MODEL_PATH="${MODELS_PATH}/public/$MODEL/FP16/$MODEL.xml"
 
 if [[ $INPUT == "/dev/video"* ]]; then
   SOURCE_ELEMENT="v4l2src device=${INPUT}"
@@ -46,11 +50,14 @@ else
 fi
 
 DECODE_ELEMENT="! decodebin3 !"
-PREPROC_BACKEND="opencv"
-if [[ "$DEVICE" == "GPU" ]] || [[ "$DEVICE" == "NPU" ]]; then
-  DECODE_ELEMENT+=" vapostproc ! video/x-raw(memory:VAMemory) !"
-  PREPROC_BACKEND="va-surface-sharing"
-fi
+
+case "$DEVICE" in
+  "CPU") PREPROC_BACKEND="opencv" ;;
+  "GPU") PREPROC_BACKEND="va-surface-sharing" ;;
+  "NPU") PREPROC_BACKEND="va" ;;
+  *) echo "Error: Unsupported DEVICE value: $DEVICE. Supported: CPU, GPU, NPU" >&2
+     exit 1 ;;
+esac
 
 if [[ "$OUTPUT" == "file" ]]; then
   FILE=$(basename "${INPUT%.*}")

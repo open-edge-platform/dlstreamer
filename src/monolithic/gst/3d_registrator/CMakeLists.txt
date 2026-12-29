@@ -33,7 +33,10 @@ PRIVATE
     g3dinference
     g3dobjectfuser
     g3drender
+    g3dbevfusion
     dlstreamer_gst_meta
 )
            
+dls_add_plugin(${TARGET_NAME})
+
 install(TARGETS ${TARGET_NAME} DESTINATION ${DLSTREAMER_PLUGINS_INSTALL_PATH})

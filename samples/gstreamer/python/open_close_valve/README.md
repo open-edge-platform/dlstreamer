@@ -8,7 +8,7 @@ This sample demonstrates how to build an application that constructs and execute
 - AI Truck Detection: YOLO11s model for real-time object detection
 - Smart Valve Control: Second stream activates only when trucks are detected
 - Object Tracking: Maintains object identity across frames
-- Vehicle Classification: Detailed vehicle attribute analysis
+- Vehicle Classification: Vehicle type classification (10 vehicle types)
 -  __Callback-Based__ Control: Demonstrates probe callback implementation
 
 
@@ -99,12 +99,12 @@ textoverlay name=ai_overlay text="Detection Video Stream"
 ```
 gvadetect model=yolo11s.xml threshold=0.6 inference-interval=10 !
 gvatrack name=object_tracker !
-gvaclassify model=vehicle-attributes-recognition.xml inference-interval=1 !
+gvaclassify model=dima806_vehicle_10_types_image_detection.xml inference-interval=1 !
 ```
 
 - Detection: YOLO11s model, 60% confidence threshold, every 10th frame
 - Tracking: Maintain object identity across frames
-- Classification: Vehicle attributes, every frame for detected objects
+- Classification: Vehicle type, every frame for detected objects
 
 ###### <u>Visualization & Output</u>
 
@@ -249,40 +249,30 @@ sequenceDiagram
 </br>
 
 ## Prerequisite
-This sample application requires video, models and proc-model files. Those files can be downloaded in the following way:
+This sample application requires a video file and two specific models whose paths are hard-coded in `open_close_valve_sample.py` (see [Model files](#model-files)). Use any local video supported by GStreamer that contains vehicles.
 </br>
 
 #### Video sample
-Sample video file are available in the following repo: [edge-ai-resources](https://github.com/open-edge-platform/edge-ai-resources). But that particular one used in this sample can be downloaded by following command(s):
-```
-mkdir videos
-wget -P ./videos https://github.com/open-edge-platform/edge-ai-resources/raw/main/videos/cars_extended.mp4
-```
+The sample reads the video from `./videos/cars_extended.mp4` (relative to the directory it is run from). Place any local video supported by GStreamer that contains vehicles at that path, or update `video_source` in `open_close_valve_sample.py`.
 </br>
 
-#### Model file
+#### Model files
+The sample requires the following models in OpenVINO™ IR format; their paths are hard-coded in `open_close_valve_sample.py` and built from the `MODELS_PATH` environment variable:
 
-All models OpenVINO can be downloaded by [Open Model Zoo](../../../download_omz_models.sh) download script. But the one used in this sample can be downloaded by following commands:
+- `yolo11s` — object detection, loaded from `$MODELS_PATH/public/yolo11s/FP16/yolo11s.xml`; prepare it with `download_ultralytics_models.py`.
+- `dima806_vehicle_10_types_image_detection` — vehicle type classification, loaded from
+  `$MODELS_PATH/public/dima806_vehicle_10_types_image_detection/FP16/dima806_vehicle_10_types_image_detection.xml`;
+  prepare it with `download_hf_models.py`.
 
-```
-mkdir models
-wget -P ./models https://storage.openvinotoolkit.org/repositories/open_model_zoo/2023.0/models_bin/1/vehicle-attributes-recognition-barrier-0039/FP16/vehicle-attributes-recognition-barrier-0039.xml
-wget -P ./models https://storage.openvinotoolkit.org/repositories/open_model_zoo/2023.0/models_bin/1/vehicle-attributes-recognition-barrier-0039/FP16/vehicle-attributes-recognition-barrier-0039.bin
-```
-
-#### post-proc file
-If your current working directory is the open-close-valve-sample folder, the model-proc file should be available at the following location:
-```
-ls ../../model_proc/intel/vehicle-attributes-recognition-barrier-0039.json
-```
-Otherwise, the user must adjust the file path appropriately.
+See [scripts/download_models](../../../../scripts/download_models/README.md) for the helper scripts.
+No model-proc file is required for either model. The models used to validate this sample are listed in [Validation](#validation).
 
 ## Sample execution
 
 #### Command line
 
 ```
-<open-close-valve-sample folder>: python3 open_close_valve_sample.py
+<open-close-valve-sample folder>: MODELS_PATH=/path/to/models python3 open_close_valve_sample.py
 ```
 ## Sample Output
 
@@ -294,5 +284,12 @@ The sample:
 
 
 
+## Validation
+
+This sample was validated with:
+
+- Models: `yolo11s`, `dima806_vehicle_10_types_image_detection` (FP16)
+- Video: [`cars_extended.mp4`](https://github.com/open-edge-platform/edge-ai-resources/raw/main/videos/cars_extended.mp4)
+
 ## See also
-* [Samples overview](../../README.md)
+* [Samples overview](../../../README.md)

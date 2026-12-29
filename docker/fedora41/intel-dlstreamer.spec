@@ -47,7 +47,7 @@ Requires: openexr
 Requires: tbb
 Requires: libsoup3
 Requires: intel-media-driver
-Requires: openvino-2026.2.0
+Requires: openvino-2026.3.1
 
 %description
 This package contains Intel DL Streamer.
@@ -81,7 +81,6 @@ done
 %files
 %license LICENSE
 /opt/intel/dlstreamer/
-/opt/opencv/
 /opt/rdkafka/
 /opt/ffmpeg/
 /opt/librealsense/

@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (C) 2018-2025 Intel Corporation
+ * Copyright (C) 2018-2026 Intel Corporation
  *
  * SPDX-License-Identifier: MIT
  ******************************************************************************/
@@ -18,7 +18,9 @@ enum class ImagePreprocessorType : int {
     VAAPI_SYSTEM,
     VAAPI_SURFACE_SHARING,
     D3D11,
-    D3D11_SURFACE_SHARING
+    D3D11_SURFACE_SHARING,
+    D3D12,
+    D3D12_SURFACE_SHARING
 };
 class ImagePreprocessor {
   public:

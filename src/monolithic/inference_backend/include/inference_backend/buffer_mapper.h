@@ -12,6 +12,7 @@
 #include "dlstreamer/gst/mappers/gst_to_vaapi.h"
 #else
 #include "dlstreamer/gst/mappers/gst_to_d3d11.h"
+#include "dlstreamer/gst/mappers/gst_to_d3d12.h"
 #endif
 #include "inference_backend/image.h"
 
@@ -81,14 +82,26 @@ class BufferToImageMapper final {
             image->va_display = tensor0->context()->handle(dlstreamer::VAAPIContext::key::va_display);
         };
         image->dma_fd = tensor0->handle(dlstreamer::tensor::key::dma_fd, 0);
-        image->drm_format_modifier = tensor0->handle(dlstreamer::tensor::key::drm_modifier, 0);
+        image->drm_format_modifier = static_cast<uint64_t>(tensor0->handle(dlstreamer::tensor::key::drm_modifier, 0));
 #else
         if (_memory_type == MemoryType::D3D11) {
             auto d3d11_tensor = dlstreamer::ptr_cast<dlstreamer::D3D11Tensor>(tensor0);
             image->d3d11_texture = d3d11_tensor->d3d11_texture();
             image->d3d11_subresource_index = static_cast<uint32_t>(d3d11_tensor->subresource_index());
-            image->gst_d3d11_device = reinterpret_cast<void *>(
-                static_cast<GstD3D11Device *>(tensor0->context()->handle(dlstreamer::D3D11Context::key::d3d_device)));
+            // No context when the upstream device query failed: the consumer then takes the
+            // device from the GstMemory.
+            if (auto context = tensor0->context())
+                image->gst_d3d11_device = context->handle(dlstreamer::D3D11Context::key::d3d11_device);
+            image->gst_d3d11_memory =
+                reinterpret_cast<void *>(d3d11_tensor->handle(dlstreamer::tensor::key::gst_memory, 0));
+        } else if (_memory_type == MemoryType::D3D12) {
+            auto d3d12_tensor = dlstreamer::ptr_cast<dlstreamer::D3D12Tensor>(tensor0);
+            image->d3d12_resource = d3d12_tensor->d3d12_resource();
+            image->d3d12_subresource_index = static_cast<uint32_t>(d3d12_tensor->subresource_index());
+            image->gst_d3d12_memory =
+                reinterpret_cast<void *>(d3d12_tensor->handle(dlstreamer::tensor::key::gst_memory, 0));
+            if (auto context = tensor0->context()) // see the D3D11 case above
+                image->gst_d3d12_device = context->handle(dlstreamer::D3D12Context::key::d3d12_device);
         }
 #endif
         return image;
@@ -104,14 +117,16 @@ class BufferToImageMapper final {
 
 class BufferMapperFactory {
   public:
+    // drm_modifier: DRM format modifier of DMA-BUF input, from the 'drm-format' field of DMA_DRM caps
     static dlstreamer::MemoryMapperPtr createMapper(InferenceBackend::MemoryType memory_type,
-                                                    dlstreamer::ContextPtr output_context = nullptr) {
+                                                    dlstreamer::ContextPtr output_context = nullptr,
+                                                    [[maybe_unused]] uint64_t drm_modifier = 0) {
         switch (memory_type) {
         case InferenceBackend::MemoryType::SYSTEM:
             return std::make_shared<dlstreamer::MemoryMapperGSTToCPU>(nullptr, output_context);
 #ifndef _WIN32
         case InferenceBackend::MemoryType::DMA_BUFFER:
-            return std::make_shared<dlstreamer::MemoryMapperGSTToDMA>(nullptr, output_context);
+            return std::make_shared<dlstreamer::MemoryMapperGSTToDMA>(nullptr, output_context, drm_modifier);
         case InferenceBackend::MemoryType::VAAPI:
             return std::make_shared<dlstreamer::MemoryMapperGSTToVAAPI>(nullptr, output_context);
         case InferenceBackend::MemoryType::USM_DEVICE_POINTER:
@@ -119,6 +134,8 @@ class BufferMapperFactory {
 #else
         case InferenceBackend::MemoryType::D3D11:
             return std::make_shared<dlstreamer::MemoryMapperGSTToD3D11>(nullptr, output_context);
+        case InferenceBackend::MemoryType::D3D12:
+            return std::make_shared<dlstreamer::MemoryMapperGSTToD3D12>(nullptr, output_context);
 #endif
         case InferenceBackend::MemoryType::ANY:
         default:
@@ -129,8 +146,8 @@ class BufferMapperFactory {
 
     static std::unique_ptr<InferenceBackend::BufferToImageMapper>
     createMapper(InferenceBackend::MemoryType output_type, const GstVideoInfo *intput_video_info,
-                 dlstreamer::ContextPtr output_context = nullptr) {
-        dlstreamer::MemoryMapperPtr mapper = createMapper(output_type, output_context);
+                 dlstreamer::ContextPtr output_context = nullptr, uint64_t drm_modifier = 0) {
+        dlstreamer::MemoryMapperPtr mapper = createMapper(output_type, output_context, drm_modifier);
         return std::unique_ptr<InferenceBackend::BufferToImageMapper>(
             new InferenceBackend::BufferToImageMapper(output_type, intput_video_info, mapper));
     }

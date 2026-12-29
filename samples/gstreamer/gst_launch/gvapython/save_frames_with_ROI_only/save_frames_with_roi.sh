@@ -14,7 +14,11 @@ else
   echo "MODELS_PATH: $MODELS_PATH"
 fi
 
-INPUT=${1:-https://github.com/intel-iot-devkit/sample-videos/raw/master/head-pose-face-detection-female-and-male.mp4}
+INPUT=${1:-}
+if [[ -z "$INPUT" ]]; then
+  echo "Error: provide an input video path, stream URL, or camera device as the first argument." >&2
+  exit 2
+fi
 DEVICE=${2:-GPU}
 OUTPUT=${3:-fps} # Supported values: display, fps
 
@@ -39,7 +43,7 @@ else
   SOURCE_ELEMENT="filesrc location=${INPUT}"
 fi
 
-DETECT_MODEL_PATH=${MODELS_PATH}/intel/face-detection-adas-0001/FP32/face-detection-adas-0001.xml
+DETECT_MODEL_PATH=${MODELS_PATH}/public/centerface/FP16/centerface.xml
 
 echo Running sample with the following parameters:
 echo GST_PLUGIN_PATH="${GST_PLUGIN_PATH}"

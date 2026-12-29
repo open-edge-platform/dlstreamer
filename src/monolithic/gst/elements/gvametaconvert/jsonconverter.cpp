@@ -18,6 +18,7 @@
 #include "gva_json_meta.h"
 #include "gva_tensor_meta.h"
 
+#include <dlstreamer/gst/metadata/camera_3d_od_mtd.h>
 #include <dlstreamer/gst/metadata/g3d_od_mtd.h>
 #include <dlstreamer/gst/metadata/gstanalyticskeypointdescriptor.h>
 #include <gst/analytics/analytics.h>
@@ -279,19 +280,21 @@ json convert_roi_detection(GstGvaMetaConvert *converter, GstBuffer *buffer, GstV
             }
             if (converter->add_tensor_data) {
                 GVA::Tensor s_tensor = GVA::Tensor((GstStructure *)l->data);
-                // Skip old legacy keypoint/segmentation tensors — replaced by analytics-sourced ones below
+                // Skip legacy keypoint/segmentation/raw tensors — replaced by analytics-sourced ones below
                 if (s_tensor.type() != GVA::GST_ANALYTICS_KEYPOINTS_2_TENSOR &&
-                    s_tensor.type() != GVA::GST_ANALYTICS_SEGMENTATION_2_TENSOR) {
+                    s_tensor.type() != GVA::GST_ANALYTICS_SEGMENTATION_2_TENSOR &&
+                    s_tensor.type() != GVA::GST_ANALYTICS_TENSOR_2_TENSOR) {
                     jobject["tensors"].push_back(convert_tensor(s_tensor));
                 }
             }
         }
 
-        // Add analytics-sourced keypoint/segmentation tensors to "tensors" array (replacing legacy tensor)
+        // Add analytics-sourced keypoint/segmentation/raw tensors to "tensors" array (replacing legacy tensor)
         if (converter->add_tensor_data) {
             for (const auto &tensor : roi.tensors()) {
                 if (tensor.type() == GVA::GST_ANALYTICS_KEYPOINTS_2_TENSOR ||
-                    tensor.type() == GVA::GST_ANALYTICS_SEGMENTATION_2_TENSOR) {
+                    tensor.type() == GVA::GST_ANALYTICS_SEGMENTATION_2_TENSOR ||
+                    tensor.type() == GVA::GST_ANALYTICS_TENSOR_2_TENSOR) {
                     jobject["tensors"].push_back(convert_tensor(tensor));
                 }
             }
@@ -313,6 +316,19 @@ json convert_roi_detection(GstGvaMetaConvert *converter, GstBuffer *buffer, GstV
                 jtripwires.push_back(jcrossing);
             }
             jobject["tripwire_crossings"] = jtripwires;
+        }
+
+        auto dwell_times = roi.dwell_times();
+        if (!dwell_times.empty()) {
+            json jdwell_times = json::array();
+            for (const auto &dwell : dwell_times) {
+                json jdwell = json::object();
+                jdwell["zone_id"] = dwell.zone_id;
+                jdwell["dwell_time_sec"] = dwell.dwell_time_sec;
+                jdwell["first_seen_timestamp_sec"] = dwell.first_seen_timestamp_sec;
+                jdwell_times.push_back(jdwell);
+            }
+            jobject["dwell_times"] = jdwell_times;
         }
 
         if (!jobject.empty()) {
@@ -659,6 +675,49 @@ json convert_3d_od_mtds(GstAnalyticsRelationMeta *rmeta) {
     return objects;
 }
 
+/* Serialize every GstAnalyticsCamera3DODMtd on @rmeta to a JSON array. Each entry
+ * carries the amodal 2D box, the camera-frame 3D box (bottom-centre), heading and
+ * observation angle, class and confidence. */
+json convert_camera_3d_od_mtds(GstAnalyticsRelationMeta *rmeta) {
+    json objects = json::array();
+    if (!rmeta)
+        return objects;
+
+    gpointer state = NULL;
+    GstAnalyticsCamera3DODMtd mtd;
+    while (gst_analytics_relation_meta_iterate(rmeta, &state, gst_analytics_camera_3d_od_mtd_get_mtd_type(), &mtd)) {
+        gint class_id = -1;
+        gfloat confidence = 0.f;
+        gfloat x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+        gfloat x = 0, y = 0, z = 0, height = 0, width = 0, length = 0, rotation_y = 0, alpha = 0;
+
+        if (!gst_analytics_camera_3d_od_mtd_get_location(&mtd, &x, &y, &z, &height, &width, &length, &rotation_y,
+                                                         &alpha))
+            continue;
+        gst_analytics_camera_3d_od_mtd_get_class(&mtd, &class_id, &confidence);
+        gst_analytics_camera_3d_od_mtd_get_box2d(&mtd, &x1, &y1, &x2, &y2);
+
+        json object = json::object({
+            {"id", mtd.id},
+            {"bbox", {{"x1", x1}, {"y1", y1}, {"x2", x2}, {"y2", y2}}},
+            {"bbox_3d",
+             {{"x", x},
+              {"y", y},
+              {"z", z},
+              {"h", height},
+              {"w", width},
+              {"l", length},
+              {"rotation_y", rotation_y},
+              {"alpha", alpha}}},
+            {"confidence", confidence},
+            {"label_id", class_id},
+        });
+        objects.push_back(object);
+    }
+
+    return objects;
+}
+
 json convert_lidar_inference_meta(GstGvaMetaConvert *converter, GstBuffer *buffer) {
     LidarMeta *lidar_meta = reinterpret_cast<LidarMeta *>(gst_buffer_get_meta(buffer, LIDAR_META_API_TYPE));
     if (!lidar_meta)
@@ -757,9 +816,30 @@ json convert_batch_stream(GstGvaMetaConvert *converter, GstAnalyticsBatchStream 
     return jstream;
 }
 
+/* gvastreammux tags its output with a GstAnalyticsBatchMeta in both output modes:
+ * - container: an empty buffer whose meta carries the buffer of every source;
+ * - passthrough: the source buffer itself, tagged with a one-stream meta that only
+ *   names the source (streams[0].index) and carries no buffer.
+ * Only the first is a batch. A passthrough buffer is an ordinary video frame. */
+bool batch_meta_carries_buffers(const GstAnalyticsBatchMeta *batch_meta) {
+    for (gsize i = 0; i < batch_meta->n_streams; ++i)
+        for (gsize j = 0; j < batch_meta->streams[i].n_objects; ++j)
+            if (GST_IS_BUFFER(batch_meta->streams[i].objects[j]))
+                return true;
+    return false;
+}
+
+/* Source index of a frame pushed by gvastreammux in passthrough mode, or -1. */
+gint passthrough_stream_index(GstBuffer *buffer) {
+    GstAnalyticsBatchMeta *batch_meta = gst_buffer_get_analytics_batch_meta(buffer);
+    if (!batch_meta || batch_meta->n_streams != 1 || batch_meta_carries_buffers(batch_meta))
+        return -1;
+    return static_cast<gint>(batch_meta->streams[0].index);
+}
+
 json convert_analytics_batch_meta(GstGvaMetaConvert *converter, GstBuffer *buffer) {
     GstAnalyticsBatchMeta *batch_meta = gst_buffer_get_analytics_batch_meta(buffer);
-    if (!batch_meta || batch_meta->n_streams == 0)
+    if (!batch_meta || batch_meta->n_streams == 0 || !batch_meta_carries_buffers(batch_meta))
         return json::object();
 
     json result = json::object();
@@ -863,13 +943,16 @@ gboolean to_json(GstGvaMetaConvert *converter, GstBuffer *buffer) {
                 jframe_objects.push_back(frame_classification);
             }
 
+            /* Monocular 3D detections (e.g. from gvamono3d). */
+            json objects_camera_3d = convert_camera_3d_od_mtds(gst_buffer_get_analytics_relation_meta(buffer));
+
             /* tensors section */
             json jframe_tensors;
             if (converter->add_tensor_data) {
                 jframe_tensors = convert_frame_tensors(converter, buffer);
             }
 
-            if (jframe_objects.empty() && jframe_tensors.empty()) {
+            if (jframe_objects.empty() && jframe_tensors.empty() && objects_camera_3d.empty()) {
                 if (!converter->add_empty_detection_results) {
                     GST_DEBUG_OBJECT(converter, "No detections found. Not posting JSON message");
                     return TRUE;
@@ -877,8 +960,16 @@ gboolean to_json(GstGvaMetaConvert *converter, GstBuffer *buffer) {
             }
 
             if (!jframe.is_null()) {
+                /* A frame from gvastreammux in passthrough mode: tell which source it is. */
+                const gint stream_index = passthrough_stream_index(buffer);
+                if (stream_index >= 0) {
+                    jframe["stream_index"] = stream_index;
+                }
                 if (!jframe_objects.empty()) {
                     jframe["objects"] = jframe_objects;
+                }
+                if (!objects_camera_3d.empty()) {
+                    jframe["objects_3d"] = objects_camera_3d;
                 }
                 if (!jframe_tensors.empty()) {
                     jframe["tensors"] = jframe_tensors;

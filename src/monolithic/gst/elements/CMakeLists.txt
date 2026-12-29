@@ -6,7 +6,7 @@
 
 set (TARGET_NAME "elements")
 
-find_package(OpenCV REQUIRED core imgproc calib3d)
+find_package(OpenCV REQUIRED COMPONENTS core imgproc)
 find_package(OpenVINO REQUIRED Runtime)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GSTREAMER gstreamer-1.0>=1.16 REQUIRED)
@@ -15,6 +15,27 @@ pkg_check_modules(GSTALLOC gstreamer-allocators-1.0 REQUIRED)
 pkg_check_modules(GSTRTP gstreamer-rtp-1.0 REQUIRED)
 if(NOT MSVC)
   pkg_check_modules(GSTVA REQUIRED IMPORTED_TARGET gstreamer-va-1.0)
+endif()
+
+# gvawatermark renders straight into the NV12 planes of video memory through
+# OpenCL: VA surfaces on Linux, D3D11 textures on Windows. Without OpenCL (or VA
+# on Linux) the element keeps its CPU-only path.
+set(ENABLE_GVAWATERMARK_GPU OFF)
+find_package(OpenCL QUIET)
+if(MSVC)
+    if(OpenCL_FOUND)
+        set(ENABLE_GVAWATERMARK_GPU ON)
+    endif()
+else()
+    pkg_check_modules(LIBVA libva)
+    if(ENABLE_VAAPI AND OpenCL_FOUND AND LIBVA_FOUND)
+        set(ENABLE_GVAWATERMARK_GPU ON)
+    endif()
+endif()
+if(ENABLE_GVAWATERMARK_GPU)
+    message(STATUS "gvawatermark: OpenCL NV12 renderer enabled")
+else()
+    message(STATUS "gvawatermark: OpenCL NV12 renderer disabled (OpenCL, or VA on Linux, not found)")
 endif()
 if(${ENABLE_AUDIO_INFERENCE_ELEMENTS})
         pkg_check_modules(GSTAUDIO gstreamer-audio-1.0>=1.16 REQUIRED)
@@ -60,6 +81,13 @@ file (GLOB MAIN_HEADERS
     gvafpsthrottle/*.hpp
     gvaanalytics/*.h
 )
+
+if(ENABLE_GVAWATERMARK_GPU)
+    file (GLOB WATERMARK_GPU_SRC gvawatermark/renderer/gpu/*.cpp)
+    file (GLOB WATERMARK_GPU_HEADERS gvawatermark/renderer/gpu/*.h)
+    list (APPEND MAIN_SRC ${WATERMARK_GPU_SRC})
+    list (APPEND MAIN_HEADERS ${WATERMARK_GPU_HEADERS})
+endif()
 
 if(${ENABLE_AUDIO_INFERENCE_ELEMENTS})
     file (GLOB AUDIO_SRC
@@ -125,8 +153,29 @@ PRIVATE
 if(NOT MSVC)
     target_link_libraries(${TARGET_NAME} PRIVATE
         ${GSTVA_LIBRARIES}
-        dlstreamer_vaapi
     )
+endif()
+
+if(MSVC OR WIN32)
+    target_link_libraries(${TARGET_NAME} PRIVATE
+        ${GSTD3D11_LIBRARIES}
+        ${GSTD3D12_LIBRARIES}
+        d3d11
+        dxgi
+        # gvamotiondetect reuses the D3D12Converter wrapper from the inference backend
+        image_inference_async_d3d12
+    )
+endif()
+
+if(ENABLE_GVAWATERMARK_GPU)
+    target_include_directories(${TARGET_NAME}
+    PUBLIC
+        gvawatermark/renderer/gpu
+    PRIVATE
+        ${LIBVA_INCLUDE_DIRS}
+    )
+    target_link_libraries(${TARGET_NAME} PRIVATE OpenCL::OpenCL ${LIBVA_LIBRARIES})
+    target_compile_definitions(${TARGET_NAME} PUBLIC ENABLE_GVAWATERMARK_GPU)
 endif()
 
 if(${ENABLE_AUDIO_INFERENCE_ELEMENTS})
@@ -134,6 +183,9 @@ if(${ENABLE_AUDIO_INFERENCE_ELEMENTS})
 endif()
 
 add_subdirectory(gvaattachroi)
+add_subdirectory(gvaeventrecorder)
+add_subdirectory(gvaframeselect)
+add_subdirectory(gvaroiscale)
 add_subdirectory(gvametapublish)
 add_subdirectory(gvapython)
 add_subdirectory(gvatrack)
@@ -142,6 +194,5 @@ if(ENABLE_REALSENSE)
 endif()
 add_subdirectory(gvastreammux)
 add_subdirectory(gvastreamdemux)
-if(ENABLE_GENAI)
-    add_subdirectory(gvagenai)
-endif()
+add_subdirectory(gvafpscounter)
+add_subdirectory(gvatagger)

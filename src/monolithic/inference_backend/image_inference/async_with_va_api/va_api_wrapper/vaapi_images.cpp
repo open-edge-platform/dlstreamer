@@ -1,26 +1,103 @@
 /*******************************************************************************
- * Copyright (C) 2019-2022 Intel Corporation
+ * Copyright (C) 2019-2026 Intel Corporation
  *
  * SPDX-License-Identifier: MIT
  ******************************************************************************/
 
 #include "vaapi_images.h"
 
+#include <fcntl.h>
+#include <linux/dma-heap.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <stdexcept>
+#include <string>
+
 using namespace InferenceBackend;
 
 namespace {
 
-VASurfaceID CreateVASurface(VaDpyWrapper display, uint32_t width, uint32_t height, int pixel_format, int rt_format) {
-    VASurfaceAttrib surface_attrib;
-    surface_attrib.type = VASurfaceAttribPixelFormat;
-    surface_attrib.flags = VA_SURFACE_ATTRIB_SETTABLE;
-    surface_attrib.value.type = VAGenericValueTypeInteger;
-    surface_attrib.value.value.i = pixel_format;
+// Number of color planes in the RGBP/BGRP DMA-BUF used for NPU zero-copy.
+constexpr uint32_t DMA_BUF_PLANES_NUM = 3;
 
-    VASurfaceID va_surface_id;
+// Creates a VA surface. When dma_buf_fd >= 0 the surface wraps the given DRM_PRIME DMA-BUF
+// (zero-copy import of RGBP/BGRP planes, each `pitch` bytes per row and `pitch * height` bytes long);
+// otherwise a plain VA-managed surface is allocated.
+VASurfaceID CreateVASurface(VaDpyWrapper display, uint32_t width, uint32_t height, int pixel_format, int rt_format,
+                            int dma_buf_fd = -1, uint32_t pitch = 0) {
+    if (dma_buf_fd < 0) {
+        VASurfaceAttrib surface_attrib;
+        surface_attrib.type = VASurfaceAttribPixelFormat;
+        surface_attrib.flags = VA_SURFACE_ATTRIB_SETTABLE;
+        surface_attrib.value.type = VAGenericValueTypeInteger;
+        surface_attrib.value.value.i = pixel_format;
+
+        VASurfaceID va_surface_id = VA_INVALID_ID;
+        VA_CALL(display.drvVtable().vaCreateSurfaces2(display.drvCtx(), rt_format, width, height, &va_surface_id, 1,
+                                                      &surface_attrib, 1))
+        return va_surface_id;
+    }
+
+    // zero-copy path for NPU device with DMA_BUFFER memory type
+    VASurfaceAttribExternalBuffers ext_buf = {};
+    ext_buf.pixel_format = pixel_format;
+    ext_buf.width = width;
+    ext_buf.height = height;
+    ext_buf.num_planes = DMA_BUF_PLANES_NUM;
+    ext_buf.num_buffers = 1;
+    uintptr_t fd_handle = static_cast<uintptr_t>(dma_buf_fd);
+    ext_buf.buffers = &fd_handle;
+    if (pitch % DMA_BUF_PITCH_ALIGNMENT != 0 || pitch < width)
+        throw std::invalid_argument("DMA-BUF pitch must be >= width and aligned to " +
+                                    std::to_string(DMA_BUF_PITCH_ALIGNMENT) + " bytes");
+    const uint32_t plane_size = pitch * height;
+    ext_buf.data_size = plane_size * DMA_BUF_PLANES_NUM;
+
+    for (uint32_t i = 0; i < DMA_BUF_PLANES_NUM; i++) {
+        ext_buf.pitches[i] = pitch;
+        ext_buf.offsets[i] = i * plane_size;
+    }
+
+    VASurfaceAttrib attribs[3];
+
+    attribs[0].type = VASurfaceAttribPixelFormat;
+    attribs[0].flags = VA_SURFACE_ATTRIB_SETTABLE;
+    attribs[0].value.type = VAGenericValueTypeInteger;
+    attribs[0].value.value.i = pixel_format;
+
+    attribs[1].type = VASurfaceAttribMemoryType;
+    attribs[1].flags = VA_SURFACE_ATTRIB_SETTABLE;
+    attribs[1].value.type = VAGenericValueTypeInteger;
+    attribs[1].value.value.i = VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME;
+
+    attribs[2].type = VASurfaceAttribExternalBufferDescriptor;
+    attribs[2].flags = VA_SURFACE_ATTRIB_SETTABLE;
+    attribs[2].value.type = VAGenericValueTypePointer;
+    attribs[2].value.value.p = &ext_buf;
+
+    VASurfaceID va_surface_id = VA_INVALID_ID;
     VA_CALL(display.drvVtable().vaCreateSurfaces2(display.drvCtx(), rt_format, width, height, &va_surface_id, 1,
-                                                  &surface_attrib, 1))
+                                                  attribs, 3))
     return va_surface_id;
+}
+
+// Returns dma-buf fd on success, -1 on failure (e.g. no permission).
+int AllocateDmaBuf(size_t size) {
+    int heap_fd = open("/dev/dma_heap/system", O_RDWR);
+    if (heap_fd < 0)
+        return -1;
+
+    struct dma_heap_allocation_data alloc_data = {};
+    alloc_data.len = size;
+    alloc_data.fd_flags = O_CLOEXEC | O_RDWR;
+    if (ioctl(heap_fd, DMA_HEAP_IOCTL_ALLOC, &alloc_data) < 0) {
+        close(heap_fd);
+        return -1;
+    }
+    close(heap_fd);
+    return static_cast<int>(alloc_data.fd);
 }
 
 struct Format {
@@ -61,7 +138,32 @@ VaApiImage::VaApiImage(VaApiContext *context_, uint32_t width, uint32_t height, 
     image.height = height;
     image.format = pixel_format;
     image.va_display = context->DisplayRaw();
-    image.va_surface_id = CreateVASurface(context->Display(), width, height, pixel_format, context_->RTFormat());
+
+    uint32_t pitch = 0;
+    if (memory_type == MemoryType::DMA_BUFFER) {
+        pitch = alignDmaBufPitch(width);
+        const uint32_t plane_size = pitch * height;
+        for (uint32_t i = 0; i < DMA_BUF_PLANES_NUM; i++) {
+            image.stride[i] = pitch;
+            image.offsets[i] = i * plane_size;
+        }
+        size_t buf_size = static_cast<size_t>(plane_size) * DMA_BUF_PLANES_NUM;
+        image.dma_fd = AllocateDmaBuf(buf_size);
+        // DMA-BUF heap access is probed up front (image_inference.cpp) before choosing DMA_BUFFER,
+        // so a failure here is unexpected. A local fallback to SYSTEM would leave the rest of the
+        // pipeline in DMA_BUFFER mode and deadlock inference, so fail hard instead.
+        if (image.dma_fd < 0)
+            throw std::runtime_error("Failed to allocate DMA-BUF for NPU zero-copy from /dev/dma_heap/system");
+    }
+
+    // DRM_PRIME import requires matching RT format; RGBP/BGRP need VA_RT_FORMAT_RGBP
+    const int rt_format = (image.dma_fd >= 0) ? VA_RT_FORMAT_RGBP : context_->RTFormat();
+    image.va_surface_id =
+        CreateVASurface(context->Display(), width, height, pixel_format, rt_format, image.dma_fd, pitch);
+
+    if (image.va_surface_id == VA_INVALID_ID)
+        throw std::runtime_error("Failed to create VA surface");
+
     image_map = std::unique_ptr<ImageMap>(ImageMap::Create(memory_type));
     completed = true;
     scaling_flags = scaling_flgs;
@@ -77,6 +179,11 @@ VaApiImage::~VaApiImage() {
     } catch (const std::exception &e) {
         GVA_WARNING("VA surface destroying failed: %s", e.what());
     }
+
+    if (image.dma_fd >= 0) {
+        close(image.dma_fd);
+        image.dma_fd = -1;
+    }
 }
 
 void VaApiImage::Unmap() {
@@ -84,7 +191,13 @@ void VaApiImage::Unmap() {
 }
 
 Image VaApiImage::Map() {
-    return image_map->Map(image);
+    Image mapped = image_map->Map(image);
+    // For DMA-BUF zero-copy: propagate dma_fd so inference can import it as NPU remote tensor
+    if (image.dma_fd >= 0) {
+        mapped.dma_fd = image.dma_fd;
+        mapped.type = MemoryType::DMA_BUFFER;
+    }
+    return mapped;
 }
 
 VaApiImagePool::VaApiImagePool(VaApiContext *context, SizeParams size_params, ImageInfo info) {
@@ -116,6 +229,7 @@ VaApiImagePool::VaApiImagePool(VaApiContext *context, SizeParams size_params, Im
         }
         // In the case when the vaapi memory is requested, we cannot do software color conversion after.
         case InferenceBackend::MemoryType::VAAPI:
+        case InferenceBackend::MemoryType::DMA_BUFFER:
             throw std::runtime_error("Could not set the pixel format for vaapi memory. " + msg);
         default:
             throw std::runtime_error(msg + "Memory type is not supported to select an alternative pixel format.");
@@ -133,30 +247,41 @@ VaApiImagePool::VaApiImagePool(VaApiContext *context, SizeParams size_params, Im
 }
 
 VaApiImage *VaApiImagePool::AcquireBuffer() {
+    // Pool images come back when the inference requests holding them complete. A wait this long means the requests of
+    // the model instance stopped completing; failing here (the caller holds the instance lock) is what keeps every
+    // stream sharing the instance from stalling silently while their decoded frames pile up (issue #1240).
+    constexpr std::chrono::seconds kAcquireTimeout{30};
+    const auto deadline = std::chrono::steady_clock::now() + kAcquireTimeout;
     std::unique_lock<std::mutex> lock(_free_images_mutex);
-    for (;;) {
+    VaApiImage *free_image = nullptr;
+    const auto find_free_image = [&] {
         for (auto &image : _images) {
             if (image->completed) {
-                image->completed = false;
-                return image.get();
+                free_image = image.get();
+                return true;
             }
         }
-        _free_image_condition_variable.wait(lock);
-    }
+        return false;
+    };
+    // The pool is scanned once more when the deadline passes, so an image released just then is taken instead of
+    // being reported as a timeout.
+    if (!_free_image_condition_variable.wait_until(lock, deadline, find_free_image))
+        throw std::runtime_error("No VA-API pre-processing image became free in " +
+                                 std::to_string(kAcquireTimeout.count()) +
+                                 " s: the inference requests of this model instance are not completing");
+    free_image->completed = false;
+    return free_image;
 }
 
 void VaApiImagePool::ReleaseBuffer(VaApiImage *image) {
     if (!image)
         throw std::runtime_error("Received VA-API image is null");
 
-    image->completed = true;
-    _free_image_condition_variable.notify_one();
-}
-
-void VaApiImagePool::Flush() {
-    std::unique_lock<std::mutex> lock(_free_images_mutex);
-    for (auto &image : _images) {
-        if (!image->completed)
-            image->sync.wait();
+    {
+        // Under the mutex: a release between AcquireBuffer's check and its wait would otherwise notify nobody, and
+        // AcquireBuffer would sleep with a free image in the pool.
+        std::lock_guard<std::mutex> lock(_free_images_mutex);
+        image->completed = true;
     }
+    _free_image_condition_variable.notify_one();
 }

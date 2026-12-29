@@ -70,21 +70,21 @@ RUN \
     apt-get install -y --no-install-recommends software-properties-common=0.99.49.4 && \
     add-apt-repository -y ppa:kobuk-team/intel-graphics && \
     apt-get update && \
-    echo "Snapshot: 20260624T030400Z" >> /etc/apt/sources.list.d/kobuk-team-ubuntu-intel-graphics-noble.sources && \
+    echo "Snapshot: 20260916T030400Z" >> /etc/apt/sources.list.d/kobuk-team-ubuntu-intel-graphics-noble.sources && \
     apt-get update && \
     apt-get install -y --no-install-recommends \
-    intel-metrics-discovery=1.14.183-1~24.04~ppa1 intel-gsc=1.2.0-1~24.04~ppa1 libvpl2=1:2.16.0-1~24.04~ppa1 \
-    libze-intel-gpu1=26.18.38308.4-1~24.04~ppa1 libze1=1.28.2-1~24.04~ppa1 intel-opencl-icd=26.18.38308.4-1~24.04~ppa1 clinfo=3.0.23.01.25-1build1 \
-    intel-media-va-driver-non-free=26.2.2-1~24.04~ppa1 libmfx-gen1.2=26.2.2-1~24.04~ppa1 libvpl-tools=1.5.0-1~24.04~ppa1 libva-glx2=2.23.0-1~24.04~ppa5 va-driver-all=2.23.0-1~24.04~ppa5 vainfo=2.23.0-1~24.04~ppa4 && \
+    intel-metrics-discovery=1.14.188-1~24.04~ppa1 intel-gsc=1.2.0-1~24.04~ppa1 libvpl2=1:2.16.0-1~24.04~ppa1 \
+    libze-intel-gpu1=26.31.39395.13-1~24.04~ppa1 libze1=1.32.0-1~24.04~ppa1 intel-opencl-icd=26.31.39395.13-1~24.04~ppa1 clinfo=3.0.23.01.25-1build1 \
+    intel-media-va-driver-non-free=26.3.2-1~24.04~ppa1 libmfx-gen1.2=26.3.2-1~24.04~ppa1 libvpl-tools=1.5.0-1~24.04~ppa1 libva-glx2=2.24.1-1~24.04~ppa2 va-driver-all=2.24.1-1~24.04~ppa2 vainfo=2.24.0-1~24.04~ppa1 && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
 # Intel NPU drivers and prerequisites installation
 WORKDIR /tmp/npu_deps
 
-RUN curl -LO https://github.com/intel/linux-npu-driver/releases/download/v1.33.0/linux-npu-driver-v1.33.0.20260529-26625960453-ubuntu2404.tar.gz && \
-    tar -xf linux-npu-driver-v1.33.0.20260529-26625960453-ubuntu2404.tar.gz && \
-    curl -LO https://snapshot.ppa.launchpadcontent.net/kobuk-team/intel-graphics/ubuntu/20260324T100000Z/pool/main/l/level-zero-loader/libze1_1.27.0-1~24.04~ppa2_amd64.deb && \
+RUN curl -LO https://github.com/intel/linux-npu-driver/releases/download/v1.39.1/linux-npu-driver-v1.39.1.20261119-44517102376-ubuntu2404.tar.gz && \
+    tar -xf linux-npu-driver-v1.39.1.20261119-44517102376-ubuntu2404.tar.gz && \
+    curl -LO https://snapshot.ppa.launchpadcontent.net/kobuk-team/intel-graphics/ubuntu/20261110T100000Z/pool/main/l/level-zero-loader/libze1_1.34.0-1~24.04~ppa1_amd64.deb && \
     apt-get update && \
     apt-get install -y --no-install-recommends ./intel-*.deb && \
     apt-get clean && \
@@ -107,6 +107,9 @@ RUN \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
+
+RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+
 RUN \
     useradd -ms /bin/bash dlstreamer && \
     mkdir /python3venv && \
@@ -116,9 +119,9 @@ RUN \
 USER dlstreamer
 
 RUN \
-    python3 -m venv /python3venv && \
-    /python3venv/bin/pip3 install --no-cache-dir --upgrade pip==26.1 && \
-    /python3venv/bin/pip3 install --no-cache-dir --no-dependencies \
+    uv venv /python3venv && \
+    VIRTUAL_ENV=/python3venv uv pip install --no-cache-dir --upgrade pip==26.1.2 && \
+    VIRTUAL_ENV=/python3venv uv pip install --no-cache-dir --no-deps \
     meson==1.4.1 \
     ninja==1.11.1.1 \
     numpy==2.2.0 \
@@ -133,13 +136,12 @@ RUN \
     six==1.16.0 \
     pycairo==1.26.0 \
     PyGObject==3.50.0 \
-    setuptools==82.0.1 \
+    setuptools==84.1.0 \
     pytest==8.3.3 \
     pluggy==1.5.0 \
     exceptiongroup==1.2.2 \
     iniconfig==2.0.0 \
-    typing-extensions==4.15.0 \
-    openvino==2026.2.0    
+    typing-extensions==4.15.0
 
 # hadolint ignore=DL3002
 USER root
@@ -149,7 +151,7 @@ ENV PATH="/python3venv/bin:${PATH}"
 # ==============================================================================
 FROM builder AS opencv-builder
 
-ARG OPENCV_VERSION=4.13.0
+ARG OPENCV_VERSION=5.1.0
 
 SHELL ["/bin/bash", "-xo", "pipefail", "-c"]
 
@@ -193,7 +195,7 @@ RUN cp -a /usr/local/lib/libopencv* ./
 
 FROM opencv-builder AS gstreamer-builder
 
-ARG GST_VERSION=1.28.2
+ARG GST_VERSION=1.28.8
 
 SHELL ["/bin/bash", "-xo", "pipefail", "-c"]
 
@@ -303,6 +305,7 @@ RUN \
     shopt -s dotglob && \
     mv gst-plugins-rs/* . && \
     git checkout "tags/gstreamer-$GST_VERSION" && \
+    sed -i '/analytics\/burn/d' Cargo.toml && \
     curl -sSL --insecure https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.92.0 && \
     source "$HOME"/.cargo/env && \
     cargo install cargo-c --version=0.10.11 --locked && \
@@ -332,7 +335,7 @@ RUN cp -a /usr/local/lib/librdkafka* ./
 # ==============================================================================
 FROM builder AS realsense-builder
 
-ARG REALSENSE_VERSION=v2.57.6
+ARG REALSENSE_VERSION=v2.59.2
 
 SHELL ["/bin/bash", "-xo", "pipefail", "-c"]
 
@@ -343,7 +346,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libssl-dev=\* l
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
-RUN git clone https://github.com/IntelRealSense/librealsense.git librealsense
+RUN git clone https://github.com/realsenseai/librealsense.git librealsense
 
 WORKDIR /home/dlstreamer/librealsense
 
@@ -363,19 +366,17 @@ RUN cp -a /usr/local/lib/librealsense* ./
 # ==============================================================================
 FROM builder AS dlstreamer-dev
 
-ARG DLSTREAMER_VERSION=2026.1.0
+ARG DLSTREAMER_VERSION=2026.3.0
 ARG DLSTREAMER_BUILD_NUMBER
-ARG OPENVINO_VERSION=2026.2.0
-# DL Streamer development image and build proccess
 
 SHELL ["/bin/bash", "-xo", "pipefail", "-c"]
 
 COPY --from=gstreamer-builder ${GSTREAMER_DIR} ${GSTREAMER_DIR}
-COPY --from=opencv-builder /usr/local/include/opencv4 /usr/local/include/opencv4
+COPY --from=opencv-builder /usr/local/include/opencv5 /usr/local/include/opencv5
 COPY --from=opencv-builder /copy_libs/ /usr/local/lib/
-COPY --from=opencv-builder /usr/local/lib/cmake/opencv4 /usr/local/lib/cmake/opencv4
-COPY --from=opencv-builder /usr/local/lib/pkgconfig/opencv4.pc /usr/local/lib/pkgconfig/
-COPY --from=opencv-builder /usr/local/share/opencv4/ /usr/local/share/opencv4/
+COPY --from=opencv-builder /usr/local/lib/cmake/opencv5 /usr/local/lib/cmake/opencv5
+COPY --from=opencv-builder /usr/local/lib/pkgconfig/opencv5.pc /usr/local/lib/pkgconfig/
+COPY --from=opencv-builder /usr/local/share/opencv5/ /usr/local/share/opencv5/
 COPY --from=kafka-builder /usr/local/include/librdkafka /usr/local/include/librdkafka
 COPY --from=kafka-builder /copy_libs/ /usr/local/lib/
 COPY --from=realsense-builder /copy_libs/ /usr/local/lib/
@@ -384,23 +385,32 @@ COPY --from=realsense-builder /usr/local/include/librealsense2 /usr/local/includ
 # Build DL Streamer
 WORKDIR /home/dlstreamer
 
-RUN apt-get update && apt-get install --no-install-recommends -y gnupg=\* && \
-    apt-get clean && \
-    rm -rf /var/lib/apt/lists/*
+# OpenVINO Gen AI, installed from the archive distribution instead of the apt
+# repository, see:
+# https://docs.openvino.ai/2026/get-started/install-openvino/install-openvino-archive-linux.html
+# The GenAI archive already bundles the full OpenVINO C++ runtime (same
+# runtime/lib/intel64 layout and setupvars.sh as the plain OpenVINO archive)
+# alongside the GenAI libraries, so installing it on its own is enough -
+# no separate OpenVINO Runtime archive download is needed.
+# The archive also contains Python bindings in python/openvino/ which are
+# made available via PYTHONPATH - no pip wheel installation needed.
+ARG OPENVINO_GENAI_VERSION=2026.5.0.0
+ARG OPENVINO_GENAI_VER=openvino_genai_ubuntu24_${OPENVINO_GENAI_VERSION}_x86_64
+ARG OPENVINO_GENAI_PKG=https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/2026.5/linux/${OPENVINO_GENAI_VER}.tar.gz
+
+# Register with ldconfig here too (not just in the final "dlstreamer" stage):
+# this dlstreamer-dev image is also run directly (e.g. in CI unit tests), and
+# some plugins (e.g. libgstvideoanalytics.so, via libopenvino_gguf_frontend.so)
+# resolve libopenvino* through the default linker search path rather than an
+# RPATH, so ldconfig must know about this directory independently of the one
+# "source setupvars.sh" used below for the cmake build itself.
 RUN \
-    echo "deb https://apt.repos.intel.com/openvino ubuntu24 main" | tee /etc/apt/sources.list.d/intel-openvino.list && \
-    curl -sSL -O https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB && \
-    apt-key add GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB && \
-    apt-get update && apt-get install --no-install-recommends -y "openvino-${OPENVINO_VERSION}"=\* && \
-    apt-get clean && \
-    rm -rf /var/lib/apt/lists/*
-
-# OpenVINO Gen AI
-ARG OPENVINO_GENAI_VER=openvino_genai_ubuntu24_${OPENVINO_VERSION}.0_x86_64
-ARG OPENVINO_GENAI_PKG=https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/2026.2/linux/${OPENVINO_GENAI_VER}.tar.gz
-
-RUN curl -L ${OPENVINO_GENAI_PKG} | tar -xz && \
-    mv ${OPENVINO_GENAI_VER} /opt/intel/openvino_genai
+    mkdir -p /opt/intel && \
+    curl -L ${OPENVINO_GENAI_PKG} | tar -xz --no-same-owner --no-same-permissions -C /opt/intel && \
+    mv "/opt/intel/${OPENVINO_GENAI_VER}" /opt/intel/openvino_genai && \
+    ln -s /opt/intel/openvino_genai /opt/intel/openvino && \
+    echo "/opt/intel/openvino/runtime/lib/intel64" > /etc/ld.so.conf.d/openvino.conf && \
+    ldconfig
 
 WORKDIR "$DLSTREAMER_DIR"
 
@@ -409,7 +419,6 @@ COPY . "${DLSTREAMER_DIR}"
 RUN mkdir build
 
 WORKDIR $DLSTREAMER_DIR/build
-
 
 # DL Streamer environment variables
 ENV LIBDIR=${DLSTREAMER_DIR}/build/intel64/${BUILD_ARG}/lib
@@ -425,12 +434,14 @@ ENV C_INCLUDE_PATH=/usr/local/include:${DLSTREAMER_DIR}/include:${DLSTREAMER_DIR
 ENV CPLUS_INCLUDE_PATH=/usr/local/include:${DLSTREAMER_DIR}/include:${DLSTREAMER_DIR}/include/dlstreamer/gst/metadata:${CPLUS_INCLUDE_PATH}
 ENV GST_PLUGIN_SCANNER=${GSTREAMER_DIR}/bin/gstreamer-1.0/gst-plugin-scanner
 ENV GI_TYPELIB_PATH=${GSTREAMER_DIR}/lib/girepository-1.0:${DLSTREAMER_DIR}/build/src/gst/metadata/
-ENV PYTHONPATH=${GSTREAMER_DIR}/lib/python3/dist-packages:${DLSTREAMER_DIR}/python:${DLSTREAMER_DIR}/scripts/optimizer:${PYTHONPATH}
+# OpenVINO Python bindings are provided from the GenAI archive via PYTHONPATH
+# The archive contains python/openvino/ with .so files for python3.11/3.12/3.13
+ENV PYTHONPATH=/opt/intel/openvino_genai/python:${GSTREAMER_DIR}/lib/python3/dist-packages:${DLSTREAMER_DIR}/python:${DLSTREAMER_DIR}/scripts/optimizer:${PYTHONPATH}
 
 # Build DLStreamer
 # hadolint ignore=SC1091
 RUN \
-    source /opt/intel/openvino_genai/setupvars.sh && \
+    source /opt/intel/openvino/setupvars.sh && \
     cmake \
        -DCMAKE_BUILD_TYPE="${BUILD_ARG}" \
        -DENABLE_PAHO_INSTALLATION=ON \
@@ -445,7 +456,7 @@ RUN \
        chown -R dlstreamer:dlstreamer /home/dlstreamer
 
 # Install python dependencies
-RUN pip3 install --no-cache-dir --break-system-packages --ignore-installed -r "${DLSTREAMER_DIR}/requirements.txt"
+RUN VIRTUAL_ENV=/python3venv uv pip install --no-cache-dir --break-system-packages -r "${DLSTREAMER_DIR}/requirements.txt"
 
 WORKDIR /home/dlstreamer
 USER dlstreamer
@@ -467,12 +478,9 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 RUN \
-    mkdir -p /deb-pkg/usr/lib/ && \
     mkdir -p /deb-pkg/opt/intel/ && \
-    mkdir -p /deb-pkg/opt/opencv/include && \
     mkdir -p /deb-pkg/opt/rdkafka && \
     mkdir -p /deb-pkg/opt/librealsense/ && \
-    find /opt/intel/openvino_genai -regex '.*\/lib.*\(genai\|token\).*$' -exec cp -a {} /deb-pkg/usr/lib/ \; && \
     cp -r "${DLSTREAMER_DIR}/build/intel64/${BUILD_ARG}" /deb-pkg/opt/intel/dlstreamer && \
     cp -r "${DLSTREAMER_DIR}/samples/" /deb-pkg/opt/intel/dlstreamer/ && \
     cp -r "${DLSTREAMER_DIR}/python/" /deb-pkg/opt/intel/dlstreamer/ && \
@@ -485,8 +493,12 @@ RUN \
     mkdir -p /deb-pkg/opt/intel/dlstreamer/share/gir-1.0 && \
     cp "${DLSTREAMER_DIR}/girs/"*.gir /deb-pkg/opt/intel/dlstreamer/share/gir-1.0/ && \
     cp "${DLSTREAMER_DIR}/build/src/gst/metadata/"*.typelib /deb-pkg/opt/intel/dlstreamer/lib/girepository-1.0/ && \
-    cp -a /usr/local/lib/libopencv*.so* /deb-pkg/opt/opencv/ && \
-    cp -r /usr/local/include/opencv4/* /deb-pkg/opt/opencv/include && \
+    mkdir -p /deb-pkg/opt/intel/dlstreamer/opencv/lib/cmake /deb-pkg/opt/intel/dlstreamer/opencv/lib/pkgconfig /deb-pkg/opt/intel/dlstreamer/opencv/include && \
+    cp -a /usr/local/lib/libopencv*.so* /deb-pkg/opt/intel/dlstreamer/opencv/lib/ && \
+    cp -r /usr/local/include/opencv5 /deb-pkg/opt/intel/dlstreamer/opencv/include/ && \
+    cp -r /usr/local/lib/cmake/opencv5 /deb-pkg/opt/intel/dlstreamer/opencv/lib/cmake/ && \
+    cp /usr/local/lib/pkgconfig/opencv5.pc /deb-pkg/opt/intel/dlstreamer/opencv/lib/pkgconfig/ && \
+    sed -i 's|^prefix=.*|prefix=/opt/intel/dlstreamer/opencv|' /deb-pkg/opt/intel/dlstreamer/opencv/lib/pkgconfig/opencv5.pc && \
     cp -a /usr/local/lib/librdkafka*.so* /deb-pkg/opt/rdkafka/ && \
     cp -a /usr/local/lib/librealsense* /deb-pkg/opt/librealsense/ && \
     rm -rf /deb-pkg/opt/intel/dlstreamer/archived && \
@@ -536,21 +548,21 @@ RUN \
     apt-get install -y --no-install-recommends software-properties-common=0.99.49.4 && \
     add-apt-repository -y ppa:kobuk-team/intel-graphics && \
     apt-get update && \
-    echo "Snapshot: 20260624T030400Z" >> /etc/apt/sources.list.d/kobuk-team-ubuntu-intel-graphics-noble.sources && \
+    echo "Snapshot: 20260916T030400Z" >> /etc/apt/sources.list.d/kobuk-team-ubuntu-intel-graphics-noble.sources && \
     apt-get update && \
     apt-get install -y --no-install-recommends \
-    intel-metrics-discovery=1.14.183-1~24.04~ppa1 intel-gsc=1.2.0-1~24.04~ppa1 libvpl2=1:2.16.0-1~24.04~ppa1 \
-    libze-intel-gpu1=26.18.38308.4-1~24.04~ppa1 libze1=1.28.2-1~24.04~ppa1 intel-opencl-icd=26.18.38308.4-1~24.04~ppa1 clinfo=3.0.23.01.25-1build1 \
-    intel-media-va-driver-non-free=26.2.2-1~24.04~ppa1 libmfx-gen1.2=26.2.2-1~24.04~ppa1 libvpl-tools=1.5.0-1~24.04~ppa1 libva-glx2=2.23.0-1~24.04~ppa5 va-driver-all=2.23.0-1~24.04~ppa5 vainfo=2.23.0-1~24.04~ppa4 && \
+    intel-metrics-discovery=1.14.188-1~24.04~ppa1 intel-gsc=1.2.0-1~24.04~ppa1 libvpl2=1:2.16.0-1~24.04~ppa1 \
+    libze-intel-gpu1=26.31.39395.13-1~24.04~ppa1 libze1=1.32.0-1~24.04~ppa1 intel-opencl-icd=26.31.39395.13-1~24.04~ppa1 clinfo=3.0.23.01.25-1build1 \
+    intel-media-va-driver-non-free=26.3.2-1~24.04~ppa1 libmfx-gen1.2=26.3.2-1~24.04~ppa1 libvpl-tools=1.5.0-1~24.04~ppa1 libva-glx2=2.24.1-1~24.04~ppa2 va-driver-all=2.24.1-1~24.04~ppa2 vainfo=2.24.0-1~24.04~ppa1 && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
 # Intel NPU drivers and prerequisites installation
 WORKDIR /tmp/npu_deps
 
-RUN curl -LO https://github.com/intel/linux-npu-driver/releases/download/v1.33.0/linux-npu-driver-v1.33.0.20260529-26625960453-ubuntu2404.tar.gz && \
-    tar -xf linux-npu-driver-v1.33.0.20260529-26625960453-ubuntu2404.tar.gz && \
-    curl -LO https://snapshot.ppa.launchpadcontent.net/kobuk-team/intel-graphics/ubuntu/20260324T100000Z/pool/main/l/level-zero-loader/libze1_1.27.0-1~24.04~ppa2_amd64.deb && \
+RUN curl -LO https://github.com/intel/linux-npu-driver/releases/download/v1.39.1/linux-npu-driver-v1.39.1.20261119-44517102376-ubuntu2404.tar.gz && \
+    tar -xf linux-npu-driver-v1.39.1.20261119-44517102376-ubuntu2404.tar.gz && \
+    curl -LO https://snapshot.ppa.launchpadcontent.net/kobuk-team/intel-graphics/ubuntu/20261110T100000Z/pool/main/l/level-zero-loader/libze1_1.34.0-1~24.04~ppa1_amd64.deb && \
     apt-get update && \
     apt-get install -y --no-install-recommends ./intel-*.deb && \
     apt-get clean && \
@@ -558,10 +570,17 @@ RUN curl -LO https://github.com/intel/linux-npu-driver/releases/download/v1.33.0
 
 WORKDIR /
 
-RUN curl -fsSL https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB | \
-    gpg --dearmor -o /usr/share/keyrings/intel-sw-products.gpg && \
-    echo "deb [signed-by=/usr/share/keyrings/intel-sw-products.gpg] https://apt.repos.intel.com/openvino ubuntu24 main" \
-    > /etc/apt/sources.list.d/intel-openvino.list
+# OpenVINO GenAI (which bundles the full OpenVINO C++ runtime and Python
+# bindings in python/openvino/ and python/openvino_genai/) is copied from
+# the dlstreamer-dev stage. No second download needed, and the exact same
+# binaries DL Streamer was built/linked against are reused.
+# Python bindings are exposed via PYTHONPATH - no pip install needed.
+COPY --from=dlstreamer-dev /opt/intel/openvino_genai /opt/intel/openvino_genai
+
+RUN \
+    ln -s /opt/intel/openvino_genai /opt/intel/openvino && \
+    echo "/opt/intel/openvino/runtime/lib/intel64" > /etc/ld.so.conf.d/openvino.conf && \
+    ldconfig
 
 RUN mkdir -p /debs
 COPY --from=deb-builder /*.deb /debs/
@@ -578,12 +597,14 @@ RUN \
     chown -R dlstreamer: /opt && \
     chmod -R u+rw /opt
 
-# Install onvif-zeep Python package
+RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+
+# Install onvif-zeep and remaining Python dependencies.
 RUN \
     apt-get update && \
     apt-get install -y -q --no-install-recommends python3-pip=\* gcc=\* libcairo2-dev=\* libgirepository1.0-dev=\* && \
-    pip3 install --no-cache-dir --break-system-packages onvif-zeep==0.2.12 && \
-    pip3 install --no-cache-dir --break-system-packages --ignore-installed -r /opt/intel/dlstreamer/requirements.txt && \
+    uv pip install --system --no-cache-dir --break-system-packages onvif-zeep==0.2.12 && \
+    uv pip install --system --no-cache-dir --break-system-packages -r /opt/intel/dlstreamer/requirements.txt && \
     apt-get remove -y gcc libcairo2-dev libgirepository1.0-dev && \
     apt-get autoremove -y && \
     cp -r /usr/local/lib/python3.12/site-packages/wsdl /usr/local/lib/python3.12/dist-packages/ && \
@@ -593,12 +614,15 @@ RUN \
 # DL Streamer environment variables
 ENV LIBVA_DRIVER_NAME=iHD
 ENV GST_PLUGIN_PATH=/opt/intel/dlstreamer/lib:/opt/intel/dlstreamer/gstreamer/lib/gstreamer-1.0:/opt/intel/dlstreamer/gstreamer/lib/
-ENV LD_LIBRARY_PATH=/opt/intel/dlstreamer/gstreamer/lib:/opt/intel/dlstreamer/lib:/opt/intel/dlstreamer/lib/gstreamer-1.0:/opt/opencv:/opt/rdkafka:/opt/librealsense:/usr/local/lib/gstreamer-1.0:/usr/local/lib
+ENV LD_LIBRARY_PATH=/opt/intel/dlstreamer/gstreamer/lib:/opt/intel/dlstreamer/lib:/opt/intel/dlstreamer/lib/gstreamer-1.0:/opt/intel/dlstreamer/opencv/lib:/opt/rdkafka:/opt/librealsense:/usr/local/lib/gstreamer-1.0:/usr/local/lib
 ENV LIBVA_DRIVERS_PATH=/usr/lib/x86_64-linux-gnu/dri
 ENV GST_VA_ALL_DRIVERS=1
 ENV MODEL_PROC_PATH=/opt/intel/dlstreamer/samples/gstreamer/model_proc
 ENV PATH=/opt/intel/dlstreamer/gstreamer/bin:/opt/intel/dlstreamer/bin:$PATH
-ENV PYTHONPATH=/opt/intel/dlstreamer/gstreamer/lib/python3/dist-packages:/opt/intel/dlstreamer/python:/opt/intel/dlstreamer/gstreamer/lib/python3/dist-packages:
+# OpenVINO Python bindings (openvino + openvino_genai) from GenAI archive
+# added first in PYTHONPATH - archive contains python/openvino/ and
+# python/openvino_genai/ with .so files for python3.11/3.12/3.13
+ENV PYTHONPATH=/opt/intel/openvino_genai/python:/opt/intel/dlstreamer/gstreamer/lib/python3/dist-packages:/opt/intel/dlstreamer/python:/opt/intel/dlstreamer/gstreamer/lib/python3/dist-packages:
 ENV TERM=xterm
 ENV GI_TYPELIB_PATH=/opt/intel/dlstreamer/gstreamer/lib/girepository-1.0:/opt/intel/dlstreamer/lib/girepository-1.0:/usr/lib/x86_64-linux-gnu/girepository-1.0
 

@@ -17,6 +17,7 @@ BUILD_TYPE 			?= Release
 ENABLE_GENAI        := OFF
 ENABLE_TESTS		:= OFF
 ENABLE_LIDAR_ROBOSENSE	:= OFF
+ENABLE_REALSENSE	:= OFF
 
 DOCKER_PRIVATE_REGISTRY := # Empty on purpose
 
@@ -26,6 +27,20 @@ ifeq ($(LINUX_DISTRIBUTION), Ubuntu)
 ifeq ($(GENAI_DIR_SET), true)
 	ENABLE_GENAI := ON
 endif
+endif
+
+# Auto-enable the gvarealsense element when librealsense is already installed on the system
+# (e.g. pre-installed by CI via scripts/install_realsense_dependencies.sh), without requiring
+# it for everyone else building DL Streamer from sources.
+REALSENSE_INSTALLED := $(shell ldconfig -p 2>/dev/null | grep -q 'librealsense2\.so' && echo true || echo false)
+ifeq ($(REALSENSE_INSTALLED), true)
+	ENABLE_REALSENSE := ON
+endif
+
+GCC_MAJOR_VERSION := $(shell gcc -dumpversion 2>/dev/null | cut -d. -f1)
+EXTRA_CXX_FLAGS :=
+ifeq ($(shell [ "$(GCC_MAJOR_VERSION)" -ge 15 ] 2>/dev/null && echo yes),yes)
+	EXTRA_CXX_FLAGS := -Wno-free-nonheap-object
 endif
 
 export PATH 					:= ${PROJECT_DIRECTORY}/${DEPENDENCY_DIR}/install/bin:${PROJECT_DIRECTORY}/build/intel64/${BUILD_TYPE}/bin:${HOME}/.local/bin:${HOME}/python3venv/bin:${PATH}
@@ -60,7 +75,7 @@ build: dependencies ## Compile Deep Learning Streamer
 		-DCMAKE_PREFIX_PATH:PATH="${PROJECT_DIRECTORY}/${DEPENDENCY_DIR}/install;${PROJECT_DIRECTORY}/${DEPENDENCY_DIR}/opencv-bin;${PROJECT_DIRECTORY}/${DEPENDENCY_DIR}/rdkafka-bin" \
 		-DCMAKE_INCLUDE_PATH:PATH=${PROJECT_DIRECTORY}/${DEPENDENCY_DIR}/install/include:${PROJECT_DIRECTORY}/${DEPENDENCY_DIR}/rdkafka-bin/include \
 		-DCMAKE_LIBRARY_PATH:PATH=${PROJECT_DIRECTORY}/${DEPENDENCY_DIR}/install/lib \
-		-DCMAKE_CXX_FLAGS="-I${PROJECT_DIRECTORY}/${DEPENDENCY_DIR}/rdkafka-bin/include" \
+		-DCMAKE_CXX_FLAGS="-I${PROJECT_DIRECTORY}/${DEPENDENCY_DIR}/rdkafka-bin/include ${EXTRA_CXX_FLAGS}" \
 		-DCMAKE_BUILD_TYPE=${BUILD_TYPE} \
 		-DENABLE_PAHO_INSTALLATION=ON \
 		-DENABLE_RDKAFKA_INSTALLATION=ON \
@@ -69,7 +84,8 @@ build: dependencies ## Compile Deep Learning Streamer
 		-DENABLE_GENAI=${ENABLE_GENAI} \
 		-DGENERATE_GIR_FROM_SOURCE=${BUILD_GIRS} \
 		-DENABLE_TESTS=${ENABLE_TESTS} \
-		-DENABLE_LIDAR_ROBOSENSE=${ENABLE_LIDAR_ROBOSENSE}; \
+		-DENABLE_LIDAR_ROBOSENSE=${ENABLE_LIDAR_ROBOSENSE} \
+		-DENABLE_REALSENSE=${ENABLE_REALSENSE}; \
 	cmake --build build -j$(shell nproc)
 
 .PHONY: install
@@ -94,9 +110,14 @@ install: build ## Build and install Deep Learning Streamer
 	@cp README.md ${DLSTREAMER_INSTALL_PREFIX}
 	@mkdir -p ${DLSTREAMER_INSTALL_PREFIX}/lib/girepository-1.0
 	@if [ -f build/src/gst/metadata/DLStreamerMeta-1.0.typelib ]; then \
-		echo "Installing typelib file..."; \
+		echo "Installing Meta typelib file..."; \
 		cp build/src/gst/metadata/DLStreamerMeta-1.0.typelib ${DLSTREAMER_INSTALL_PREFIX}/lib/girepository-1.0/; \
 	fi
+	@if [ -f build/src/gst/metadata/DLStreamerWatermarkMeta-1.0.typelib ]; then \
+		echo "Installing Watermark Meta typelib file..."; \
+		cp build/src/gst/metadata/DLStreamerWatermarkMeta-1.0.typelib ${DLSTREAMER_INSTALL_PREFIX}/lib/girepository-1.0/; \
+	fi
+
 	@echo "Installation successful"
 
 .PHONY: deb
@@ -123,6 +144,25 @@ deb22: ## Build the Deep Learning Streamer DEB package for Ubuntu 22.04
 	mkdir -p build/packages/deb
 	docker build . \
 		-f docker/ubuntu/ubuntu22.Dockerfile \
+		-t deb-builder \
+		--target deb-builder \
+		--build-arg http_proxy=${http_proxy} \
+		--build-arg https_proxy=${https_proxy} \
+		--build-arg DLSTREAMER_VERSION=${DLSTREAMER_VERSION} \
+		--build-arg DLSTREAMER_BUILD_NUMBER=1 \
+		--build-arg DEV_MODE=true \
+		--build-arg DOCKER_PRIVATE_REGISTRY=${DOCKER_PRIVATE_REGISTRY}
+	docker create \
+		--name deb-builder \
+		deb-builder
+	docker cp deb-builder:/intel-dlstreamer_${DLSTREAMER_VERSION}.1_amd64.deb ./build/packages/deb
+	docker rm deb-builder
+
+.PHONY: deb26
+deb26: ## Build the Deep Learning Streamer DEB package for Ubuntu 26.04
+	mkdir -p build/packages/deb
+	docker build . \
+		-f docker/ubuntu/ubuntu26.Dockerfile \
 		-t deb-builder \
 		--target deb-builder \
 		--build-arg http_proxy=${http_proxy} \
@@ -173,6 +213,19 @@ image: ## Build the Deep Learning Streamer docker image based on Ubuntu 24.04
 image22: ## Build the Deep Learning Streamer docker image based on Ubuntu 22.04
 	docker build . \
 		-f docker/ubuntu/ubuntu22.Dockerfile \
+		-t dlstreamer:dev \
+		--target dlstreamer \
+		--build-arg http_proxy=${http_proxy} \
+		--build-arg https_proxy=${https_proxy} \
+		--build-arg DLSTREAMER_VERSION=${DLSTREAMER_VERSION} \
+		--build-arg DLSTREAMER_BUILD_NUMBER=1 \
+		--build-arg DEV_MODE=true \
+		--build-arg DOCKER_PRIVATE_REGISTRY=${DOCKER_PRIVATE_REGISTRY}
+
+.PHONY: image26
+image26: ## Build the Deep Learning Streamer docker image based on Ubuntu 26.04
+	docker build . \
+		-f docker/ubuntu/ubuntu26.Dockerfile \
 		-t dlstreamer:dev \
 		--target dlstreamer \
 		--build-arg http_proxy=${http_proxy} \

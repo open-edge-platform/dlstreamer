@@ -75,6 +75,8 @@ RUN \
     kernel-headers pmix pmix-devel hwloc hwloc-libs hwloc-devel libxcb-devel libX11-devel libatomic intel-media-driver libsoup3 && \
     dnf clean all
 
+RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+
 RUN \
     useradd -ms /bin/bash dlstreamer && \
     mkdir /python3venv && \
@@ -84,9 +86,9 @@ RUN \
 USER dlstreamer
 
 RUN \
-    python3 -m venv /python3venv && \
-    /python3venv/bin/pip3 install --no-cache-dir --upgrade pip==26.1 && \
-    /python3venv/bin/pip3 install --no-cache-dir --no-dependencies \
+    uv venv /python3venv && \
+    VIRTUAL_ENV=/python3venv uv pip install --no-cache-dir --upgrade pip==26.1.2 && \
+    VIRTUAL_ENV=/python3venv uv pip install --no-cache-dir --no-deps \
     meson==1.4.1 \
     ninja==1.11.1.1 \
     numpy==2.2.0 \
@@ -100,7 +102,7 @@ RUN \
     six==1.16.0 \
     pycairo==1.26.0 \
     PyGObject==3.50.0 \
-    setuptools==82.0.1 \
+    setuptools==84.1.0 \
     pytest==8.3.3 \
     pluggy==1.5.0 \
     exceptiongroup==1.2.2 \
@@ -152,7 +154,7 @@ RUN cp -a /usr/local/lib/libav* ./ && \
 # ==============================================================================
 FROM ffmpeg-builder AS opencv-builder
 
-ARG OPENCV_VERSION=4.13.0
+ARG OPENCV_VERSION=5.1.0
 # OpenCV
 SHELL ["/bin/bash", "-xo", "pipefail", "-c"]
 
@@ -194,7 +196,7 @@ RUN cp -a /usr/local/lib64/libopencv* ./
 # ==============================================================================
 FROM opencv-builder AS gstreamer-builder
 # Build GStreamer
-ARG GST_VERSION=1.28.2
+ARG GST_VERSION=1.28.8
 
 SHELL ["/bin/bash", "-xo", "pipefail", "-c"]
 WORKDIR /home/dlstreamer
@@ -302,6 +304,7 @@ RUN \
     shopt -s dotglob && \
     mv gst-plugins-rs/* . && \
     git checkout "tags/gstreamer-$GST_VERSION" && \
+    sed -i '/analytics\/burn/d' Cargo.toml && \
     curl -sSL --insecure https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.92.0 && \
     source "$HOME"/.cargo/env && \
     cargo install cargo-c --version=0.10.11 --locked && \
@@ -330,7 +333,7 @@ RUN cp -a /usr/local/lib/librdkafka* ./
 # ==============================================================================
 FROM builder AS realsense-builder
 
-ARG REALSENSE_VERSION=v2.57.6
+ARG REALSENSE_VERSION=v2.59.2
 
 SHELL ["/bin/bash", "-xo", "pipefail", "-c"]
 
@@ -340,7 +343,7 @@ WORKDIR /home/dlstreamer
 RUN dnf install -y systemd-devel gtk3-devel && \
     dnf clean all
 
-RUN git clone https://github.com/IntelRealSense/librealsense.git librealsense
+RUN git clone https://github.com/realsenseai/librealsense.git librealsense
 
 WORKDIR /home/dlstreamer/librealsense
 
@@ -359,9 +362,9 @@ RUN cp -a /usr/local/lib64/librealsense* ./
 # ==============================================================================
 FROM builder AS dlstreamer-dev
 
-ARG DLSTREAMER_VERSION=2026.1.0
+ARG DLSTREAMER_VERSION=2026.3.0
 ARG DLSTREAMER_BUILD_NUMBER
-ARG OPENVINO_VERSION=2026.2.0
+ARG OPENVINO_VERSION=2026.3.1
 
 SHELL ["/bin/bash", "-xo", "pipefail", "-c"]
 
@@ -372,9 +375,10 @@ COPY --from=ffmpeg-builder /usr/local/lib/pkgconfig/libav* /usr/local/lib/pkgcon
 COPY --from=ffmpeg-builder /usr/local/lib/pkgconfig/libswscale* /usr/local/lib/pkgconfig/
 COPY --from=ffmpeg-builder /usr/local/include/ /usr/local/include/
 COPY --from=gstreamer-builder ${GSTREAMER_DIR} ${GSTREAMER_DIR}
-COPY --from=opencv-builder /usr/local/include/opencv4 /usr/local/include/opencv4
+COPY --from=opencv-builder /usr/local/include/opencv5 /usr/local/include/opencv5
 COPY --from=opencv-builder /copy_libs/ /usr/local/lib64/
-COPY --from=opencv-builder /usr/local/lib64/cmake/opencv4 /usr/local/lib64/cmake/opencv4
+COPY --from=opencv-builder /usr/local/lib64/cmake/opencv5 /usr/local/lib64/cmake/opencv5
+COPY --from=opencv-builder /usr/local/lib64/pkgconfig/opencv5.pc /usr/local/lib64/pkgconfig/
 COPY --from=kafka-builder /copy_libs/ /usr/local/lib/
 COPY --from=kafka-builder /usr/local/include/librdkafka /usr/local/include/librdkafka
 COPY --from=realsense-builder /copy_libs/ /usr/local/lib64/
@@ -442,7 +446,7 @@ RUN \
     chown -R dlstreamer:dlstreamer /home/dlstreamer
 
 # Install python dependencies
-RUN pip3 install --no-cache-dir --break-system-packages --ignore-installed -r "${DLSTREAMER_DIR}/requirements.txt"
+RUN VIRTUAL_ENV=/python3venv uv pip install --no-cache-dir --break-system-packages -r "${DLSTREAMER_DIR}/requirements.txt"
 
 WORKDIR /home/dlstreamer
 USER dlstreamer
@@ -464,7 +468,6 @@ RUN \
 
 RUN \
     mkdir -p /${RPM_PKG_NAME}/opt/intel/ && \
-    mkdir -p /${RPM_PKG_NAME}/opt/opencv/include && \
     mkdir -p /${RPM_PKG_NAME}/opt/rdkafka && \
     mkdir -p /${RPM_PKG_NAME}/opt/ffmpeg && \
     mkdir -p /${RPM_PKG_NAME}/opt/dlstreamer && \
@@ -481,13 +484,17 @@ RUN \
     mkdir -p /${RPM_PKG_NAME}/opt/intel/dlstreamer/lib/girepository-1.0/ && \
     cp "${DLSTREAMER_DIR}/girs/"*.gir /${RPM_PKG_NAME}/opt/intel/dlstreamer/share/gir-1.0/ && \
     cp "${DLSTREAMER_DIR}/build/src/gst/metadata/"*.typelib /${RPM_PKG_NAME}/opt/intel/dlstreamer/lib/girepository-1.0/ && \
-    cp -a /usr/local/lib64/libopencv* /${RPM_PKG_NAME}/opt/opencv/ && \
+    mkdir -p /${RPM_PKG_NAME}/opt/intel/dlstreamer/opencv/lib64/cmake /${RPM_PKG_NAME}/opt/intel/dlstreamer/opencv/lib64/pkgconfig /${RPM_PKG_NAME}/opt/intel/dlstreamer/opencv/include && \
+    cp -a /usr/local/lib64/libopencv* /${RPM_PKG_NAME}/opt/intel/dlstreamer/opencv/lib64/ && \
+    cp -r /usr/local/lib64/cmake/opencv5 /${RPM_PKG_NAME}/opt/intel/dlstreamer/opencv/lib64/cmake/ && \
+    cp /usr/local/lib64/pkgconfig/opencv5.pc /${RPM_PKG_NAME}/opt/intel/dlstreamer/opencv/lib64/pkgconfig/ && \
+    sed -i 's|^prefix=.*|prefix=/opt/intel/dlstreamer/opencv|' /${RPM_PKG_NAME}/opt/intel/dlstreamer/opencv/lib64/pkgconfig/opencv5.pc && \
     cp -a /usr/local/lib/librdkafka* /${RPM_PKG_NAME}/opt/rdkafka/ && \
     cp -a /usr/local/lib64/librealsense* /${RPM_PKG_NAME}/opt/librealsense/ && \
     find /usr/local/lib -regextype grep -regex ".*libav.*so\.[0-9]*$" -exec cp {} /${RPM_PKG_NAME}/opt/ffmpeg \; && \
     find /usr/local/lib -regextype grep -regex ".*libswscale.*so\.[0-9]*$" -exec cp {} /${RPM_PKG_NAME}/opt/ffmpeg \; && \
     find /usr/local/lib -regextype grep -regex ".*libswresample.*so\.[0-9]*$" -exec cp {} /${RPM_PKG_NAME}/opt/ffmpeg \; && \
-    cp -r /usr/local/include/opencv4/* /${RPM_PKG_NAME}/opt/opencv/include && \
+    cp -r /usr/local/include/opencv5 /${RPM_PKG_NAME}/opt/intel/dlstreamer/opencv/include/ && \
     cp "${DLSTREAMER_DIR}"/LICENSE /${RPM_PKG_NAME}/ && \
     rpmdev-setuptree && \
     tar -czf ~/rpmbuild/SOURCES/${RPM_PKG_NAME}.tar.gz -C / ${RPM_PKG_NAME} && \
@@ -528,10 +535,12 @@ RUN mkdir -p /rpms
 
 COPY --from=rpm-builder /rpms/*.rpm /rpms/
 
+RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+
 # Download and install DLS rpm package
 RUN \
     dnf install -y /rpms/*.rpm cairo-devel cairo-gobject-devel gobject-introspection-devel && \
-    pip3 install --no-cache-dir --ignore-installed -r /opt/intel/dlstreamer/requirements.txt && \
+    uv pip install --system --no-cache-dir -r /opt/intel/dlstreamer/requirements.txt && \
     dnf remove -y cairo-devel cairo-gobject-devel gobject-introspection-devel && \
     dnf clean all && \
     useradd -ms /bin/bash dlstreamer && \
@@ -540,7 +549,7 @@ RUN \
 
 ENV LIBVA_DRIVER_NAME=iHD
 ENV GST_PLUGIN_PATH=/opt/intel/dlstreamer/lib:/opt/intel/dlstreamer/gstreamer/lib/gstreamer-1.0:/opt/intel/dlstreamer/gstreamer/lib/
-ENV LD_LIBRARY_PATH=/opt/intel/dlstreamer/gstreamer/lib:/opt/intel/dlstreamer/lib:/opt/intel/dlstreamer/lib/gstreamer-1.0:/usr/lib:/opt/intel/dlstreamer/lib:/opt/opencv:/opt/rdkafka:/opt/ffmpeg:/opt/librealsense:/usr/local/lib
+ENV LD_LIBRARY_PATH=/opt/intel/dlstreamer/gstreamer/lib:/opt/intel/dlstreamer/lib:/opt/intel/dlstreamer/lib/gstreamer-1.0:/usr/lib:/opt/intel/dlstreamer/lib:/opt/intel/dlstreamer/opencv/lib64:/opt/rdkafka:/opt/ffmpeg:/opt/librealsense:/usr/local/lib
 ENV LIBVA_DRIVERS_PATH=/usr/lib64/dri-nonfree
 ENV GST_VA_ALL_DRIVERS=1
 ENV MODEL_PROC_PATH=/opt/intel/dlstreamer/samples/gstreamer/model_proc

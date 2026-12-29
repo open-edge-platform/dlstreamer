@@ -20,6 +20,14 @@ them with local files. Only move to full e2e validation after the self-contained
   **Always test interactive apps with simulated input scripts.**
   Use fixed command sequences only; do not generate them from untrusted input.
 
+## GStreamer Crash Diagnostics
+
+`gst-launch-1.0` can appear hung after a segfault: its signal handler prints
+`Caught SIGSEGV` and waits for a debugger. Rerun with `-f` (`--no-fault`) to
+disable the handler and let the crash reach the kernel.
+
+For Docker, core dump, and GDB procedures, see [GStreamer Crash Diagnostics](../../../../docs/user-guide/dev_guide/debugging-hints.md#gstreamer-crash-diagnostics) in the Developer Guide.
+
 ## First-Run Model Compilation
 
 The first run with a new model on GPU triggers OpenVINO kernel compilation — expected, not a hang.
