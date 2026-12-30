@@ -1921,7 +1921,12 @@ GstFlowReturn InferenceImpl::SubmitImages(GvaBaseInference *gva_base_inference,
             if (!image)
                 throw std::logic_error("image released before the last region");
 
-            ApplyImageBoundaries(image, &meta, execution_region, buffer);
+            {
+                // The completion thread writes the results of this frame's earlier regions into the same buffer
+                // (relation meta, ROI params) under meta_mutex while the later regions are still prepared here.
+                GMutexLockGuard meta_guard(&gva_base_inference->meta_mutex);
+                ApplyImageBoundaries(image, &meta, execution_region, buffer);
+            }
             auto result = MakeInferenceResult(gva_base_inference, model, &meta, image, buffer);
             // Because image is a shared pointer with custom deleter which performs buffer unmapping
             // we need to manually reset it after we passed it to the last InferenceResult
@@ -1940,9 +1945,11 @@ GstFlowReturn InferenceImpl::SubmitImages(GvaBaseInference *gva_base_inference,
                 continue;
             }
             std::map<std::string, InferenceBackend::InputLayerDesc::Ptr> input_preprocessors;
-            if (!model.input_processor_info.empty() && gva_base_inference->input_prerocessors_factory)
+            if (!model.input_processor_info.empty() && gva_base_inference->input_prerocessors_factory) {
+                GMutexLockGuard meta_guard(&gva_base_inference->meta_mutex); // reads the ROI params
                 input_preprocessors =
                     gva_base_inference->input_prerocessors_factory(model.inference, model.input_processor_info, &meta);
+            }
             // An exception from SubmitImage means the backend did not take the region.
             try {
                 model.inference->SubmitImage(std::move(result), input_preprocessors);
